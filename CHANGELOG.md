@@ -33,6 +33,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     The `GB` prefix is required in the pattern to prevent the 9-digit compact
     form colliding with `fr_siren` and `us_rtn`.
 - `scripts/gen_coverage.py` now recognizes `gb` as United Kingdom.
+- **Canada region** (`ca`) with three detectors:
+  - `ca_sin`: Social Insurance Number. Uses `stdnum.ca.sin`. Nine digits with Luhn
+    check; first digit `[1-7]` or 9 (temporary residents). Only the formatted
+    `NNN-NNN-NNN` form is matched; the compact 9-digit form shares the Luhn
+    shape with `fr_siren` and is omitted to avoid cross-region collisions.
+    Default-on, `feasibility="high"`.
+  - `ca_bn`: Business Number. Uses `stdnum.ca.bn`. BN15 form only: 9-digit root
+    plus 2-letter program code plus 4-digit reference (`\d{9}[A-Z]{2}\d{4}`).
+    The bare 9-digit root is not matched as it overlaps with the SIN shape.
+    Opt-in, `feasibility="medium"`.
+  - `ca_bc_phn`: British Columbia Personal Health Number. Uses `stdnum.ca.bc_phn`.
+    10 digits, first digit always 9, MOD-11 check. Compact and formatted
+    (`NNNN NNN NNN`) forms accepted. Province-specific; opt-in,
+    `feasibility="medium"`.
+- `scripts/gen_coverage.py` now recognizes `ca` as Canada.
 
 ## [0.2.0] - 2026-05-18
 

@@ -4,9 +4,9 @@ A small PII detection and redaction library for structured identifiers. It uses 
 plus checksum validation. There is no ML model, no NLP pipeline, and no large dependency tree.
 
 Use it to sanitize chatbot input before it hits an LLM, scrub logs, or redact customer
-support transcripts. Coverage spans 24 EU member states, the United Kingdom, the United States, and
-international identifiers including IBAN, BIC, credit cards, email, IP addresses, and
-MAC addresses. That is 26 regions in total.
+support transcripts. Coverage spans 24 EU member states, the United Kingdom, the United States,
+Canada, and international identifiers including IBAN, BIC, credit cards, email, IP addresses, and
+MAC addresses. That is 27 regions in total.
 
 ---
 
@@ -65,12 +65,13 @@ cat payload.json | piigex scan  --json    # match list with "path" field
 
 ## Coverage
 
-87 detectors across 26 regions. 71 are on by default. The other 16
+90 detectors across 27 regions. 72 are on by default. The other 18
 (phone numbers and low-risk shape-only IDs) are off, since they produce more false
 positives. Turn them on explicitly with `detectors=[...]` or `regions=[...]`.
 
 | Region | Default-on detectors |
 |--------|---------------------|
+| CA | `ca_sin` |
 | ES | `es_dni`, `es_nie`, `es_cif`, `es_nss`, `es_ccc`, `es_referencia_catastral` |
 | IT | `it_codice_fiscale`, `it_partita_iva` |
 | FR | `fr_nir`, `fr_nif`, `fr_siren`, `fr_siret`, `fr_tva` |
@@ -103,6 +104,7 @@ Countries with VAT coverage only (via `intl_eu_vat`): CY, LV, LU, MT.
 Opt-in detectors (default disabled, `feasibility="medium"`):
 - Phone: `intl_phone_e164`, `es_phone`, `it_phone`, `fr_phone`, `de_phone`, `pt_phone`, `nl_phone`, `be_phone`, `us_phone`
 - Shape-only IDs: `es_passport`, `es_matricula`, `fr_cni`, `pt_passport`, `nl_passport`, `be_ogm_vcs_delimited`, `us_passport`
+- Canada: `ca_bn`, `ca_bc_phn`
 
 Enable them by name: `Scrubber(detectors=["us_phone", "us_passport", ...])`. They
 stay off by default because phone numbers and shape-only IDs are noisier. The
@@ -122,7 +124,7 @@ adds a further 560 MB.
 
 | Library | Approach | Net install size | Structured IDs | Requires ML |
 |---------|----------|------------------|----------------|-------------|
-| **piigex** | regex + checksum | **~6 MB** | 87 (71 default + 16 opt-in) | No |
+| **piigex** | regex + checksum | **~6 MB** | 90 (72 default + 18 opt-in) | No |
 | commonregex | regex only | ~6 KB | None | No |
 | piiregex | regex only | ~4 KB | None | No |
 | scrubadub | regex + optional NLP | ~335 MB | Limited (IBAN only) | Optional |
