@@ -1042,3 +1042,21 @@ def test_coloured_and_title_prompts_are_captured(line: str) -> None:
     caps = capture.capture([seg(line, zone="machine")])
     assert [a.value for a in caps.accounts] == ["mnunez"]
     assert [h.value for h in caps.hosts] == ["workbox"]
+
+
+# --- M3.9 registry gaps ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("my name is Ana Ruiz Can Bob join", ["Ana Ruiz"]),
+        ("my name is Ana Ruiz Will Bob come", ["Ana Ruiz"]),
+        ("me llamo Ana Ruiz Can Bob", ["Ana Ruiz"]),
+        ("my name is Jo Can Park", ["Jo Can Park"]),
+        ("my name is Ana Will Smith", ["Ana Will Smith"]),
+        ("I'm Ana Ruiz Can Bob join?", ["Ana Ruiz"]),
+    ],
+)
+def test_name_starter_after_two_name_words_ends_intro(text: str, expected: list[str]) -> None:
+    assert names(text) == expected

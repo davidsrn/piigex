@@ -254,9 +254,9 @@ def _cuts_intro(
     word = toks[i][0]
     k = lx.key(word)
     if k in _SENTENCE_STARTERS:
-        if k not in _NAME_STARTERS:
+        if k not in _NAME_STARTERS or len(words) >= 2:
             return True
-        second = len(words) == 1 and _weak_single(words[0])
+        second = _weak_single(words[0])
         return not second and not _name_follows(toks, i, strict=strict)
     if _label_stop(word):
         return True

@@ -1280,3 +1280,14 @@ def test_coloured_and_title_prompts_redact(line: str, expected: str) -> None:
     assert run(line) == expected
     assert run("ask mnunez on workbox") == "ask {{USER_1}} on {{HOST_1}}"
     assert reg.audit(expected, scrubber=Scrubber(detectors=[])) == 0
+
+
+# --- M3.9 registry gaps ------------------------------------------------------------------
+
+
+def test_strong_intro_run_on_keeps_surname_alias() -> None:
+    reg = build(["my name is Ana Ruiz Can Bob join"])
+    assert person_names(reg) == ["Ana Ruiz"]
+    run = Run(reg)
+    assert run("Ana Ruiz said, Ruiz agreed") == "{{PERSON_1}} said, {{PERSON_1}} agreed"
+    assert run("Bob said") == "Bob said"
