@@ -91,8 +91,8 @@ def test_strong_intro_trims_following_sentence_word() -> None:
     assert names("my name is Will Gil") == ["Will Gil"]
 
 
-def test_strong_intro_rejects_more_than_four_words() -> None:
-    assert names("my name is Ana Bea Cora Dina Elsa") == []
+def test_strong_intro_takes_first_four_words() -> None:
+    assert names("my name is Ana Bea Cora Dina Elsa") == ["Ana Bea Cora Dina"]
 
 
 @pytest.mark.parametrize(
@@ -617,6 +617,11 @@ _ADVERSARIAL = [
     "Ana " * 12_500,
     "%5CUsers%5C" * 4_545,
     "1+" * 25_000,
+    "C:\\Users\\" + "a " * 25_000,
+    "a\\" * 25_000,
+    "/System/Volumes/Data/Users/" * 1_851,
+    "{{A_1}}@" * 6_250,
+    "C--Users-" + "a-" * 25_000,
 ]
 
 
@@ -637,3 +642,55 @@ def test_capture_whole_pass_is_fast_on_adversarial_input() -> None:
         start = time.perf_counter()
         capture.capture([seg(text)])
         assert time.perf_counter() - start < 1.0, text[:20]
+
+
+# --- fix round 1 -------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("my name is Jo Park", ["Jo Park"]),
+        ("my name is James White", ["James White"]),
+        ("my name is Pedro Campo", ["Pedro Campo"]),
+        ("my name is Łukasz Wąs", ["Łukasz Wąs"]),
+        ("my name is Ana De La Cruz", ["Ana De La Cruz"]),
+        ("my name is Not Important", []),
+        ("call me Tomorrow", []),
+        ("call me Mark", ["Mark"]),
+        ("my name is Ben Lane and I", ["Ben Lane"]),
+        ("my name is Ana Ruiz Just checking", ["Ana Ruiz"]),
+    ],
+)
+def test_strong_intro_function_word_stop(text: str, expected: list[str]) -> None:
+    assert names(text) == expected
+
+
+def test_domain_context_is_not_registered() -> None:
+    hits = list(iter_contexts(r"corp\qzlee"))
+    assert [(h.value, h.register) for h in hits] == [("qzlee", False)]
+    assert accounts(r"corp\qzlee") == []
+
+
+def test_encoded_context_carries_tail() -> None:
+    (hit,) = list(iter_contexts("C--Users-m-qzlee-repo"))
+    assert hit.value == "m"
+    assert hit.tail.startswith("m-qzlee-repo")
+
+
+def test_prompt_with_token_yields_other_half() -> None:
+    hits = list(iter_contexts("{{PERSON_1}}@lab:~/x$ ls"))
+    assert [(h.kind, h.value) for h in hits] == [("host", "lab")]
+
+
+def _signature_time(lines: int) -> float:
+    text = "Thanks\n" * lines
+    start = time.perf_counter()
+    capture._signatures(seg(text), [])
+    return time.perf_counter() - start
+
+
+def test_signatures_scale_linearly() -> None:
+    small = min(_signature_time(10_000) for _ in range(2))
+    large = min(_signature_time(40_000) for _ in range(2))
+    assert large < 8 * small + 0.05

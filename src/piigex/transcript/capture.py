@@ -49,6 +49,7 @@ class AccountCandidate:
     value: str
     order: Order
     rule: str
+    tail: str = ""
 
 
 @dataclass(frozen=True)
@@ -72,6 +73,8 @@ class ContextHit:
     value: str
     start: int
     end: int
+    register: bool = True
+    tail: str = ""
 
 
 @dataclass
@@ -179,20 +182,21 @@ class ParsedName:
 
 
 def parse_name(
-    toks: Sequence[tuple[str, int, int]], *, strict: bool, trim_common: bool = False
+    toks: Sequence[tuple[str, int, int]],
+    *,
+    strict: bool,
+    stop_function: bool = False,
+    max_words: int | None = None,
 ) -> ParsedName | None:
     used: list[str] = []
     words: list[str] = []
     pending: list[str] = []
     end = -1
     for word, _start, wend in toks:
+        if max_words is not None and len(words) >= max_words:
+            break
         if is_name_word(word, strict=strict):
-            if (
-                trim_common
-                and words
-                and lx.is_common(word)
-                and word.casefold() not in lx.AMBIGUOUS_NAMES
-            ):
+            if stop_function and lx.is_function_word(word):
                 break
             used.extend(pending)
             pending = []
@@ -209,12 +213,13 @@ def parse_name(
     return ParsedName(tuple(used), tuple(words), end)
 
 
-def acceptable(words: Sequence[str], *, lexicon: bool) -> bool:
+def acceptable(words: Sequence[str], *, lexicon: bool, plurals: bool = False) -> bool:
     if not 1 <= len(words) <= 4:
         return False
     if any(lx.is_stop(w) for w in words):
         return False
-    return not (lexicon and any(lx.is_common(w) for w in words))
+    common = lx.is_common_like if plurals else lx.is_common
+    return not (lexicon and any(common(w) for w in words))
 
 
 def full_name(text: str, *, strict: bool) -> ParsedName | None:
@@ -369,19 +374,24 @@ _ANY_WORD = re.compile(r"(?<![^\W_])[^\W\d_]{2,64}(?![^\W_])")
 
 _UCHARS = r"[^\s\\/:*?\"<>|%,;'`(){}\[\]]"
 _PFX = r"^(?:\([^()\n]{1,38}\)[ \t]?)?"
-_PU = r"(?P<u>[a-z_][a-z0-9_-]{0,31})"
-_PH = r"(?P<h>[A-Za-z0-9][A-Za-z0-9-]{0,62})"
+_TOKEN = r"\{\{[A-Z][A-Z0-9_]*_\d+\}\}"
+_PU = r"(?P<u>[a-z_][a-z0-9_-]{0,31}|" + _TOKEN + ")"
+_PH = r"(?P<h>[A-Za-z0-9][A-Za-z0-9-]{0,62}|" + _TOKEN + ")"
 
 USER_CONTEXTS: tuple[re.Pattern[str], ...] = (
     re.compile(
-        r"(?<![A-Za-z])[A-Za-z]:(?:\\{1,2}|/)(?i:users)(?:\\{1,2}|/)(?P<u>" + _UCHARS + r"{1,64})"
+        r"(?<![A-Za-z])[A-Za-z]:(?:\\{1,2}|/)(?i:users)(?:\\{1,2}|/)(?P<u>"
+        + _UCHARS
+        + r"{1,64}(?:(?: "
+        + _UCHARS
+        + r"{1,64}){1,3}(?=[\\/]))?)"
     ),
     re.compile(
         r"%(?:5[Cc]|2[Ff])(?i:users)%(?:5[Cc]|2[Ff])(?P<u>[A-Za-z0-9_][A-Za-z0-9._-]{0,63})"
     ),
     re.compile(r"%3[Aa]/(?i:users)/(?P<u>[A-Za-z0-9_][A-Za-z0-9._-]{0,63})"),
     re.compile(
-        r"(?<![\w.-])(?:/mnt/[A-Za-z])?(?:/var)?/(?:home|Users)/"
+        r"(?<![\w.-])(?:/mnt/[A-Za-z]|/System/Volumes/Data)?(?:/var)?/(?:home|Users)/"
         r"(?P<u>[A-Za-z0-9_][A-Za-z0-9._-]{0,63})"
     ),
     re.compile(r"(?<![\w~/])~(?P<u>[a-z_][a-z0-9_-]{0,31})/"),
@@ -390,7 +400,12 @@ USER_CONTEXTS: tuple[re.Pattern[str], ...] = (
         r"@users\.noreply\.github\.com"
     ),
     re.compile(r"(?<![\w-])(?:[A-Za-z]--Users|-Users|-home)-(?P<u>[A-Za-z0-9_]{1,64})"),
+    re.compile(
+        r"(?<![\w\\:/.%-])[A-Za-z][A-Za-z0-9-]{0,14}\\{1,2}(?P<u>[A-Za-z0-9][A-Za-z0-9._-]{0,63})"
+    ),
 )
+_ENCODED = 6
+_DOMAIN = 7
 
 PROMPTS: tuple[re.Pattern[str], ...] = (
     re.compile(_PFX + _PU + "@" + _PH + r":[~/][^\s$#%]{0,200}[ \t]?[$#%]", re.MULTILINE),
@@ -460,24 +475,29 @@ _USER_GUARDS: tuple[tuple[str, ...], ...] = (
     ("~",),
     ("noreply",),
     ("-users-", "-home-"),
+    ("\\",),
 )
 
 
 def iter_contexts(text: str) -> Iterator[ContextHit]:
     low = text.lower()
-    for pat, guards in zip(USER_CONTEXTS, _USER_GUARDS, strict=True):
+    for idx, (pat, guards) in enumerate(zip(USER_CONTEXTS, _USER_GUARDS, strict=True)):
         if not any(g in low for g in guards):
             continue
         for m in pat.finditer(text):
             value = m.group("u").rstrip(".")
             if value:
                 start = m.start("u")
-                yield ContextHit("user", value, start, start + len(value))
+                tail = text[start : start + 130] if idx == _ENCODED else ""
+                yield ContextHit("user", value, start, start + len(value), idx != _DOMAIN, tail)
     prompts = PROMPTS if "@" in text else ()
     for pat in prompts:
         for m in pat.finditer(text):
-            yield ContextHit("user", m.group("u"), m.start("u"), m.end("u"))
-            yield ContextHit("host", m.group("h"), m.start("h"), m.end("h"))
+            u, h = m.group("u"), m.group("h")
+            if not u.startswith("{{"):
+                yield ContextHit("user", u, m.start("u"), m.end("u"))
+            if not h.startswith("{{"):
+                yield ContextHit("host", h, m.start("h"), m.end("h"))
     remotes = REMOTES if "git@" in low or "://" in low else ()
     for i, pat in enumerate(remotes):
         for m in pat.finditer(text):
@@ -521,7 +541,13 @@ def _add_name(
 def _cue_names(seg: Segment, out: list[NameCandidate]) -> None:
     text = seg.text
     for m in STRONG_INTRO.finditer(text):
-        parsed = parse_name(read_tokens(text, m.end()), strict=False, trim_common=True)
+        parsed = parse_name(
+            read_tokens(text, m.end()), strict=False, stop_function=True, max_words=4
+        )
+        if parsed is not None and len(parsed.words) == 1:
+            word = parsed.words[0]
+            if lx.is_common(word) and lx.key(word) not in lx.AMBIGUOUS_NAMES:
+                continue
         _add_name(out, parsed, "strong", _order(seg, m.end()), "intro", lexicon=False)
     for m in WEAK_INTRO.finditer(text):
         parsed = parse_name(read_tokens(text, m.end()), strict=True)
@@ -554,17 +580,21 @@ def _lines(text: str) -> Iterator[tuple[int, str]]:
 
 def _signatures(seg: Segment, out: list[NameCandidate]) -> None:
     lines = list(_lines(seg.text))
+    following: list[int] = [-1] * len(lines)
+    nxt = -1
+    for i in range(len(lines) - 1, -1, -1):
+        following[i] = nxt
+        if lines[i][1].strip():
+            nxt = i
     for i, (_off, line) in enumerate(lines):
         stripped = line.strip()
-        if len(stripped) > 32:
+        if len(stripped) > 32 or following[i] < 0:
             continue
         if stripped != "--" and lx.key(stripped.rstrip(",.!:").strip()) not in CLOSINGS:
             continue
-        for off2, nxt in lines[i + 1 :]:
-            if nxt.strip():
-                parsed = full_name(nxt, strict=True)
-                _add_name(out, parsed, "weak", _order(seg, off2), "signature", lexicon=True)
-                break
+        off2, name_line = lines[following[i]]
+        parsed = full_name(name_line, strict=True)
+        _add_name(out, parsed, "weak", _order(seg, off2), "signature", lexicon=True)
 
 
 def _label_of(line: str) -> str | None:
@@ -594,7 +624,10 @@ def _speaker_labels(segments: Sequence[Segment], out: list[NameCandidate]) -> No
             if not label:
                 continue
             parsed = full_name(label, strict=True)
-            if parsed is None or any(lx.is_label_stop(w) for w in parsed.words):
+            if parsed is None:
+                continue
+            role = all(lx.key(w) in lx.ROLE_WORDS for w in parsed.words)
+            if not role and any(lx.is_label_stop(w) for w in parsed.words):
                 continue
             k = lx.key(" ".join(parsed.tokens))
             stat = stats.get(k)
@@ -604,7 +637,7 @@ def _speaker_labels(segments: Sequence[Segment], out: list[NameCandidate]) -> No
     if len(stats) < 2:
         return
     for stat in stats.values():
-        if stat.count >= 2:
+        if stat.count >= 2 and acceptable(stat.parsed.words, lexicon=True, plurals=True):
             _add_name(out, stat.parsed, "strong", stat.order, "label", lexicon=True)
 
 
@@ -646,8 +679,11 @@ def _machine(seg: Segment, caps: Captures) -> None:
     text = seg.text
     for hit in iter_contexts(text):
         order = _order(seg, hit.start)
+        if not hit.register:
+            continue
         if hit.kind == "user":
-            caps.accounts.append(AccountCandidate(hit.value, order, "context"))
+            rule = "encoded" if hit.tail else "context"
+            caps.accounts.append(AccountCandidate(hit.value, order, rule, hit.tail))
         elif hit.kind == "host":
             caps.hosts.append(HostCandidate(hit.value, order, False, "prompt"))
         else:
