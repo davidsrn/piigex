@@ -49,6 +49,12 @@ def test_rut_compact_not_matched(rut_scrubber: Scrubber) -> None:
     assert rut_scrubber.scan("123456785") == []
 
 
+def test_rut_leading_zero_not_matched(rut_scrubber: Scrubber) -> None:
+    # 01234567-4 is an Israeli ID written NNNNNNNN-N; RUT bodies never start with 0.
+    assert rut_scrubber.scan("01234567-4") == []
+    assert rut_scrubber.scan("01.234.567-4") == []
+
+
 def test_rut_embedded(rut_scrubber: Scrubber) -> None:
     text = "RUT 12.345.678-5, Santiago."
     m = rut_scrubber.scan(text)[0]

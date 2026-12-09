@@ -16,7 +16,7 @@ class RutDetector(Detector):
     default_enabled = True
 
     pattern = re.compile(
-        r"(?<![A-Za-z0-9])(?<!\d\.)(?:\d{1,2}\.\d{3}\.\d{3}|\d{8})-[0-9Kk](?![A-Za-z0-9])",
+        r"(?<![A-Za-z0-9])(?<!\d\.)(?:[1-9]\d?\.\d{3}\.\d{3}|[1-9]\d{7})-[0-9Kk](?![A-Za-z0-9])",
         re.ASCII,
     )
 
