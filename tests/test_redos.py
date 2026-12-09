@@ -105,3 +105,19 @@ def test_harness_flags_quadratic_growth() -> None:
     assert not results["quadratic"].ok, "quadratic was not flagged"
     assert any("superlinear growth" in p for p in results["quadratic"].problems)
     assert results["linear_control"].ok, results["linear_control"].problems
+
+
+def test_harness_flags_sparse_quadratic() -> None:
+    # One trigger every 165 characters keeps t(n) near 5 ms at the default n,
+    # below the slack, so only the 4n vs 16n escalation can catch the growth.
+    jobs = [
+        Job("sparse_quadratic", PATTERN, r"(?<![\w])[A-Z][\w+/]*y"),
+        Job("linear_control", PATTERN, r"(?<![A-Za-z0-9])[A-Z]{2}\d{6}(?![A-Za-z0-9])"),
+    ]
+    cfg = Config()
+    results = run_probes(jobs, workers=len(jobs), probe_timeout=10.0, cfg=cfg)
+
+    sparse = [p for p in results["sparse_quadratic"].problems if p.startswith("sparse_trigger:")]
+    assert sparse, results["sparse_quadratic"].problems
+    assert f"t(n={cfg.escalate * cfg.n})=" in sparse[0]
+    assert results["linear_control"].ok, results["linear_control"].problems

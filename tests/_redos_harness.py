@@ -10,8 +10,17 @@ Two checks run per job:
 - Short near-miss inputs (24 characters that almost match, then ``!``) run
   first. Exponential patterns hang on these and hit the timeout.
 - Scaled inputs run at size n and 2n. A linear pattern takes about twice as
-  long at 2n; ``t2n >= 3 * tn + slack`` flags quadratic or worse growth. The
-  ratio does not depend on how fast or loaded the machine is.
+  long at 2n; ``t2n >= 3 * tn + slack`` flags quadratic or worse growth. A
+  ratio is less sensitive to machine speed than an absolute budget, but it is
+  not immune: timings below a few milliseconds are mostly noise. The absolute
+  ``slack`` keeps such tiny timings from failing on noise alone. It can also
+  hide a sparse quadratic whose t(n) is only a few milliseconds, so when
+  t(n) is below the slack and the ratio still looks superlinear, the check is
+  repeated once at 4n vs 16n with ``t16n >= 8 * t4n + slack``. At that size
+  real growth outruns the slack, and the 4x size step puts the threshold a
+  factor of 2 away from both the linear ratio (4) and the quadratic one (16).
+  The second check measures thread CPU time, so preemption on a busy machine
+  does not count; wall time there produced false flags under load.
 """
 
 from __future__ import annotations
@@ -57,6 +66,19 @@ class Config:
     # Ratios between this and factor are re-measured too: on a noisy machine a
     # quadratic pattern can show 2.8x once and 4x on every other try.
     suspect: float = 2.5
+    # Second check when the slack hid a superlinear ratio: escalate*n vs
+    # escalate*escalate_step*n (4n vs 16n), flagged at escalate_factor.
+    escalate: int = 4
+    escalate_step: int = 4
+    escalate_factor: float = 8.0
+    escalate_suspect: float = 6.0
+    escalate_retries: int = 2
+    # The second check times with thread CPU time, not wall time. Under heavy
+    # load a run of tens of milliseconds gets preempted for whole scheduler
+    # quanta, which inflates long runs more than short ones and fakes growth.
+    # On Windows the thread clock ticks in steps of about 15.6 ms, so this
+    # slack covers a few ticks.
+    escalate_slack_s: float = 0.05
 
 
 # ---------------------------------------------------------------------------
@@ -106,6 +128,9 @@ SCALED_UNITS: list[tuple[str, str, str, str]] = [
     ("phone_us", "", "+1 (2", ""),
     ("phone_parens", "+1", "(", "x"),
     ("phone_seps", "+1", " .-()", ""),
+    # One trigger (a non-word character, then an uppercase letter) every 165
+    # characters, inside a run that a greedy [\w+/]* class can eat to the end.
+    ("sparse_trigger", "", "+A" + "b" * 163, ""),
 ]
 
 _LOOKBEHIND = re.compile(r"^\(\?<!(?:\\.|\[(?:\\.|[^\]])*\]|[^)])*\)")
@@ -183,10 +208,20 @@ def mixed_text(size: int) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _timed(fn: Callable[[str], Any], text: str) -> float:
-    t0 = time.perf_counter()
-    fn(text)
-    return time.perf_counter() - t0
+@dataclass(frozen=True)
+class _Rule:
+    step: int  # the large input is step times the small one
+    factor: float  # ok when t(large) < factor * t(small) + slack
+    suspect: float  # ratios at or above this are re-measured
+    retries: int
+    slack: float
+    clock: Callable[[], float]
+    # Wall time only ever gets inflated (preemption, other processes), so the
+    # best run is the truest. CPU time is not inflated that way but is coarse
+    # on Windows (about 15.6 ms ticks); one run can read 0 or a whole tick,
+    # and only the mean of several runs is unbiased.
+    use_mean: bool = False
+    small_runs: int = 3
 
 
 def _check_growth(
@@ -196,26 +231,67 @@ def _check_growth(
     slack: float,
     cfg: Config,
     tick: Callable[[], None],
+) -> tuple[bool, int, int, float, float]:
+    """Return (ok, small, large, t(small), t(large)) for the check that decided."""
+    first = _Rule(2, cfg.factor, cfg.suspect, cfg.retries, slack, time.perf_counter)
+    ok, tn, t2n = _ratio_check(fn, make, n, first, tick)
+    # The slack absorbed a ratio that looks superlinear: confirm at 4n vs 16n.
+    # Escalating only in this case keeps the extra cost and the extra chances
+    # of a noisy false flag low.
+    if ok and tn < slack and t2n >= cfg.suspect * tn:
+        small = cfg.escalate * n
+        second = _Rule(
+            cfg.escalate_step,
+            cfg.escalate_factor,
+            cfg.escalate_suspect,
+            cfg.escalate_retries,
+            cfg.escalate_slack_s,
+            time.thread_time,
+            use_mean=True,
+            small_runs=5,
+        )
+        ok, tn, t2n = _ratio_check(fn, make, small, second, tick)
+        return ok, small, small * cfg.escalate_step, tn, t2n
+    return ok, n, 2 * n, tn, t2n
+
+
+def _ratio_check(
+    fn: Callable[[str], Any],
+    make: Callable[[int], str],
+    n: int,
+    rule: _Rule,
+    tick: Callable[[], None],
 ) -> tuple[bool, float, float]:
     # tick() runs before every timed call, so the parent's timeout applies to
     # one call rather than to all retries of an input together.
-    small, large = make(n), make(2 * n)
+    small, large = make(n), make(rule.step * n)
 
     def timed(text: str) -> float:
         tick()
-        return _timed(fn, text)
+        t0 = rule.clock()
+        fn(text)
+        return rule.clock() - t0
 
-    # t(n) is the best of two runs: an inflated t(n) would hide real growth.
-    tn = min(timed(small), timed(small))
-    t2n = timed(large)
+    def agg(times: list[float]) -> float:
+        return sum(times) / len(times) if rule.use_mean else min(times)
+
+    # t(n) uses several runs: an inflated t(n) would hide real growth.
+    small_times = [timed(small) for _ in range(rule.small_runs)]
+    large_times = [timed(large)]
+    tn, t2n = agg(small_times), agg(large_times)
     tries = 1
-    # Re-measure failing or borderline results, keeping the best time of each
-    # size, so one scheduler hiccup neither fails nor hides real growth.
-    while t2n >= cfg.suspect * tn + slack and tries < cfg.retries:
-        tn = min(tn, timed(small))
-        t2n = min(t2n, timed(large))
+    # Re-measure failing or borderline results so one scheduler hiccup
+    # neither fails nor hides real growth.
+    while t2n >= rule.suspect * tn + rule.slack and tries < rule.retries:
+        small_times.append(timed(small))
+        large_times.append(timed(large))
+        tn, t2n = agg(small_times), agg(large_times)
         tries += 1
-    return t2n < cfg.factor * tn + slack, tn, t2n
+    return t2n < rule.factor * tn + rule.slack, tn, t2n
+
+
+def _growth_problem(label: str, small: int, large: int, ts: float, tl: float) -> str:
+    return f"{label}: superlinear growth, t(n={small})={ts:.4f}s t(n={large})={tl:.4f}s"
 
 
 def _pattern_runner(pattern: re.Pattern[str]) -> Callable[[str], Any]:
@@ -234,7 +310,7 @@ def _run_job(job: Job, cfg: Config, report: Callable[[str], None]) -> list[str]:
         from piigex.detectors import get_registry
 
         scrubber = Scrubber(detectors=list(get_registry())) if job.payload == "all" else Scrubber()
-        ok, tn, t2n = _check_growth(
+        ok, small, large, tn, t2n = _check_growth(
             scrubber.scan,
             mixed_text,
             cfg.scrubber_n,
@@ -243,7 +319,7 @@ def _run_job(job: Job, cfg: Config, report: Callable[[str], None]) -> list[str]:
             lambda: report("mixed"),
         )
         if not ok:
-            problems.append(f"mixed: superlinear growth, t(n)={tn:.4f}s t(2n)={t2n:.4f}s")
+            problems.append(_growth_problem("mixed", small, large, tn, t2n))
         return problems
 
     pattern = re.compile(job.payload, job.flags)
@@ -253,11 +329,11 @@ def _run_job(job: Job, cfg: Config, report: Callable[[str], None]) -> list[str]:
         report(label)
         run(text)
     for label, make in scaled_inputs(prefix, job.inputs):
-        ok, tn, t2n = _check_growth(
+        ok, small, large, tn, t2n = _check_growth(
             run, make, cfg.n, cfg.slack_s, cfg, lambda label=label: report(label)
         )
         if not ok:
-            problems.append(f"{label}: superlinear growth, t(n)={tn:.4f}s t(2n)={t2n:.4f}s")
+            problems.append(_growth_problem(label, small, large, tn, t2n))
     return problems
 
 
@@ -319,15 +395,22 @@ def run_probes(
         send_end.close()
         live.append(_Child(proc=proc, conn=recv_end, pending=list(pending)))
 
-    def retire(child: _Child, problem: str | None) -> None:
+    def retire(child: _Child, reason: str | None, limit: float = 0.0) -> None:
         live.remove(child)
-        if problem is not None:
+        if reason == "timeout":
             child.proc.terminate()
         child.proc.join(5)
         child.conn.close()
-        if problem is None:
+        if reason is None:
             return
-        hung = child.current or child.pending[0].job_id
+        if reason == "timeout":
+            problem = f"{child.label}: timed out after {limit:.1f}s"
+        else:
+            problem = f"{child.label}: child exited with code {child.proc.exitcode}"
+        hung = child.current or (child.pending[0].job_id if child.pending else "")
+        if not hung:
+            # The child died after its last "done" message; nothing was lost.
+            return
         results[hung] = Result(hung, ok=False, problems=[problem])
         rest = [j for j in child.pending if j.job_id != hung]
         if rest:
@@ -359,9 +442,9 @@ def run_probes(
                             retire(child, None)
                             break
                 except (EOFError, OSError):
-                    retire(child, f"{child.label}: child exited with code {child.proc.exitcode}")
+                    retire(child, "eof")
                 continue
             limit = probe_timeout if child.ready else startup_timeout
             if time.monotonic() - child.last > limit:
-                retire(child, f"{child.label}: timed out after {limit:.1f}s")
+                retire(child, "timeout", limit)
     return results
