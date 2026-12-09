@@ -24,7 +24,7 @@ class IrdDetector(Detector):
         return bool(_stdnum.is_valid(candidate))
 
     def normalize(self, candidate: str) -> str:
-        return str(_stdnum.compact(candidate))
+        return str(_stdnum.compact(candidate)).lstrip("0")
 
 
 register(IrdDetector())

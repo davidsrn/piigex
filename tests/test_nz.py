@@ -84,3 +84,8 @@ def test_ird_not_confused_with_ssn() -> None:
 
 def test_ird_default_on() -> None:
     assert {d.name for d in get_detectors(regions=["nz"])} == {"nz_ird"}
+
+
+def test_ird_leading_zero_shares_token() -> None:
+    s = Scrubber(detectors=["nz_ird"], stable_tokens=True)
+    assert s.clean("49-098-576 / 049-098-576") == "{{NZ_IRD_1}} / {{NZ_IRD_1}}"
