@@ -8,6 +8,7 @@ import pytest
 
 from piigex import Scrubber, scan
 from piigex.detectors import get_detectors, get_registry
+from piigex.detectors.secrets._keys import is_secret_key
 from piigex.presets import SECRET_DETECTORS
 
 # All keys below are synthetic: correct shape, made-up content.
@@ -262,9 +263,9 @@ def test_assignment_span_is_value_only() -> None:
         "password = os.environ.get('DB')",
         "token = getenv('TOKEN')",
         "const apiKey = process.env.API_KEY",
-        "password = request.json[key]",
+        "password = request.json(key)",
         "password={password}",
-        "PASSWORD=short",
+        "PASSWORD=abc",
         "PWD=/home/user/project",
         "OLDPWD=/home/user",
         '"input_tokens": 1234567',
@@ -358,6 +359,15 @@ ADVERSARIAL = [
     "password " * 6000,
     "x_password_x_" * 4000,
     "a" * 50000,
+    'password="' + "a" * 50000,
+    "password='" + "\\'" * 25000,
+    'password: "x" ' * 4000,
+    "pass_pass_pass=" * 3000,
+    "-----BEGIN RSA PRIVATE KEY-----" + "\nAAAA" * 10000,
+    "-----BEGIN RSA PRIVATE KEY-----\\n" * 1600,
+    "-----BEGIN PGP PRIVATE KEY BLOCK-----\n" + "A" * 50000,
+    "a://b:" + "c@" * 25000,
+    "://:" + "@" * 50000,
 ]
 
 
@@ -376,3 +386,202 @@ def test_url_credentials_stable_tokens() -> None:
         "a://{{SECRETS_URL_CREDENTIALS_1}}@h b://{{SECRETS_URL_CREDENTIALS_2}}@h "
         "c://{{SECRETS_URL_CREDENTIALS_1}}@h"
     )
+
+
+# ---------------------------------------------------------------------------
+# Fix round 1
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        ("DB_PASSWORD=Xy7(k2!Lm9q", "DB_PASSWORD={{SECRETS_ASSIGNMENT}}"),
+        ("DB_PASSWORD=Ab3[k2]Lm9q", "DB_PASSWORD={{SECRETS_ASSIGNMENT}}"),
+    ],
+)
+def test_assignment_keeps_passwords_with_brackets(text: str, expected: str) -> None:
+    assert Scrubber(detectors=["secrets_assignment"]).clean(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "password = get_secret('db')",
+        "password = vault.read('db')",
+        "token = secrets.get('gh')",
+        "token = config.tokens['gh']",
+        "api_key = ENV['API_KEY']",
+        "api_key = System.getenv('API_KEY')",
+        "secret = os.getenv('S')",
+        "secret = import.meta.env.VITE_SECRET",
+    ],
+)
+def test_assignment_rejects_code_shapes(text: str) -> None:
+    assert Scrubber(detectors=["secrets_assignment"]).clean(text) == text
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        ("DB_PASS=hunter22", "DB_PASS={{SECRETS_ASSIGNMENT}}"),
+        ("SMTP_PASS: hunter22", "SMTP_PASS: {{SECRETS_ASSIGNMENT}}"),
+        ("redisPass=hunter22", "redisPass={{SECRETS_ASSIGNMENT}}"),
+        ("passPhrase=hunter22", "passPhrase={{SECRETS_ASSIGNMENT}}"),
+        ("mysql --pass=hunter22", "mysql --pass={{SECRETS_ASSIGNMENT}}"),
+    ],
+)
+def test_assignment_pass_segment(text: str, expected: str) -> None:
+    assert Scrubber(detectors=["secrets_assignment"]).clean(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["passport=X1234567", "bypass=enabled1", "compass=north123", "PASSENGER=jane_doe", "DBPass=x"],
+)
+def test_assignment_pass_inside_word_ignored(text: str) -> None:
+    assert Scrubber(detectors=["secrets_assignment"]).clean(text) == text
+
+
+@pytest.mark.parametrize(
+    "name,expected",
+    [
+        ("DB_PASS", True),
+        ("redisPass", True),
+        ("client_secret", True),
+        ("apiKey", True),
+        ("Authorization", True),
+        ("passport", False),
+        ("bypass", False),
+        ("PASSENGER", False),
+        ("author", False),
+        ("max_tokens", False),
+        ("PWD", False),
+        ("OLDPWD", False),
+        ("username", False),
+    ],
+)
+def test_is_secret_key(name: str, expected: bool) -> None:
+    assert is_secret_key(name) is expected
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        ("redis://:hunter22@localhost:6379", "redis://{{SECRETS_URL_CREDENTIALS}}@localhost:6379"),
+        ("postgres://bob:p@ss1234@db/x", "postgres://{{SECRETS_URL_CREDENTIALS}}@db/x"),
+        ("https://u:pw1@h?next=a@b", "https://{{SECRETS_URL_CREDENTIALS}}@h?next=a@b"),
+    ],
+)
+def test_url_credentials_empty_user_and_at_sign(text: str, expected: str) -> None:
+    assert Scrubber(detectors=["secrets_url_credentials"]).clean(text) == expected
+
+
+def test_url_credentials_query_at_sign_not_credentials() -> None:
+    text = "https://host:8080?email=a@b.com"
+    assert Scrubber(detectors=["secrets_url_credentials"]).clean(text) == text
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        (
+            'password = "correct horse battery staple"',
+            'password = "{{SECRETS_ASSIGNMENT}}"',
+        ),
+        ("secret: 'two words'", "secret: '{{SECRETS_ASSIGNMENT}}'"),
+        ('token = "a\\"b c d"', 'token = "{{SECRETS_ASSIGNMENT}}"'),
+        (
+            '{\\"password\\": \\"my pass phrase\\"}',
+            '{\\"password\\": \\"{{SECRETS_ASSIGNMENT}}\\"}',
+        ),
+        ('password: "ab", user: "x"', 'password: "ab", user: "x"'),
+        ('password = "unterminated\nnext"', 'password = "unterminated\nnext"'),
+    ],
+)
+def test_assignment_quoted_value_runs_to_closing_quote(text: str, expected: str) -> None:
+    assert Scrubber(detectors=["secrets_assignment"]).clean(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        ("PIN_PASSWORD=abcd", "PIN_PASSWORD={{SECRETS_ASSIGNMENT}}"),
+        ("'password' => 'hunter22'", "'password' => '{{SECRETS_ASSIGNMENT}}'"),
+        (':password => "hunter22"', ':password => "{{SECRETS_ASSIGNMENT}}"'),
+        ('password := "hunter22"', 'password := "{{SECRETS_ASSIGNMENT}}"'),
+    ],
+)
+def test_assignment_short_values_and_arrows(text: str, expected: str) -> None:
+    assert Scrubber(detectors=["secrets_assignment"]).clean(text) == expected
+
+
+@pytest.mark.parametrize("text", ["password=abc", "password: true", "token: null", "pwd=none"])
+def test_assignment_short_placeholders_kept(text: str) -> None:
+    assert Scrubber(detectors=["secrets_assignment"]).clean(text) == text
+
+
+def test_clean_json_key_aware() -> None:
+    s = Scrubber(detectors=["secrets_assignment", "intl_email"])
+    obj = {
+        "db": {"password": "hunter 22", "user": "bob", "apiKey": "changeme"},
+        "env": [{"GITHUB_TOKEN": "abcd"}],
+        "mail": "alice@example.com",
+        "auth": {"token": "Xy7(k2!Lm9q"},
+        "passport": "X1234567",
+    }
+    assert s.clean_json(obj) == {
+        "db": {"password": "{{SECRETS_ASSIGNMENT}}", "user": "bob", "apiKey": "changeme"},
+        "env": [{"GITHUB_TOKEN": "{{SECRETS_ASSIGNMENT}}"}],
+        "mail": "{{EMAIL}}",
+        "auth": {"token": "{{SECRETS_ASSIGNMENT}}"},
+        "passport": "X1234567",
+    }
+
+
+def test_scan_json_key_aware() -> None:
+    s = Scrubber(detectors=["secrets_assignment"])
+    matches = s.scan_json({"db": {"password": "hunter 22", "apiKey": "abc"}})
+    assert [(m.name, m.path, m.value, m.valid) for m in matches] == [
+        ("secrets_assignment", "db.password", "hunter 22", True)
+    ]
+
+
+def test_json_key_aware_stable_tokens_and_validate_false() -> None:
+    s = Scrubber(detectors=["secrets_assignment"], stable_tokens=True)
+    assert s.clean_json({"password": "hunter 22"}) == {"password": "{{SECRETS_ASSIGNMENT_1}}"}
+    s2 = Scrubber(detectors=["secrets_assignment"], validate=False)
+    assert s2.clean_json({"password": "changeme"}) == {"password": "{{SECRETS_ASSIGNMENT}}"}
+
+
+def test_json_key_aware_needs_assignment_detector() -> None:
+    s = Scrubber(detectors=["intl_email"])
+    assert s.clean_json({"password": "hunter 22"}) == {"password": "hunter 22"}
+    assert Scrubber().clean_json({"password": "hunter 22"}) == {"password": "hunter 22"}
+
+
+PGP_BODY = "Version: GnuPG v2 (GNU/Linux)\n\nlQOYBF" + "A1b2C3d4" * 10 + "\n=Ab12"
+PGP = f"-----BEGIN PGP PRIVATE KEY BLOCK-----\n{PGP_BODY}\n-----END PGP PRIVATE KEY BLOCK-----"
+B64_LINE = "MIIEowIBAAKCAQEA" + "Ab1Cd2Ef3Gh4Ij5Kl6Mn7Op8Qr9St0Uv1Wx2Yz3Ab4Cd5Ef6"
+
+
+def test_private_key_pgp_block() -> None:
+    s = Scrubber(detectors=["secrets_private_key"])
+    assert s.clean(f"key:\n{PGP}\ndone") == "key:\n{{SECRETS_PRIVATE_KEY}}\ndone"
+    mixed = PGP.replace("END PGP PRIVATE KEY BLOCK", "END PGP PRIVATE KEY")
+    assert s.clean(mixed) == mixed
+
+
+@pytest.mark.parametrize("nl", ["\n", "\\n", "\r\n"])
+def test_private_key_truncated(nl: str) -> None:
+    s = Scrubber(detectors=["secrets_private_key"])
+    head = "-----BEGIN RSA PRIVATE KEY-----"
+    text = f"{head}{nl}{B64_LINE}{nl}{B64_LINE}{nl}and then the paste stopped"
+    out = s.clean(text)
+    assert out == f"{{{{SECRETS_PRIVATE_KEY}}}}{nl}and then the paste stopped"
+
+
+def test_private_key_truncated_too_short_kept() -> None:
+    s = Scrubber(detectors=["secrets_private_key"])
+    text = "-----BEGIN RSA PRIVATE KEY-----\nMIIEow\nthat is all"
+    assert s.clean(text) == text
