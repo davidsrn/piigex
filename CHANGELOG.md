@@ -227,6 +227,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `pl_regon` matched the last 14 digits of a longer digit run, because its
+  14-digit branch had no left guard. `ref 919259818400008` became
+  `ref 9{{PL_REGON}}`. Both forms now need a non-digit, or the start or end of
+  the text, on each side, like `pl_nip` and `pl_pesel`. Letters may touch the
+  number, so `REGON192598184` and `REGON19259818400008` are still redacted.
 - A value right after a lookalike that failed its checksum was not redacted. With
   `validate=True`, the scanner jumped to the end of the invalid candidate, so
   `1234 5678 9012 3456 4111111111111111` kept the real card number and
