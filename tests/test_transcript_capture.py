@@ -651,6 +651,25 @@ _ADVERSARIAL = [
     "my name is Ana " + "Monday " * 7_142,
     "I'm Ana Ruiz " + "Can Bob " * 6_250,
     "C:\\Users\\mnunez" + "   1" * 12_500,
+    "ssh " * 12_500,
+    "ssh" + " -p 22" * 8_333,
+    "ssh -o " + "a" * 50_000,
+    "scp" + " a" * 25_000 + "@b",
+    "scp " + "a " * 25_000 + "b@c:",
+    "ssh a@" + "b." * 25_000,
+    "ssh " + "a@b " * 12_500,
+    " " * 50_000 + "a@b:~$",
+    "\\033]0;" + "a" * 50_000,
+    "\\033]0;a@b" + " x" * 25_000,
+    "\x1b]" + "\\a" * 25_000,
+    "\\033]0;t\\007" * 7_142 + "a@b:~$",
+    "C:\\Users\\Qz Leeman" + " Lee" * 12_500,
+    "C:\\Users\\Qz Leeman" + "   <DIR>" * 6_250,
+    "C:\\Users\\Qz Leeman Desktop" * 1_851,
+    "Hi Jo " + "Park " * 10_000,
+    "Regards,\n" + "Jo Park\n" * 6_250,
+    "my name is Julio " + "Ruiz " * 10_000,
+    "I'm Ana " + "Abril " * 10_000,
 ]
 
 
@@ -866,6 +885,15 @@ def _capture_time(text: str) -> float:
         "C:\\Users\\mnunez   1,024 bytes\n",
         "\x1b[01;32mjo@box\x1b[00m:\x1b[01;34m~/r\x1b[00m$ ls\n",
         "\x1b]0;jo@box: ~/r\x07\n",
+        "$ ssh -p 22 jo@box\n",
+        "scp f jo@box:/tmp\n",
+        "  jo@box:~$ ls\n",
+        "\\033]0;jo@box\\007\n",
+        "C:\\Users\\Qz Leeman Desktop\n",
+        "C:\\Users\\Qz Leeman   <DIR>\n",
+        "Hi Jo Park,\nRegards,\nJo Park\n",
+        "my name is Julio Ruiz Can Bob. ",
+        "I'm Ana Abril Gil. ",
     ],
 )
 def test_particle_and_profile_capture_scales_linearly(unit: str) -> None:
@@ -1135,3 +1163,54 @@ def test_common_later_words_mark_the_candidate() -> None:
         ("Jo Park", True),
         ("Bob Lane", False),
     ]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "$ ssh mnunez@workbox",
+        "ssh -p 22 mnunez@workbox",
+        "ssh -v -i ~/.ssh/id_ed25519 mnunez@workbox uptime",
+        "run `ssh mnunez@workbox` first",
+        "scp file mnunez@workbox:/tmp",
+        "scp mnunez@workbox:/var/log/x.log .",
+        "sftp mnunez@workbox",
+        "rsync -av src/ mnunez@workbox:/dst",
+        "  mnunez@workbox:~$ ls",
+        "\tmnunez@workbox:~/repo$ make",
+        "\\033]0;mnunez@workbox: ~/repo\\007",
+        "\x1b]1;mnunez@workbox: ~\x07",
+        "\x1b]0;mnunez@workbox\x07",
+        "\x1b]2;mnunez@workbox vim\x07",
+        "\\033]0;title\\007mnunez@workbox:~$ ls",
+    ],
+)
+def test_ssh_indented_and_title_prompts_are_captured(line: str) -> None:
+    assert accounts(line) == ["mnunez"]
+    assert hosts(line) == ["workbox"]
+
+
+@pytest.mark.parametrize(
+    ("line", "account"),
+    [
+        ("ssh mnunez@10.0.0.5", "mnunez"),
+        ("ssh mnunez@workbox.example.com", "mnunez"),
+    ],
+)
+def test_ssh_dotted_host_gives_account_only(line: str, account: str) -> None:
+    assert accounts(line) == [account]
+    assert hosts(line) == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Use ssh with a key, not a password.",
+        "ssh is great, mail bob@workbox now",
+        "openssh mnunez@workbox",
+        "scp file.txt server:/tmp",
+        "mail ana@example.com: hi",
+    ],
+)
+def test_ssh_prose_is_not_a_target(text: str) -> None:
+    assert accounts(text) == []

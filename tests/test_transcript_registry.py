@@ -583,6 +583,8 @@ def test_alias_patterns_are_linear() -> None:
             "\\U0001F60" * 5_000,
             "\\u001b7" * 7_142,
             "\x1b7Marta" * 5_000,
+            "\\007Marta" * 5_000,
+            "\\00" * 16_666,
         ]:
             start = time.perf_counter()
             for _ in pattern.finditer(text):
@@ -1331,6 +1333,62 @@ def test_common_surname_from_weak_rule_is_capitalized_only(text: str) -> None:
     assert run("Jo Park and jo park") == "{{PERSON_1}} and {{PERSON_1}}"
     assert run("Park agreed in the park") == "{{PERSON_1}} agreed in the park"
     assert run("PARK and park") == "PARK and park"
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("$ ssh mnunez@workbox", "$ ssh {{USER_1}}@{{HOST_1}}"),
+        ("ssh -p 22 mnunez@workbox", "ssh -p 22 {{USER_1}}@{{HOST_1}}"),
+        ("scp file mnunez@workbox:/tmp", "scp file {{USER_1}}@{{HOST_1}}:/tmp"),
+        ("  mnunez@workbox:~$ ls", "  {{USER_1}}@{{HOST_1}}:~$ ls"),
+        (
+            "\\033]0;mnunez@workbox: ~/repo\\007",
+            "\\033]0;{{USER_1}}@{{HOST_1}}: ~/repo\\007",
+        ),
+        ("\x1b]1;mnunez@workbox\x07", "\x1b]1;{{USER_1}}@{{HOST_1}}\x07"),
+        ("\x1b]0;mnunez@workbox\x07", "\x1b]0;{{USER_1}}@{{HOST_1}}\x07"),
+    ],
+)
+def test_ssh_and_title_prompts_redact(line: str, expected: str) -> None:
+    reg = build([line], zone="machine")
+    assert [a.value for a in reg.accounts] == ["mnunez"]
+    assert [h.value for h in reg.hosts] == ["workbox"]
+    run = Run(reg)
+    assert run(line) == expected
+    assert run("ask mnunez on workbox") == "ask {{USER_1}} on {{HOST_1}}"
+    assert reg.audit(expected, scrubber=Scrubber(detectors=[])) == 0
+
+
+def test_short_ssh_account_redacted_in_context_only() -> None:
+    line = "ssh jo@box"
+    reg = build([line], zone="machine")
+    run = Run(reg)
+    assert run(line) == "ssh {{USER_1}}@{{HOST_1}}"
+    assert run("jo and box") == "jo and box"
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "ssh git@github.com",
+        "ssh -T git@gitlab.com",
+        "ssh root@localhost",
+        "ssh ubuntu@ubuntu",
+        "scp f ec2-user@runner:/tmp",
+        "\x1b]0;root@localhost: ~\x07",
+    ],
+)
+def test_ssh_generic_accounts_and_hosts_excluded(line: str) -> None:
+    reg = build([line], zone="machine")
+    assert reg.accounts == []
+    assert reg.hosts == []
+    assert Run(reg, Scrubber(detectors=[]))(line) == line
+
+
+def test_name_after_literal_octal_bel() -> None:
+    reg = build([], names=["Marta Núñez"])
+    assert Run(reg)("\\007Marta") == "\\007{{PERSON_1}}"
 
 
 @pytest.mark.parametrize("text", ["Hi Team Lead,", "Thanks Mark Down", "Best,\nAcme Support"])

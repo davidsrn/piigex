@@ -504,8 +504,13 @@ _UCHARS = r"[^\s\\/:*?\"<>|%,;'`(){}\[\]]"
 # Terminal escape sequences in raw or literal form. registry._LEFT holds the matching
 # lookbehind boundaries; keep the two in step when adding a sequence.
 _ESC = r"(?:\x1b|\\u001[bB]|\\x1[bB]|\\e|\\033)"
-_CSI = r"(?:" + _ESC + r"(?:\[[0-9;?]{0,16}[@-~]|\][^\x07\n]{0,200}\x07|[()][AB0-2]|[0-9=>]))"
-_PFX = r"^" + _CSI + r"{0,4}(?:\([^()\n]{1,38}\)[ \t]?)?" + _CSI + r"{0,4}"
+_TEXT_BEL = r"\\(?:x07|a|u0007|007)"
+_BEL = r"(?:\x07|" + _TEXT_BEL + ")"
+# An OSC body ends at the first raw BEL, or at the first backslash when that starts a BEL
+# escape, so each sequence has at most two ways to end.
+_OSC = r"\](?:[^\x07\n]{0,200}\x07|[^\x07\\\n]{0,200}" + _TEXT_BEL + ")"
+_CSI = r"(?:" + _ESC + r"(?:\[[0-9;?]{0,16}[@-~]|" + _OSC + r"|[()][AB0-2]|[0-9=>]))"
+_PFX = r"^[ \t]{0,8}" + _CSI + r"{0,4}(?:\([^()\n]{1,38}\)[ \t]?)?" + _CSI + r"{0,4}"
 _TOKEN = r"\{\{[A-Z][A-Z0-9_]*_\d+\}\}"
 _PU = r"(?P<u>[a-z_][a-z0-9_-]{0,31}|" + _TOKEN + ")"
 _PH = r"(?P<h>[A-Za-z0-9][A-Za-z0-9-]{0,62}|" + _TOKEN + ")"
@@ -541,7 +546,7 @@ _DOMAIN = 7
 
 _C = _CSI + r"{0,4}"
 _AT = _PU + _C + "@" + _C + _PH + _C
-_OSC_END = r"(?:\x07|\\x07|\\a|\\u0007|" + _ESC + r"\\)"
+_OSC_END = r"(?:" + _BEL + "|" + _ESC + r"\\)"
 
 PROMPTS: tuple[re.Pattern[str], ...] = (
     re.compile(_PFX + _AT + ":" + _C + r"[~/][^\s$#%]{0,200}[ \t]?[$#%]", re.MULTILINE),
@@ -552,7 +557,31 @@ PROMPTS: tuple[re.Pattern[str], ...] = (
         re.MULTILINE,
     ),
     re.compile(
-        _ESC + r"\][02];" + _PU + "@" + _PH + r":[ \t]?[~/][^\x07\x1b\\\n]{0,200}" + _OSC_END
+        _ESC + r"\][012];" + _PU + "@" + _PH + r"(?:[: \t][^\x07\x1b\\\n]{0,200})?" + _OSC_END
+    ),
+)
+
+_SSH_OPTS = r"(?:[ \t]{1,4}-[A-Za-z0-9]{1,12}(?:[ \t]{1,4}[^\s@-][^\s@]{0,200})?){0,6}"
+_DOTS = r"(?P<d>(?:\.[A-Za-z0-9-]{1,63}){0,8})"
+SSH_TARGETS: tuple[re.Pattern[str], ...] = (
+    re.compile(
+        r"(?<![\w-])(?:ssh|mosh)"
+        + _SSH_OPTS
+        + r"[ \t]{1,4}"
+        + _PU
+        + "@"
+        + _PH
+        + _DOTS
+        + r"(?![\w@-])"
+    ),
+    re.compile(
+        r"(?<![\w-])(?:scp|sftp|rsync)(?:[ \t]{1,4}[^\s@]{1,200}){0,6}[ \t]{1,4}"
+        + _PU
+        + "@"
+        + _PH
+        + _DOTS
+        + r"(?=:|[ \t]|$)",
+        re.MULTILINE,
     ),
 )
 
@@ -594,6 +623,7 @@ PATTERNS: tuple[re.Pattern[str], ...] = (
     _ANY_WORD,
     *USER_CONTEXTS,
     *PROMPTS,
+    *SSH_TARGETS,
     *REMOTES,
     WINDOWS_HOST,
     SUFFIX_HOST,
@@ -676,6 +706,18 @@ def iter_contexts(text: str) -> Iterator[ContextHit]:
             if not u.startswith("{{"):
                 yield ContextHit("user", u, m.start("u"), m.end("u"))
             if not h.startswith("{{"):
+                yield ContextHit("host", h, m.start("h"), m.end("h"))
+    ssh = (
+        SSH_TARGETS
+        if "@" in text and ("ssh" in low or "scp" in low or "sftp" in low or "rsync" in low)
+        else ()
+    )
+    for pat in ssh:
+        for m in pat.finditer(text):
+            u, h = m.group("u"), m.group("h")
+            if not u.startswith("{{"):
+                yield ContextHit("user", u, m.start("u"), m.end("u"))
+            if not h.startswith("{{") and not m.group("d"):
                 yield ContextHit("host", h, m.start("h"), m.end("h"))
     remotes = REMOTES if "git@" in low or "://" in low else ()
     for i, pat in enumerate(remotes):
