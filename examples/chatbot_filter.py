@@ -7,7 +7,7 @@
 #   scrubbed = piigex.clean(user_message)
 #   # -> send to LLM here:
 #   # response = anthropic.Anthropic().messages.create(
-#   #     model="claude-opus-4-5",
+#   #     model="claude-opus-5-5",
 #   #     max_tokens=1024,
 #   #     messages=[{"role": "user", "content": scrubbed}],
 #   # )

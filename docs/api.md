@@ -120,7 +120,7 @@ s.clean("Compare ES91 2100 0418 4502 0005 1332 with ES9121000418450200051332")
 For state that persists across `clean()` calls, pass a `TokenMap`:
 
 ```python
-from piigex.tokens import TokenMap
+from piigex import TokenMap
 
 tm = TokenMap()
 s = Scrubber(stable_tokens=True, token_map=tm)
@@ -184,7 +184,7 @@ Keys that contain `.`, `[`, or `]` are bracket-quoted in the path
 ## `TokenMap`
 
 ```python
-from piigex.tokens import TokenMap
+from piigex import TokenMap
 
 tm = TokenMap()
 tm.get("intl_iban", "es9121000418450200051332")  # -> 1 (first time)
