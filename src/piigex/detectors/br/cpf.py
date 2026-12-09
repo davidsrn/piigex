@@ -16,7 +16,8 @@ class CpfDetector(Detector):
     default_enabled = True
 
     pattern = re.compile(
-        r"(?<![A-Za-z0-9])(?<!\d\.)(?:\d{3}\.\d{3}\.\d{3}|\d{9})-\d{2}(?![A-Za-z0-9])",
+        r"(?<![A-Za-z0-9])(?<!\d\.)(?<!\d-)"
+        r"(?:\d{3}\.\d{3}\.\d{3}|\d{9})-\d{2}(?![A-Za-z0-9])",
         re.ASCII,
     )
 

@@ -53,6 +53,11 @@ def test_cpf_not_inside_word_or_number(cpf_scrubber: Scrubber) -> None:
     assert cpf_scrubber.scan("123.456.789-091") == []
 
 
+@pytest.mark.parametrize("text", ["x 99-123.456.789-09", "x 99-123456789-09"])
+def test_cpf_not_after_digit_dash(cpf_scrubber: Scrubber, text: str) -> None:
+    assert cpf_scrubber.scan(text) == []
+
+
 def test_cpf_followed_by_dash_digits_still_redacted(cpf_scrubber: Scrubber) -> None:
     assert cpf_scrubber.clean("123.456.789-09-1") == "{{BR_CPF}}-1"
 
