@@ -1,0 +1,34 @@
+{
+  "model": "fake-model",
+  "messages": [
+    {
+      "role": "system",
+      "content": "You are a support agent."
+    },
+    {
+      "role": "user",
+      "content": "Hi, I'm Marta Núñez, account mnunez."
+    },
+    {
+      "role": "assistant",
+      "content": "Hello Marta, how can I help?"
+    },
+    {
+      "role": "tool",
+      "content": "ticket 42 opened"
+    },
+    {
+      "role": "human",
+      "content": "Thanks!"
+    },
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "list content is not generic"
+        }
+      ]
+    }
+  ]
+}
