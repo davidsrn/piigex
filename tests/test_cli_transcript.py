@@ -593,3 +593,109 @@ def test_reply_in_other_encoding_falls_back(
     src.write_bytes(reply)
     r = cli(["restore", str(src), "--map", str(mp)])
     assert f"not {source} like the redacted file" in r.err
+
+
+# --- legacy and mixed encodings, write order (review round 2) -------------------------------
+
+
+@pytest.mark.parametrize(
+    "sample",
+    [
+        "User: Je suis Marta Núñez. CAFÉ\u00a0: oui\n",
+        "User: Je suis Marta Núñez.\nSubject: “NOTE FOR JOSÉ”\n",
+    ],
+)
+@pytest.mark.parametrize("names", [[], ["--name", "Marta Núñez"]])
+def test_cp1252_samples_through_cli(
+    cli: Any, tmp_path: Path, sample: str, names: list[str]
+) -> None:
+    original = sample.encode("cp1252")
+    back, m = _round_trip(cli, tmp_path, original, *names)
+    redacted = (tmp_path / "o.txt").read_bytes()
+    assert b"Marta" not in redacted and b"N\xfa\xf1ez" not in redacted
+    assert m["source_encoding"] == "cp1252"
+    assert back == original
+
+
+@pytest.mark.parametrize("names", [[], ["--name", "Marta Núñez"]])
+def test_mixed_file_name_in_cp1252_bytes_strict_fails(
+    cli: Any, tmp_path: Path, names: list[str]
+) -> None:
+    src = tmp_path / "in.txt"
+    src.write_bytes("café über naïve: ".encode() + b"Je suis Marta N\xfa\xf1ez.\n")
+    out = tmp_path / "o.txt"
+    r = cli(["transcript", str(src), "-o", str(out), "--map", str(tmp_path / "m.json"), *names])
+    assert r.code == 1
+    assert "convert the file to UTF-8" in r.err
+    assert "nothing written" in r.err
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["in.txt"]
+    r = cli(["transcript", str(src), "-o", str(out), "--no-strict", *names])
+    assert r.code == 0
+    assert "the leak audit found" in r.err
+    assert out.exists()
+
+
+def test_mixed_file_harmless_stray_bytes_through_cli(cli: Any, tmp_path: Path) -> None:
+    original = "café über naïve: my name is Marta Núñez, ".encode() + b"\xff\n"
+    back, m = _round_trip(cli, tmp_path, original)
+    assert m["source_encoding"] == "utf-8+surrogateescape"
+    assert back == original
+
+
+def test_report_encoding_matches_map(cli: Any, tmp_path: Path) -> None:
+    src = tmp_path / "in.txt"
+    src.write_bytes("café über naïve ".encode() + b"\xff\n")
+    mp = tmp_path / "m.json"
+    r = cli(["transcript", str(src), "--map", str(mp), "--report"])
+    report = json.loads(r.err[r.err.index("{") : r.err.rindex("}") + 1])
+    assert report["encoding"] == json.loads(mp.read_text(encoding="utf-8"))["source_encoding"]
+
+
+def test_map_write_failure_leaves_no_output(cli: Any, tmp_path: Path) -> None:
+    src = write(tmp_path / "in.txt", "my name is Jo Park")
+    out = tmp_path / "o.txt"
+    r = cli(["transcript", str(src), "-o", str(out), "--map", str(tmp_path / "no" / "m.json")])
+    assert r.code == 2 and "nothing written" in r.err
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["in.txt"]
+
+
+def test_output_write_failure_leaves_no_map(cli: Any, tmp_path: Path) -> None:
+    src = write(tmp_path / "in.txt", "my name is Jo Park")
+    mp = tmp_path / "m.json"
+    r = cli(["transcript", str(src), "-o", str(tmp_path / "no" / "o.txt"), "--map", str(mp)])
+    assert r.code == 2
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["in.txt"]
+
+
+def test_stdout_output_with_map_failure_writes_nothing(cli: Any, tmp_path: Path) -> None:
+    src = write(tmp_path / "in.txt", "my name is Jo Park")
+    r = cli(["transcript", str(src), "--map", str(tmp_path / "no" / "m.json")])
+    assert (r.code, r.out) == (2, b"")
+
+
+def test_restore_invalid_utf16_reply_with_utf16_map_exit_2(cli: Any, tmp_path: Path) -> None:
+    mp = tmp_path / "m.json"
+    mp.write_text(
+        json.dumps({"piigex_map": 1, "source_encoding": "utf-16-le", "tokens": {}}),
+        encoding="utf-8",
+    )
+    reply = tmp_path / "r.txt"
+    reply.write_bytes(b"\xff\xfe\x00\xd8a\x00")
+    r = cli(["restore", str(reply), "--map", str(mp)])
+    assert r.code == 2 and "not valid UTF-16-LE" in r.err
+
+
+def test_staging_failure_removes_temp_files(
+    cli: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    src = write(tmp_path / "in.txt", "my name is Jo Park")
+
+    def fail(fd: int) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr("piigex.cli.os.fsync", fail)
+    r = cli(
+        ["transcript", str(src), "-o", str(tmp_path / "o.txt"), "--map", str(tmp_path / "m.json")]
+    )
+    assert r.code == 2 and "No space left" in r.err
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["in.txt"]

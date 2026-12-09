@@ -27,6 +27,7 @@ from piigex.transcript.redactor import (
 )
 from piigex.transcript.registry import ENCODED_ONLY_NOTE, MAP_WARNING, REGISTRY_KINDS, TOKEN_RE
 from piigex.transcript.segments import TranscriptFormatError
+from piigex.types import Match
 
 # All names, accounts, hosts and identifiers below are fictional.
 
@@ -394,7 +395,7 @@ def test_redact_file_and_bytes_encodings(tmp_path: Path) -> None:
 def test_mixed_encoding_keeps_stray_byte_and_redacts_utf8_names() -> None:
     data = "Núñez approved it. Marta too.".encode() + b"\xe9\n"
     res = TranscriptRedactor(names=["Marta Núñez"]).redact_bytes(data)
-    assert res.encoding == "utf-8"
+    assert res.encoding == "utf-8+surrogateescape"
     assert res.to_bytes() == b"{{PERSON_1}} approved it. {{PERSON_1}} too.\xe9\n"
     assert res.report["notes"][-1].startswith("1 byte(s) are not valid UTF-8")
     assert res.report["audit"]["failures"] == 0
@@ -839,7 +840,7 @@ def test_pure_cp1252_file_is_read_as_windows_1252() -> None:
 def test_mixed_file_with_stray_ff_keeps_surrogateescape() -> None:
     data = "Núñez approved it.".encode() + b"\xff\n"
     res = TranscriptRedactor(names=["Marta Núñez"]).redact_bytes(data)
-    assert res.encoding == "utf-8"
+    assert res.encoding == "utf-8+surrogateescape"
     assert res.to_bytes() == b"{{PERSON_1}} approved it.\xff\n"
 
 
@@ -847,7 +848,7 @@ def test_mixed_file_with_stray_ff_keeps_surrogateescape() -> None:
 def test_bytes_undefined_in_cp1252_keep_surrogateescape(byte: int) -> None:
     data = b"IBAN GB29NWBK60161331926819 " + bytes([byte]) + b"\n"
     text, encoding = decode_bytes(data)
-    assert encoding == "utf-8"
+    assert encoding == "utf-8+surrogateescape"
     res = TranscriptRedactor().redact_bytes(data)
     assert res.to_bytes() == b"IBAN {{IBAN_1}} " + bytes([byte]) + b"\n"
 
@@ -859,3 +860,97 @@ def test_encode_output_falls_back_to_utf8() -> None:
     assert note is not None and "UTF-8" in note
     result = TranscriptResult("\u0141", {}, {}, None, "cp1252")
     assert result.to_bytes() == "\u0141".encode()
+
+
+# --- legacy and mixed encodings (review round 2) -------------------------------------------
+
+CP1252_INTRO = "User: Je suis Marta Núñez. CAFÉ\u00a0: oui\n"
+CP1252_SUBJECT = "User: Je suis Marta Núñez.\nSubject: “NOTE FOR JOSÉ”\n"
+
+
+@pytest.mark.parametrize("sample", [CP1252_INTRO, CP1252_SUBJECT])
+@pytest.mark.parametrize("names", [(), ("Marta Núñez",)])
+def test_cp1252_with_one_valid_utf8_sequence_is_cp1252(sample: str, names: tuple[str, ...]) -> None:
+    data = sample.encode("cp1252")
+    assert data.decode("utf-8", errors="replace").count("\ufffd") >= 2
+    res = TranscriptRedactor(names=names).redact_bytes(data)
+    assert res.encoding == "cp1252"
+    assert res.token_map["source_encoding"] == "cp1252"
+    out = res.to_bytes()
+    assert b"Marta" not in out and b"N\xfa\xf1ez" not in out
+    assert out.startswith(b"User: Je suis {{PERSON_1}}.")
+    assert res.report["audit"]["failures"] == 0
+    assert restore(res.text, res.token_map).encode("cp1252") == data
+
+
+def test_utf8_bom_with_cp1252_body() -> None:
+    data = codecs.BOM_UTF8 + "Je suis Marta Núñez.\n".encode("cp1252")
+    res = TranscriptRedactor().redact_bytes(data)
+    assert res.encoding == "cp1252"
+    assert res.to_bytes() == codecs.BOM_UTF8 + b"Je suis {{PERSON_1}}.\n"
+
+
+MIXED_PREFIX = "café über naïve: ".encode()
+
+
+@pytest.mark.parametrize("names", [(), ("Marta Núñez",)])
+def test_mixed_file_with_name_in_cp1252_bytes_fails_closed(names: tuple[str, ...]) -> None:
+    data = MIXED_PREFIX + b"Je suis Marta N\xfa\xf1ez.\n"
+    res = TranscriptRedactor(names=names).redact_bytes(data)
+    assert res.encoding == "utf-8+surrogateescape"
+    assert res.report["encoding"] == res.token_map["source_encoding"]
+    assert res.report["audit"]["failure_kinds"].get("stray_bytes", 0) >= 1
+    assert "Marta" not in json.dumps(res.report, ensure_ascii=False)
+
+
+@pytest.mark.parametrize("names", [(), ("Marta Núñez",)])
+def test_cp1252_with_undefined_byte_fails_closed(names: tuple[str, ...]) -> None:
+    data = b"Je suis Marta N\xfa\xf1ez \x81\n"
+    res = TranscriptRedactor(names=names).redact_bytes(data)
+    assert res.encoding == "utf-8+surrogateescape"
+    assert res.report["audit"]["failure_kinds"].get("stray_bytes", 0) >= 1
+
+
+def test_stray_bytes_in_json_keys_fail_closed() -> None:
+    doc = b'{"note": "' + MIXED_PREFIX + b'", "Marta N\xfa\xf1ez": 2}'
+    res = TranscriptRedactor(names=["Marta Núñez"]).redact_bytes(doc)
+    assert res.report["format"] == "json"
+    assert res.encoding == "utf-8+surrogateescape"
+    assert res.report["audit"]["failure_kinds"] == {"stray_bytes": 1}
+
+
+def test_mixed_file_with_harmless_stray_bytes_passes() -> None:
+    data = MIXED_PREFIX + b"build ok \xff\xfe\n"
+    res = TranscriptRedactor(names=["Marta Núñez"]).redact_bytes(data)
+    assert res.encoding == "utf-8+surrogateescape"
+    assert res.report["audit"]["failures"] == 0
+    assert res.to_bytes() == data
+
+
+def test_shadow_keeps_positions() -> None:
+    text = "a\udcfa\udcf1b\udc81"
+    shadow = redactor._shadow(text)
+    assert shadow == "aúñb\ufffd"
+    assert len(shadow) == len(text)
+    folded, index = redactor._fold_map("Núñez ß")
+    assert folded == "Nunez ss"
+    assert index == [0, 1, 2, 3, 4, 5, 6, 6]
+
+
+def test_stray_check_counts_detector_hits_in_the_cp1252_reading() -> None:
+    class Fake(Scrubber):
+        def scan(self, text: str) -> list[Match]:
+            if "\xfa" in text:
+                return [Match("x", "X", 0, len(text), text, True)]
+            return []
+
+    check = redactor._StrayCheck([redactor.Registry()], Fake(detectors=[]))
+    assert check.count("a\udcfab") == 1
+    assert check.count("plain") == 0
+
+
+def test_stray_letter_glued_to_a_token_fails_closed() -> None:
+    data = MIXED_PREFIX + b"mail marta.n\xfa\xf1ez@example.com, IBAN " + IBAN.encode() + b"\xa0\n"
+    res = TranscriptRedactor().redact_bytes(data)
+    assert res.encoding == "utf-8+surrogateescape"
+    assert res.report["audit"]["failure_kinds"] == {"stray_bytes": 1}

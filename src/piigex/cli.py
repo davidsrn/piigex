@@ -89,7 +89,7 @@ def _read_input(path: str) -> bytes:
     return Path(path).read_bytes()
 
 
-def _atomic_write(path: str, data: bytes, *, private: bool = False) -> None:
+def _stage(path: str, data: bytes, *, private: bool = False) -> str:
     target = Path(path)
     fd, tmp = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=target.parent)
     try:
@@ -101,11 +101,29 @@ def _atomic_write(path: str, data: bytes, *, private: bool = False) -> None:
             mask = os.umask(0)
             os.umask(mask)
             os.chmod(tmp, 0o666 & ~mask)
-        os.replace(tmp, target)
     except BaseException:
         with contextlib.suppress(OSError):
             os.unlink(tmp)
         raise
+    return tmp
+
+
+def _publish(staged: list[tuple[str, str]]) -> None:
+    # Every file is fully written to a temporary file first; they are renamed into
+    # place only after all of them were written, so a failure leaves none behind.
+    try:
+        while staged:
+            tmp, path = staged[0]
+            os.replace(tmp, path)
+            staged.pop(0)
+    finally:
+        for tmp, _ in staged:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp)
+
+
+def _atomic_write(path: str, data: bytes, *, private: bool = False) -> None:
+    _publish([(_stage(path, data, private=private), path)])
 
 
 def _emit(path: str | None, text: str, data: bytes) -> None:
@@ -170,24 +188,42 @@ def _cmd_transcript(args: argparse.Namespace) -> int:
         for note in report["notes"]:
             _err(f"note: {note}")
     failures = report["audit"]["failures"]
+    stray = report["audit"]["failure_kinds"].get("stray_bytes", 0)
+    if stray:
+        _err(
+            f"{stray} value(s) touch bytes that are not valid UTF-8; convert the file to "
+            "UTF-8 (for example from Windows-1252) and run again"
+        )
     if failures and not args.no_strict:
         _err(
             f"the leak audit found {failures} value(s) the redaction missed; nothing written "
             "(run with --report for the kinds, or --no-strict to write anyway)"
         )
         return 1
+    staged: list[tuple[str, str]] = []
     try:
         out, _ = encode_output(result.text, result.encoding)
+        to_file = bool(args.output) and args.output != "-"
+        if to_file:
+            staged.append((_stage(args.output, out), args.output))
         if args.map_path:
             data = encode_text(dump_map(result.token_map), "utf-8")
-            _atomic_write(args.map_path, data, private=True)
-        _emit(args.output, result.text, out)
-    except UnicodeEncodeError:
-        _err(f"the output cannot be written as {result.encoding}")
+            staged.append((_stage(args.map_path, data, private=True), args.map_path))
+        if not to_file:
+            _emit(None, result.text, out)
+        _publish(staged)
+    except UnicodeEncodeError:  # pragma: no cover
+        # Defensive: the input was decoded strictly in this encoding (or with
+        # surrogateescape) and tokens are ASCII, so the output always encodes.
+        _err(f"the output cannot be written as {result.encoding}; nothing written")
         return 2
     except OSError as exc:
-        _err(f"cannot write: {exc.strerror or exc}")
+        _err(f"cannot write: {exc.strerror or exc}; nothing written")
         return 2
+    finally:
+        for tmp, _ in staged:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp)
     if failures:
         _err(f"warning: the leak audit found {failures} value(s) the redaction missed")
     warnings = report["audit"]["warnings"]

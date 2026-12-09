@@ -5,7 +5,7 @@ import json
 import re
 from collections import Counter
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from os import PathLike
 from pathlib import Path
 from typing import Any, Literal, cast
@@ -32,6 +32,13 @@ _UTF8_MULTIBYTE = re.compile(
     rb"[\xc2-\xdf][\x80-\xbf]|\xe0[\xa0-\xbf][\x80-\xbf]|[\xe1-\xec\xee\xef][\x80-\xbf]{2}"
     rb"|\xed[\x80-\x9f][\x80-\xbf]|\xf0[\x90-\xbf][\x80-\xbf]{2}"
     rb"|[\xf1-\xf3][\x80-\xbf]{3}|\xf4[\x80-\x8f][\x80-\xbf]{2}"
+)
+# UTF-8 sequences that Windows-1252 text almost never produces: a 2-byte sequence
+# led by C2/C3 (Windows-1252 "Â"/"Ã" before a symbol) or any 3- or 4-byte sequence.
+# An uppercase accented letter before NBSP or a curly quote ("É\xa0", "É”") is a valid
+# 2-byte UTF-8 sequence too, so it is not taken as evidence of UTF-8.
+_UTF8_EVIDENT = re.compile(
+    rb"[\xc2\xc3][\x80-\xbf]|[\xe0-\xef][\x80-\xbf]{2}|[\xf0-\xf4][\x80-\xbf]{3}"
 )
 _CP1252_NOTE = "input read as Windows-1252"
 MIXED_UTF8 = "utf-8+surrogateescape"
@@ -74,19 +81,31 @@ def decode_bytes(data: bytes) -> tuple[str, str]:
         return data.decode("utf-8"), "utf-8"
     except UnicodeDecodeError:
         pass
-    # Invalid UTF-8 with no valid multi-byte sequence at all, that decodes cleanly
-    # as Windows-1252, is a legacy file: read it as such so accented names match.
-    if _UTF8_MULTIBYTE.search(data) is None:
+    # Invalid UTF-8 is scored: more invalid high bytes than valid multi-byte UTF-8
+    # sequences (a UTF-8 BOM does not count) means a Windows-1252 file, read as such
+    # so accented names match. Anything else is mixed: stray bytes are kept with
+    # surrogateescape and the audit checks them against a Windows-1252 reading.
+    mixed = data.decode("utf-8", errors="surrogateescape")
+    body = data[len(codecs.BOM_UTF8) :] if data.startswith(codecs.BOM_UTF8) else data
+    if len(_ESCAPED.findall(mixed)) > len(_UTF8_MULTIBYTE.findall(body)):
         try:
-            return data.decode("cp1252"), "cp1252"
+            return _decode_cp1252(data), "cp1252"
         except UnicodeDecodeError:
             pass
-    return data.decode("utf-8", errors="surrogateescape"), "utf-8"
+    return mixed, MIXED_UTF8
+
+
+def _decode_cp1252(data: bytes) -> str:
+    if data.startswith(codecs.BOM_UTF8):
+        return formats.BOM + data[len(codecs.BOM_UTF8) :].decode("cp1252")
+    return data.decode("cp1252")
 
 
 def encode_text(text: str, encoding: str) -> bytes:
     if encoding in ("utf-8", MIXED_UTF8):
         return text.encode("utf-8", errors="surrogateescape")
+    if encoding == "cp1252" and text.startswith(formats.BOM):
+        return codecs.BOM_UTF8 + text[len(formats.BOM) :].encode("cp1252")
     return text.encode(encoding)
 
 
@@ -100,10 +119,10 @@ def decode_as(data: bytes, source: object) -> tuple[str, str, str | None]:
             if bom is None:
                 return data.decode("utf-8", errors="surrogateescape"), source, None
         elif source == "cp1252":
-            utf8 = _strict_utf8(data)
-            if bom is None and not (utf8 and _UTF8_MULTIBYTE.search(data)):
+            body = data[len(codecs.BOM_UTF8) :] if data.startswith(codecs.BOM_UTF8) else data
+            if bom is None and not (_strict_utf8(body) and _UTF8_EVIDENT.search(body)):
                 try:
-                    return data.decode("cp1252"), source, None
+                    return _decode_cp1252(data), source, None
                 except UnicodeDecodeError:
                     pass
         else:
@@ -136,7 +155,7 @@ def encode_output(text: str, encoding: str) -> tuple[bytes, str | None]:
     # can only come from a restored value: tokens are ASCII.
     if encoding == "cp1252":
         try:
-            return text.encode("cp1252"), None
+            return encode_text(text, "cp1252"), None
         except UnicodeEncodeError:
             return encode_text(text, "utf-8"), _CP1252_FALLBACK_NOTE
     return encode_text(text, encoding), None
@@ -364,24 +383,20 @@ class TranscriptRedactor:
     ) -> TranscriptResult:
         text, encoding = decode_bytes(data)
         result = self.redact_text(text, format=format, filename=filename)
-        stray = len(_ESCAPED.findall(text)) if encoding == "utf-8" else 0
-        if stray:
+        if encoding == MIXED_UTF8:
+            stray = len(_ESCAPED.findall(text))
             result.report["notes"].append(
-                f"{stray} byte(s) are not valid UTF-8 and were kept unchanged; a name or "
-                "value that contains them is not matched"
+                f"{stray} byte(s) are not valid UTF-8 and were kept unchanged; the audit "
+                "checks them read as Windows-1252"
             )
         if encoding == "cp1252":
             result.report["notes"].append(_CP1252_NOTE)
-            if encode_output(result.text, encoding)[1] is not None:
-                result.report["notes"].append(_CP1252_FALLBACK_NOTE)
-                encoding = "utf-8"
         result.report["encoding"] = encoding
         token_map = result.token_map
-        source = MIXED_UTF8 if stray else encoding
-        if source != "utf-8":
+        if encoding != "utf-8":
             # The redacted copy is often plain ASCII and carries no hint of its
             # encoding, so the map remembers it for restore.
-            token_map = {**token_map, "source_encoding": source}
+            token_map = {**token_map, "source_encoding": encoding}
         return TranscriptResult(result.text, token_map, result.report, None, encoding)
 
     def redact_text(
@@ -432,6 +447,13 @@ class TranscriptRedactor:
             self_identity=self.self_identity,
             redact_remotes=self.redact_remotes,
         )
+        shadow_reg = None
+        if any(_ESCAPED.search(s.text) for s in segments):
+            shadow_reg = Registry.build(
+                [replace(s, text=_shadow(s.text)) for s in segments],
+                names=self.names,
+                redact_remotes=self.redact_remotes,
+            )
         tm = _ReservingTokenMap()
         reserved = _reserve(_token_sources(text, fmt, segments), dets, tm)
         values = ValueStore()
@@ -441,7 +463,8 @@ class TranscriptRedactor:
             if out != seg.text:
                 new_texts[seg.index] = out
         output = formats.write(text, fmt, segments, new_texts)
-        audit = _audit(output, fmt, segments, reg, scrubber, keyed)
+        stray = _StrayCheck([reg] if shadow_reg is None else [reg, shadow_reg], scrubber)
+        audit = _audit(output, fmt, segments, reg, scrubber, keyed, stray)
         report = _report(fmt, text, output, segments, new_texts, values, reserved, reg.notes, audit)
         token_map = values.to_map()
         return TranscriptResult(output, token_map, report), segments, new_texts
@@ -531,6 +554,7 @@ def _audit(
     reg: Registry,
     scrubber: Scrubber,
     keyed: Detector | None,
+    stray: _StrayCheck,
 ) -> _Audit:
     result = _Audit()
     after = formats.read_segments(output, fmt)
@@ -539,6 +563,9 @@ def _audit(
     watch = _Watch(reg)
     memo: dict[str, int] = {}
     for old, seg in zip(before, after, strict=False):
+        escaped = stray.count(seg.text)
+        if escaped:
+            result.failures["stray_bytes"] += escaped
         if old.opaque and seg.text == old.text and _blob(old.text):
             watch.names(old.text, "opaque", result.warnings)
             for m in scrubber.scan(old.text):
@@ -565,12 +592,101 @@ def _audit(
         watch.unspread_hits(seg.text, result.warnings)
     if fmt != "text":
         for key, count in Counter(formats.read_keys(output, fmt)).items():
+            escaped = stray.count(key)
+            if escaped:
+                result.failures["stray_bytes"] += escaped * count
             found: Counter[str] = Counter()
             watch.names(key, "key", found)
             _scrubber_hits(key, scrubber, found, "match_in_key:")
             for kind, n in found.items():
                 result.warnings[kind] += n * count
     return result
+
+
+def _shadow(text: str) -> str:
+    # Each escaped byte becomes one Windows-1252 character (U+FFFD when undefined),
+    # so positions in the shadow match positions in the text.
+    def as_cp1252(m: re.Match[str]) -> str:
+        raw = bytes(ord(c) - 0xDC00 for c in m.group())
+        return raw.decode("cp1252", errors="replace")
+
+    return _ESCAPED.sub(as_cp1252, text)
+
+
+def _fold_map(text: str) -> tuple[str, list[int]]:
+    parts: list[str] = []
+    index: list[int] = []
+    for i, c in enumerate(text):
+        f = lx.fold(c)
+        parts.append(f)
+        index.extend([i] * len(f))
+    return "".join(parts), index
+
+
+class _StrayCheck:
+    # Fail closed on bytes kept with surrogateescape: anything the registry, the
+    # name watchers or the detectors find in a Windows-1252 reading that touches
+    # such a byte was not redacted.
+    def __init__(self, regs: Sequence[Registry], scrubber: Scrubber) -> None:
+        self.regs = list(regs)
+        self.watches = [_Watch(r) for r in self.regs]
+        self.scrubber = scrubber
+
+    def count(self, text: str) -> int:
+        if not text or _ESCAPED.search(text) is None:
+            return 0
+        marks = [m.span() for m in _ESCAPED.finditer(text)]
+        shadow = _shadow(text)
+        tokens = [m.span() for m in TOKEN_RE.finditer(shadow)]
+        spans: list[tuple[int, int]] = []
+        for reg in self.regs:
+            spans.extend((h.start, h.end) for h in reg._registry_hits(shadow, tokens))
+        for m in self.scrubber.scan(shadow):
+            if m.valid and not any(ts < m.end and m.start < te for ts, te in tokens):
+                spans.append((m.start, m.end))
+        folded, index = _fold_map(shadow)
+        for watch in self.watches:
+            for pattern in (watch.persons, watch.accounts):
+                if pattern is None:
+                    continue
+                for wm in pattern.finditer(folded):
+                    if wm.end() > wm.start():
+                        spans.append((index[wm.start()], index[wm.end() - 1] + 1))
+        spans.extend(_cut_values(text, shadow, marks, tokens))
+        hits = sorted(sp for sp in spans if any(ms < sp[1] and sp[0] < me for ms, me in marks))
+        groups = 0
+        last_end = -1
+        for start, end in hits:
+            if start >= last_end:
+                groups += 1
+            last_end = max(last_end, end)
+        return groups
+
+
+_GLUE = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._%+-")
+
+
+def _cut_values(
+    text: str, shadow: str, marks: Sequence[tuple[int, int]], tokens: Sequence[tuple[int, int]]
+) -> list[tuple[int, int]]:
+    # A stray letter glued to a token means a value was cut at that byte: an
+    # email "marta.n\xfa\xf1ez@example.com" leaves "marta.n" plus the bytes before
+    # {{EMAIL_1}}. Walk out from each run over word-like characters and other stray
+    # bytes; touching a token is a hit.
+    starts = {s for s, _ in tokens}
+    ends = {e for _, e in tokens}
+    out: list[tuple[int, int]] = []
+    for ms, me in marks:
+        if not any(c.isalnum() for c in shadow[ms:me]):
+            continue
+        left, right = ms, me
+        while left > 0 and (text[left - 1] in _GLUE or _ESCAPED.match(text[left - 1])):
+            left -= 1
+        while right < len(text) and (text[right] in _GLUE or _ESCAPED.match(text[right])):
+            right += 1
+        if left in ends or right in starts:
+            out.append((left, right))
+    return out
 
 
 def _unparsed_lines(text: str) -> int:
