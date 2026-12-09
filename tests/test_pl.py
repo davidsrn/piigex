@@ -138,6 +138,10 @@ def test_regon_embedded(regon_s: Scrubber) -> None:
     assert len(m) == 1
 
 
+def test_regon_9_digit_after_letters(regon_s: Scrubber) -> None:
+    assert regon_s.clean("REGON192598184") == "REGON{{PL_REGON}}"
+
+
 def test_regon_14_digit_form(regon_s: Scrubber) -> None:
     assert regon_s.clean("ref 19259818400008 end") == "ref {{PL_REGON}} end"
 

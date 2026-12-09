@@ -19,7 +19,7 @@ class PlRegonDetector(Detector):
     feasibility = "high"
     default_enabled = True
 
-    pattern = re.compile(r"(?<![A-Za-z0-9])(?:\d{9}|\d{14})(?![A-Za-z0-9])", re.ASCII)
+    pattern = re.compile(r"(?<!\d)\d{9}(?!\d)|(?<![A-Za-z0-9])\d{14}(?![A-Za-z0-9])", re.ASCII)
 
     def validate(self, candidate: str) -> bool:
         return bool(_stdnum.is_valid(candidate))
