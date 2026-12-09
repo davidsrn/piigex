@@ -374,9 +374,9 @@ ADVERSARIAL = [
 @pytest.mark.parametrize("text", ADVERSARIAL, ids=lambda t: t[:20])
 def test_secrets_redos_smoke(text: str) -> None:
     s = Scrubber(detectors=list(SECRET_DETECTORS))
-    t0 = time.perf_counter()
+    t0 = time.thread_time()
     s.clean(text)
-    assert time.perf_counter() - t0 < 1.0
+    assert time.thread_time() - t0 < 1.0
 
 
 def test_url_credentials_stable_tokens() -> None:
