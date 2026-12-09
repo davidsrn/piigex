@@ -19,7 +19,8 @@ from piigex import Scrubber
 
 def _text(size: int) -> str:
     rng = random.Random(5)
-    words = "the account was opened by Ana on Monday and closed later with no reason".split()
+    words = ["the", "account", "was", "opened", "by", "Ana", "on", "Monday", "and"]
+    words += ["closed", "later", "with", "no", "reason"]
     pieces: list[str] = []
     n = 0
     while n < size:

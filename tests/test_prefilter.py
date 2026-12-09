@@ -112,9 +112,9 @@ def _check_conditions(source: str, flags: int) -> None:
                 else:
                     assert _in(text[p - 1], sh.prev, sh.prev_na), where
             if anc is not None:
-                assert any(
-                    p + o < len(text) and _in(text[p + o], mk, na) for o, mk, na in anc
-                ), where
+                assert any(p + o < len(text) and _in(text[p + o], mk, na) for o, mk, na in anc), (
+                    where
+                )
             for k, (mk, na) in enumerate(sig):
                 assert p + k < len(text) and _in(text[p + k], mk, na), where
 
