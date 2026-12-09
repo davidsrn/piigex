@@ -8,11 +8,37 @@ def _words(text: str) -> frozenset[str]:
     return frozenset(text.split())
 
 
+_FOLD_EXTRA = str.maketrans(
+    {
+        "ß": "ss",
+        "ẞ": "SS",
+        "Ł": "L",
+        "ł": "l",
+        "Ø": "O",
+        "ø": "o",
+        "Æ": "AE",
+        "æ": "ae",
+        "Œ": "OE",
+        "œ": "oe",
+        "Đ": "D",
+        "đ": "d",
+        "Þ": "TH",
+        "þ": "th",
+        "ı": "i",
+    }
+)
+_GERMAN = str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "Ä": "Ae", "Ö": "Oe", "Ü": "Ue"})
+
+
 def fold(text: str) -> str:
     if text.isascii():
         return text
-    decomposed = unicodedata.normalize("NFKD", text)
+    decomposed = unicodedata.normalize("NFKD", text.translate(_FOLD_EXTRA))
     return "".join(c for c in decomposed if not unicodedata.combining(c))
+
+
+def fold_german(text: str) -> str:
+    return fold(unicodedata.normalize("NFC", text).translate(_GERMAN))
 
 
 @lru_cache(maxsize=65536)
@@ -418,7 +444,78 @@ LABEL_STOPLIST = _words(
     fix cause expected actual pros cons pro con problem solution server client option before after
     why how what goal plan risk impact changes test tests commit branch total name date time
     subject from to cc
+    errors warnings infos questions answers inputs outputs examples results summaries statuses
+    usages responses requests prompts contexts commands hints tips fixes causes problems solutions
+    servers clients options goals plans risks impacts commits branches totals names dates times
+    subjects owner owners priority priorities severity findings finding verdict reviewer reviewers
+    background conclusion conclusions coverage phase phases stage stages timeline rationale
+    skipped regards overview details detail issues issue scope decision decisions update updates
+    task tasks done next system tool tools agent agents model models bot bots assistant user users
+    human ai author assignee reporter labels milestone milestones version versions environment
+    description title type component components references links attachments comment comments
+    workaround assumptions constraints requirements dependencies deliverables recommendations
+    observations metrics methodology approach alternatives tradeoffs limitations appendix glossary
+    introduction overview changelog features bugs notice warnings passed failed failures blocking
+    important optional minor major critical high medium low severity reason reasons source sources
+    resumen errores avisos resultados ejemplos notas cambios pasos estado contexto objetivo
+    objetivos alcance riesgos preguntas respuestas decisión decisiones actualización tareas hecho
+    siguiente contras ejemplo resultado respuesta solicitud sistema herramienta agente modelo
+    usuario humano asistente conclusión antecedentes detalles problemas soluciones salida entrada
+    prioridad gravedad hallazgos veredicto revisor cobertura fase etapa cronograma justificación
+    omitido saludos nota pregunta
+    résumé erreurs avertissements résultats exemples aperçu détails étapes modifications
+    correctifs problèmes sortie entrée statut contexte objectif objectifs portée risques réponses
+    décision décisions tâches suivant avantages inconvénients exemple résultat réponse requête
+    système outil modèle utilisateur humain priorité gravité constats verdict relecteur
+    couverture calendrier justification ignoré
+    zusammenfassung fehler warnungen ergebnisse beispiele überblick übersicht schritte notizen
+    änderungen korrekturen probleme ausgabe eingabe kontext ziel ziele umfang risiken fragen
+    antworten entscheidung entscheidungen aktualisierung aufgaben erledigt nächste vorteile
+    nachteile beispiel ergebnis anfrage werkzeug modell benutzer mensch assistent fazit
+    hintergrund priorität schweregrad befunde urteil prüfer abdeckung stufe zeitplan begründung
+    übersprungen hinweis hinweise
+    riepilogo sommario errori avvisi risultati esempi panoramica dettagli passi passaggi
+    modifiche correzioni problemi uscita ingresso stato contesto obiettivo obiettivi ambito
+    rischi domande risposte decisione decisioni aggiornamento piano attività prossimo vantaggi
+    svantaggi esempio risultato risposta richiesta strumento agente modello utente umano
+    assistente conclusione gravità verdetto revisore copertura tappa cronologia motivazione
+    saltato
+    resumo erros resultados exemplos visão detalhes passos alterações mudanças correções
+    saída escopo âmbito riscos perguntas respostas decisão decisões atualização plano tarefas
+    feito próximo prós exemplo pedido ferramenta usuário utilizador conclusão prioridade
+    gravidade veredito justificativa ignorado
+    samenvatting fouten waarschuwingen resultaten voorbeelden overzicht stappen notities
+    wijzigingen oplossingen problemen uitvoer invoer doel doelen reikwijdte risico risico's
+    vragen antwoorden besluit beslissing beslissingen taken volgende voordelen nadelen
+    voorbeeld resultaat verzoek systeem hulpmiddel gebruiker mens conclusie achtergrond
+    prioriteit bevindingen oordeel beoordelaar dekking stadium tijdlijn onderbouwing overgeslagen
     """
+)
+
+FUNCTION_WORDS = (
+    _words(
+        """
+    is am are was were be been and or but not no nor here there from the a an i me my mine we us
+    our you your he him his she her it its they them their this that these those to of in on at
+    for with by as so if then than also just only really very please thanks thank hi hello hey
+    yes ok okay sure who what when where why how which today now still too well
+    y e o u el los las un una unos es soy son era pero sí aquí allí que qué por para con en mi
+    tu su este esta eso gracias hola muy también
+    et ou mais est suis je tu il elle les une des ici là que pour avec en mon ma mes ce cette
+    merci bonjour très aussi
+    und oder aber ist bin ich du er sie es der die das ein eine einen hier nicht mit für mein
+    meine danke hallo sehr auch
+    ed è sono io lui lei il lo gli una qui che per con non mio mia grazie ciao molto anche
+    ou mas é sou eu ele ela os as um uma aqui para com não meu minha obrigado olá muito também
+    en of maar ben ik jij hij zij het een hier niet met voor mijn dank hallo heel ook
+    """
+    )
+    - PARTICLES
+    - _words(
+        """
+    mac mc lei lui ele ela ma mi tu su ce lo una era ed ben son elle mio mia che per sí
+    """
+    )
 )
 
 STOPLIST = ROLE_WORDS | ADDRESSEES | WEEKDAYS | MONTHS | NATIONALITIES | LABEL_STOPLIST
@@ -496,8 +593,35 @@ _LABEL_STOP_KEYS = frozenset(key(w) for w in LABEL_STOPLIST)
 _MAILBOX_STOP_KEYS = frozenset(key(w) for w in MAILBOX_STOPLIST)
 
 
+_COMMON_RAW = frozenset(unicodedata.normalize("NFC", w) for w in COMMON_WORDS)
+
+
 def is_common(word: str) -> bool:
-    return key(word) in _COMMON_KEYS
+    if unicodedata.normalize("NFC", word).casefold() in _COMMON_RAW:
+        return True
+    return word.isascii() and key(word) in _COMMON_KEYS
+
+
+def _plural_stems(k: str) -> tuple[str, ...]:
+    if len(k) > 3 and k.endswith("es"):
+        return (k, k[:-1], k[:-2])
+    if len(k) > 3 and k.endswith("s"):
+        return (k, k[:-1])
+    return (k,)
+
+
+def is_common_like(word: str) -> bool:
+    if is_common(word):
+        return True
+    raw = unicodedata.normalize("NFC", word).casefold()
+    stems = _plural_stems(raw)[1:]
+    if word.isascii():
+        return any(s in _COMMON_KEYS for s in stems)
+    return any(s in _COMMON_RAW for s in stems)
+
+
+def is_function_word(word: str) -> bool:
+    return unicodedata.normalize("NFC", word).casefold() in FUNCTION_WORDS
 
 
 def is_stop(word: str) -> bool:
@@ -505,7 +629,7 @@ def is_stop(word: str) -> bool:
 
 
 def is_label_stop(word: str) -> bool:
-    return key(word) in _LABEL_STOP_KEYS
+    return any(s in _LABEL_STOP_KEYS for s in _plural_stems(key(word)))
 
 
 def is_mailbox_stop(word: str) -> bool:
