@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gc
 import json
 import re
 import time
@@ -564,6 +565,11 @@ def test_alias_patterns_are_linear() -> None:
             "Marta \t" * 7_142,
             "Name" * 12_500,
             "x-" * 25_000,
+            "\\n" * 25_000,
+            "\\u00" * 12_500,
+            "%2" * 25_000,
+            "\\nMarta%20" * 5_000,
+            "\\u201cNa" * 6_250,
         ]:
             start = time.perf_counter()
             for _ in pattern.finditer(text):
@@ -767,3 +773,112 @@ def test_structural_value_linked_account_is_person() -> None:
     assert reg.redact("mnunez", run.tm, run.scrubber, run.values, structural=True) == (
         "{{PERSON_1}}"
     )
+
+
+# --- fix round 2 regressions -------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Hi\\nMarta here", "Hi\\n{{PERSON_1}} here"),
+        ("line\\nN\\u00fa\\u00f1ez", "line\\n{{PERSON_1}}"),
+        ("\\u201cMarta\\u201d said", "\\u201c{{PERSON_1}}\\u201d said"),
+        ("q=Hi%20Marta%20N%C3%BA%C3%B1ez", "q=Hi%20{{PERSON_1}}"),
+        ("a\\tMarta", "a\\t{{PERSON_1}}"),
+        ("x\\bMarta\\fNúñez\\rMarta", "x\\b{{PERSON_1}}\\f{{PERSON_1}}\\r{{PERSON_1}}"),
+        ("Marta\\u201d and Marta%2C", "{{PERSON_1}}\\u201d and {{PERSON_1}}%2C"),
+        ("xMarta and Marta2 and \\Marta", "xMarta and Marta2 and \\{{PERSON_1}}"),
+    ],
+)
+def test_names_after_escape_sequences(text: str, expected: str) -> None:
+    reg = build([], names=["Marta Núñez"])
+    run = Run(reg)
+    assert run(text) == expected
+    assert reg.audit(expected) == 0
+    assert reg.audit(text) >= 1 if "PERSON" in expected else True
+
+
+def test_accounts_and_hosts_after_escape_sequences() -> None:
+    reg = build(["/home/mnunez/x", "on DESKTOP-AB12CD3"], zone="machine")
+    run = Run(reg)
+    out = run("a\\nmnunez and %20mnunez and a\\nDESKTOP-AB12CD3")
+    assert out == "a\\n{{USER_1}} and %20{{USER_1}} and a\\n{{HOST_1}}"
+    assert reg.audit("a\\nmnunez", scrubber=Scrubber(detectors=[])) == 1
+
+
+@pytest.mark.parametrize(
+    "line", ["PS C:\\Users\\Qz Leeman> dir", 'cd "C:\\Users\\Qz Leeman"', "C:\\Users\\Qz Leeman"]
+)
+def test_profile_with_space_and_terminator(line: str) -> None:
+    reg = build([line], zone="machine")
+    assert [a.value for a in reg.accounts] == ["Qz Leeman"]
+    assert "Leeman" not in Run(reg)(line)
+
+
+def test_profile_with_space_extends_to_known_account() -> None:
+    texts = [
+        "C:\\Users\\Qz Leeman\\x",
+        "PS C:\\Users\\Qz Leeman> dir",
+        "C:\\Users\\Qz Leeman is here",
+        "C:\\Users\\Qz Leeman now, ok",
+    ]
+    reg = build(texts, zone="machine")
+    assert [a.value for a in reg.accounts] == ["Qz Leeman"]
+    run = Run(reg)
+    assert run("C:\\Users\\Qz Leeman is here") == "C:\\Users\\{{USER_1}} is here"
+    assert run("C:\\Users\\Qz Leeman now, ok") == "C:\\Users\\{{USER_1}} now, ok"
+    assert [a.value for a in build(["C:\\Users\\bob is here"], zone="machine").accounts] == ["bob"]
+
+
+def test_all_common_multi_word_name_is_capitalized_only() -> None:
+    reg = build([], names=["Will Park"])
+    run = Run(reg)
+    assert run("I will park near") == "I will park near"
+    assert run("Will Park said, WILL PARK, WillPark, Will_Park") == (
+        "{{PERSON_1}} said, {{PERSON_1}}, {{PERSON_1}}, {{PERSON_1}}"
+    )
+    assert run("will_park") == "will_park"
+    run2 = Run(build(["my name is Mark White"]))
+    assert run2("mark white paper") == "mark white paper"
+    assert run2("Mark White said") == "{{PERSON_1}} said"
+
+
+def test_structural_honours_case_rules() -> None:
+    reg = build([], names=["Grace Núñez", "Jo Gil"])
+    run = Run(reg)
+
+    def structural(value: str) -> str:
+        return reg.redact(value, run.tm, run.scrubber, run.values, structural=True)
+
+    for value in ("grace", "GRACE", "Grace", "jo", "JOE"):
+        assert structural(value) == value
+    assert structural("Jo") == "{{PERSON_1}}"
+    assert structural("núñez") == "{{PERSON_2}}"
+    assert structural("grace núñez") == "{{PERSON_2}}"
+    seeded = build([], names=["Grace"])
+    assert seeded.audit("Grace", structural=True) == 0
+    common_account = build(["projects/-Users-mark-dev/a"], zone="machine")
+    assert common_account.audit("mark", structural=True) == 0
+
+
+def _redact_time(reg: Registry, text: str) -> float:
+    best = float("inf")
+    for _ in range(3):
+        run = Run(reg, Scrubber(detectors=[], stable_tokens=True))
+        gc.collect()
+        start = time.perf_counter()
+        run(text)
+        best = min(best, time.perf_counter() - start)
+    return best
+
+
+def test_single_large_segment_scales_linearly() -> None:
+    reg = build(["/home/mnunez/x"], names=["Marta Núñez"])
+    n = 1_000
+    small = _redact_time(reg, "Marta mnunez x " * n)
+    while small < 0.02:
+        n *= 2
+        small = _redact_time(reg, "Marta mnunez x " * n)
+    large = _redact_time(reg, "Marta mnunez x " * (4 * n))
+    assert large < 6 * small

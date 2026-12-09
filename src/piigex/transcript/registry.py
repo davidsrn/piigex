@@ -31,6 +31,7 @@ REGISTRY_KINDS = {"person": "PERSON", "user": "USER", "host": "HOST"}
 
 _WS = re.compile(r"[ \t ]+")
 _ENC = re.compile(r"[^A-Za-z0-9]")
+_LEFT = r"(?:(?<![^\W_])|(?<=\\[nrtbf])|(?<=\\u[0-9A-Fa-f]{4})|(?<=%[0-9A-Fa-f]{2}))"
 _DOMAIN_SUFFIX = re.compile(r"(?P<base>[^.]{1,64})\.(?P<dom>[A-Z0-9][A-Z0-9-]{1,14})")
 _STRENGTH_RANK: dict[str, int] = {"seed": 0, "strong": 1, "weak": 1, "confirm": 2}
 
@@ -136,7 +137,7 @@ class Host:
 _Kind = Literal["person", "user", "host"]
 
 
-@dataclass
+@dataclass(slots=True)
 class _Hit:
     start: int
     end: int
@@ -176,7 +177,7 @@ def _alternation(variants: dict[str, bool]) -> re.Pattern[str] | None:
         if insensitive:
             firsts |= {c.lower(), c.upper(), c.casefold()}
     cls = "".join(re.escape(c) for c in sorted(firsts))
-    return re.compile(r"(?<![^\W_])(?=[" + cls + r"])(?:" + "|".join(parts) + r")(?![^\W_])")
+    return re.compile(_LEFT + r"(?=[" + cls + r"])(?:" + "|".join(parts) + r")(?![^\W_])")
 
 
 class Registry:
@@ -196,6 +197,9 @@ class Registry:
         self._scrubber: Scrubber | None = None
         self._dets: dict[str, Detector] | None = None
         self._encoded: list[tuple[str, Account]] = []
+        self._plain: list[tuple[str, Account]] = []
+        self._struct_ci: dict[str, tuple[int, ...]] = {}
+        self._struct_cs: dict[str, tuple[int, ...]] = {}
         self._accounts_folded: dict[str, Account] = {}
         self._hosts_folded: dict[str, Host] = {}
 
@@ -231,8 +235,11 @@ class Registry:
         cand.names.extend(reg._confirm_mailboxes(caps, cand.names))
         reg._merge(cand.names)
         ordered = sorted(cand.accounts, key=lambda a: a.order)
-        for acc in ordered:
-            if acc.rule != "encoded":
+        plain = [a for a in ordered if a.rule != "encoded"]
+        longer = sorted({a.value.casefold() for a in plain}, key=lambda v: (-len(v), v))
+        for acc in plain:
+            low = acc.tail.casefold()
+            if not any(len(v) > len(acc.value) and _prefix(low, v) for v in longer):
                 reg._add_account(acc.value)
         reg._refresh_lookups()
         for acc in ordered:
@@ -410,11 +417,17 @@ class Registry:
         toks = p.tokens
         if len(p.words) >= 2:
             full = " ".join(toks)
+            insensitive = not all(lx.is_common_like(w) for w in p.words)
+            shown = toks
+            if not insensitive:
+                shown = tuple(
+                    t if t.casefold() in lx.PARTICLES else t[:1].upper() + t[1:] for t in toks
+                )
             for sep in (" ", "_", "-", ".", ""):
-                _put(variants, _expand(sep.join(toks), upper=True), True)
+                _put(variants, _expand(sep.join(shown), upper=True), insensitive)
             first = p.words[0]
             last_at = len(toks) - 1
-            while last_at > 0 and toks[last_at - 1] in lx.PARTICLES:
+            while last_at > 0 and toks[last_at - 1].casefold() in lx.PARTICLES:
                 last_at -= 1
             last = " ".join(toks[last_at:])
             for w in (first, last):
@@ -428,12 +441,22 @@ class Registry:
     def _compile(self) -> None:
         person_variants: dict[str, bool] = {}
         index: dict[str, set[int]] = {}
+        struct_ci: dict[str, set[int]] = {}
+        struct_cs: dict[str, set[int]] = {}
         for p in self.persons:
             variants, base = self._person_aliases(p)
             p.aliases = tuple(base)
             for v, insensitive in variants.items():
                 person_variants[v] = person_variants.get(v, False) or insensitive
                 index.setdefault(_norm(v), set()).add(p.index)
+                if lx.is_common_like(v):
+                    continue
+                if insensitive:
+                    struct_ci.setdefault(_norm(v), set()).add(p.index)
+                else:
+                    struct_cs.setdefault(unicodedata.normalize("NFC", v), set()).add(p.index)
+        self._struct_ci = {k: tuple(sorted(v)) for k, v in struct_ci.items()}
+        self._struct_cs = {k: tuple(sorted(v)) for k, v in struct_cs.items()}
         spread: dict[str, bool] = {}
         for acc in self.accounts:
             plain, escaped = _account_forms(acc)
@@ -455,20 +478,25 @@ class Registry:
 
     def _refresh_lookups(self) -> None:
         enc: dict[str, Account] = {}
+        plain: dict[str, Account] = {}
         folded: dict[str, Account] = {}
         for acc in self.accounts:
             for v in (acc.value, *acc.variants):
                 enc.setdefault(_ENC.sub("-", v).casefold(), acc)
+                plain.setdefault(v.casefold(), acc)
                 folded.setdefault(lx.key(v), acc)
         self._encoded = sorted(enc.items(), key=lambda kv: (-len(kv[0]), kv[0]))
+        self._plain = sorted(plain.items(), key=lambda kv: (-len(kv[0]), kv[0]))
         self._accounts_folded = folded
         self._hosts_folded = {lx.key(h.value): h for h in self.hosts}
 
-    def _encoded_match(self, tail: str) -> tuple[int, Account] | None:
+    def _encoded_match(
+        self, tail: str, table: list[tuple[str, Account]] | None = None
+    ) -> tuple[int, Account] | None:
         low = tail.casefold()
-        for enc, acc in self._encoded:
-            if low.startswith(enc) and (len(low) == len(enc) or not low[len(enc)].isalnum()):
-                return len(enc), acc
+        for form, acc in self._encoded if table is None else table:
+            if _prefix(low, form):
+                return len(form), acc
         return None
 
     @property
@@ -489,7 +517,7 @@ class Registry:
             acc: Account | None = None
             end = ctx.end
             if ctx.tail:
-                em = self._encoded_match(ctx.tail)
+                em = self._encoded_match(ctx.tail, None if ctx.encoded else self._plain)
                 if em is not None:
                     end, acc = ctx.start + em[0], em[1]
             if acc is None:
@@ -525,51 +553,55 @@ class Registry:
     def _fill(
         self,
         text: str,
-        spans: _SpanSet,
+        gaps: list[tuple[int, int]],
         found: list[_Hit],
         *,
         spread: bool,
         clean: set[tuple[int, int]],
     ) -> None:
-        work = spans.gaps(0, len(text))
+        work = list(gaps)
         while work:
             gs, ge = work.pop()
             sub = text[gs:ge]
             hits: list[_Hit] = []
             if (gs, ge) not in clean:
-                hits = _non_overlapping(self._alias_hits(sub, gs))
+                hits = self._alias_hits(sub, gs)
             if not hits and spread:
-                hits = _non_overlapping(self._spread_hits(sub, gs))
+                hits = self._spread_hits(sub, gs)
             if not hits:
                 clean.add((gs, ge))
                 continue
+            found.extend(hits)
+            pos = gs
             for h in hits:
-                spans.add(h.start, h.end)
-                found.append(h)
-            work.extend(spans.gaps(gs, ge))
+                if h.start > pos:
+                    work.append((pos, h.start))
+                pos = h.end
+            if pos < ge:
+                work.append((pos, ge))
 
     def _registry_hits(self, text: str, occupied: Sequence[tuple[int, int]]) -> list[_Hit]:
-        spans = _SpanSet(occupied)
-        found: list[_Hit] = []
+        n = len(text)
+        occ = sorted(occupied)
         person_ctx, other_ctx = self._context_hits(text)
-        for h in person_ctx:
-            if spans.add(h.start, h.end):
-                found.append(h)
+        found = _accept(person_ctx, _SpanSet(occ))
         clean: set[tuple[int, int]] = set()
-        self._fill(text, spans, found, spread=False, clean=clean)
-        for h in other_ctx:
-            if spans.add(h.start, h.end):
-                found.append(h)
-        self._fill(text, spans, found, spread=True, clean=clean)
+        self._fill(text, _gaps(sorted(occ + _spans(found)), n), found, spread=False, clean=clean)
+        taken = sorted(occ + _spans(found))
+        others = _accept(other_ctx, _SpanSet(taken))
+        found.extend(others)
+        self._fill(text, _gaps(sorted(taken + _spans(others)), n), found, spread=True, clean=clean)
         return found
 
     def _structural_hit(self, text: str) -> _Hit | None:
         if not text or TOKEN_RE.fullmatch(text):
             return None
         k = _norm(text)
-        pids = self._alias_index.get(k)
+        pids = self._struct_cs.get(unicodedata.normalize("NFC", text)) or self._struct_ci.get(k)
         if pids:
             return _Hit(0, len(text), "person", pids)
+        if lx.is_common_like(text):
+            return None
         acc = self._accounts_folded.get(k)
         if acc is not None:
             if acc.person is not None:
@@ -610,7 +642,7 @@ class Registry:
         spans: list[tuple[int, int, str]] = []
         taken = _SpanSet(existing)
         for m in scrubber.scan(text):
-            if not m.valid or not taken.add(m.start, m.end):
+            if not m.valid or m.end <= m.start or taken.overlaps(m.start, m.end):
                 continue
             det = dets.get(m.name)
             normalized = det.normalize(m.value) if det is not None else m.value
@@ -678,11 +710,9 @@ class Registry:
 
 
 class _SpanSet:
-    def __init__(self, spans: Iterable[tuple[int, int]] = ()) -> None:
-        self._starts: list[int] = []
-        self._ends: list[int] = []
-        for s, e in sorted(spans):
-            self.add(s, e)
+    def __init__(self, spans: Sequence[tuple[int, int]]) -> None:
+        self._starts = [st for st, _ in spans]
+        self._ends = [en for _, en in spans]
 
     def overlaps(self, start: int, end: int) -> bool:
         i = bisect.bisect_right(self._starts, start)
@@ -690,27 +720,36 @@ class _SpanSet:
             return True
         return i < len(self._starts) and self._starts[i] < end
 
-    def add(self, start: int, end: int) -> bool:
-        if end <= start or self.overlaps(start, end):
-            return False
-        i = bisect.bisect_right(self._starts, start)
-        self._starts.insert(i, start)
-        self._ends.insert(i, end)
-        return True
 
-    def gaps(self, lo: int, hi: int) -> list[tuple[int, int]]:
-        out: list[tuple[int, int]] = []
-        pos = lo
-        i = max(bisect.bisect_right(self._starts, lo) - 1, 0)
-        while i < len(self._starts) and self._starts[i] < hi:
-            s, e = self._starts[i], self._ends[i]
-            if s > pos:
-                out.append((pos, s))
-            pos = max(pos, e)
-            i += 1
-        if pos < hi:
-            out.append((pos, hi))
-        return out
+def _spans(hits: Iterable[_Hit]) -> list[tuple[int, int]]:
+    return [(h.start, h.end) for h in hits]
+
+
+def _accept(hits: Iterable[_Hit], taken: _SpanSet) -> list[_Hit]:
+    out: list[_Hit] = []
+    last_end = -1
+    for h in sorted(hits, key=lambda h: (h.start, -h.end)):
+        if h.end <= h.start or h.start < last_end or taken.overlaps(h.start, h.end):
+            continue
+        out.append(h)
+        last_end = h.end
+    return out
+
+
+def _gaps(spans: Sequence[tuple[int, int]], n: int) -> list[tuple[int, int]]:
+    out: list[tuple[int, int]] = []
+    pos = 0
+    for st, en in spans:
+        if st > pos:
+            out.append((pos, st))
+        pos = max(pos, en)
+    if pos < n:
+        out.append((pos, n))
+    return out
+
+
+def _prefix(low: str, form: str) -> bool:
+    return low.startswith(form) and (len(low) == len(form) or not low[len(form)].isalnum())
 
 
 def _dedupe(items: Iterable[str]) -> list[str]:
@@ -756,11 +795,6 @@ def _put(out: dict[str, bool], forms: Iterable[str], insensitive: bool) -> None:
             out[v] = True
         else:
             out.setdefault(v, False)
-
-
-def _non_overlapping(hits: list[_Hit]) -> list[_Hit]:
-    taken = _SpanSet()
-    return [h for h in hits if taken.add(h.start, h.end)]
 
 
 __all__ = [
