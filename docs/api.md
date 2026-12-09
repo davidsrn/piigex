@@ -181,6 +181,26 @@ for m in piigex.scan_json(payload):
 Keys that contain `.`, `[`, or `]` are bracket-quoted in the path
 (`segment["weird.key"]`) so the segments stay unambiguous.
 
+When `secrets_assignment` is enabled, a string value whose dict key names a
+credential (`password`, `DB_PASS`, `apiKey`, `client_secret` and so on) is
+treated as a secret as a whole. `clean_json` replaces it with
+`{{SECRETS_ASSIGNMENT}}` and `scan_json` reports one match covering the
+string. Placeholders such as `changeme`, `${VAR}` or `***` are left alone and
+scanned as usual.
+
+## Secrets preset
+
+The `secrets` region (API keys, tokens, private keys, credentials in URLs and
+assignments) is off by default. `piigex.presets.SECRET_DETECTORS` is a tuple
+of every secrets detector name and is the supported way to turn the region on:
+
+```python
+from piigex import Scrubber
+from piigex.presets import SECRET_DETECTORS
+
+s = Scrubber(detectors=list(SECRET_DETECTORS))
+```
+
 ## `TokenMap`
 
 ```python

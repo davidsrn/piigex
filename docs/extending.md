@@ -89,10 +89,17 @@ to consume context it should not redact, such as the key in `DB_PASSWORD=...`.
 Set `value_group` to the name of a group in your pattern and the engine
 reports only that group: `Match.start`, `Match.end` and `Match.value` cover
 the group, `validate` receives the group text, and `clean()` keeps the rest
-of the match as written. The group name must start with the detector name
-plus an underscore (for example `secrets_assignment_value`), because all
-patterns share one group namespace in the combined regex. `Scrubber` raises
-`ValueError` if the group is missing or not prefixed.
+of the match as written. `Scrubber` raises `ValueError` if the pattern has no
+group of that name. A match where the group did not take part is skipped.
+
+These detectors stay out of the combined regex. They run in a second pass
+with `finditer` over the whole text, after the main scan, so the main scan
+still sees everything inside the key text and inside rejected values. On an
+overlap the main-scan match keeps its label, with two exceptions. A
+redactable value wins when it covers every redactable match it overlaps and
+is longer than each of them, so no part of the value stays visible. On an
+identical span, `prefer` decides. Matches that `clean()` would skip never
+block a value.
 
 ### `feasibility` and `default_enabled`
 

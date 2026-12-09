@@ -27,26 +27,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     digit, which keeps kebab-case words like `sk-some-long-name` out.
   - `secrets_jwt`: three base64url segments. The header must decode to a JSON
     object with an `alg` key.
-  - `secrets_private_key`: a PEM `PRIVATE KEY` block whose BEGIN and END labels
-    match. Literal `\n` escapes from undecoded JSON are accepted. The body stops
-    at a nested BEGIN line so a truncated block cannot swallow the next one.
+  - `secrets_private_key`: a PEM `PRIVATE KEY` block or a PGP `PRIVATE KEY
+    BLOCK` whose BEGIN and END labels match. Literal `\n` escapes from undecoded
+    JSON are accepted. The body stops at a nested BEGIN line so a truncated
+    block cannot swallow the next one. A block cut off before its END line
+    still matches: the BEGIN line plus the base64 lines after it, when they hold
+    at least 64 base64 characters.
   - `secrets_url_credentials`: replaces only `user:password` in
-    `scheme://user:password@host`, so the scheme and host stay readable.
-  - `secrets_assignment`: `KEY=value`, `KEY: value` and `"key": "value"` where
-    the key contains password, secret, token, api key, access key, private key,
-    client secret, auth or credential. Only the value is replaced, so
-    `DB_PASSWORD=hunter22` becomes `DB_PASSWORD={{SECRETS_ASSIGNMENT}}`. Keys
-    such as `max_tokens`, `tokenizer`, `author`, `PWD` and `OLDPWD` are skipped.
+    `scheme://user:password@host`, so the scheme and host stay readable. The
+    user may be empty (`redis://:pw@host`), and the password runs to the last
+    `@` before the path, so an unencoded `@` in it is still covered.
+  - `secrets_assignment`: `KEY=value`, `KEY: value`, `"key": "value"`,
+    `'key' => 'value'` and `key := "value"` where the key contains password,
+    secret, token, api key, access key, private key, client secret, auth or
+    credential, or has `pass` as a whole segment (`DB_PASS`, `redisPass`, but
+    not `passport` or `bypass`). Only the value is replaced, so
+    `DB_PASSWORD=hunter22` becomes `DB_PASSWORD={{SECRETS_ASSIGNMENT}}`. A
+    quoted value runs to its closing quote, spaces included, up to 512
+    characters on one line. Values need at least 4 characters. Keys such as
+    `max_tokens`, `tokenizer`, `author`, `PWD` and `OLDPWD` are skipped.
   - URL credentials and assignments reject placeholders (`***`, `xxxx`,
     `<password>`, `${VAR}`, `$VAR`, `%VAR%`, `null`, `changeme`, an existing
-    `{{TOKEN}}`, a single repeated character) and code expressions such as
-    `os.environ[...]`, `getenv(...)` and `process.env.X`.
+    `{{TOKEN}}`, a single repeated character). Assignments also reject code
+    such as `os.environ[...]`, `getenv(...)`, `process.env.X`, `ENV[...]` and
+    `get_secret(...)`. Brackets inside a real password are fine.
+  - With `secrets_assignment` on, `clean_json` and `scan_json` treat a string
+    under a credential-named dict key as a secret as a whole, with the same
+    placeholder rules. The key rule is `is_secret_key()` in
+    `piigex.detectors.secrets._keys`.
   - `piigex.presets.SECRET_DETECTORS` lists every secrets detector:
     `Scrubber(detectors=list(SECRET_DETECTORS))`.
 - `Detector.value_group`: an optional named group in the detector pattern. When
   set, the match span, value and validator input come from that group, so a
-  detector can redact part of what it matches. The group name must start with
-  the detector name and an underscore; `Scrubber` raises `ValueError` otherwise.
+  detector can redact part of what it matches. These detectors run in a second
+  pass after the main scan, so PII inside the key text or inside a rejected
+  value is still found. The main-scan match keeps its label on an overlap
+  unless the value covers it with room to spare or `prefer` breaks an
+  identical-span tie. `Scrubber` raises `ValueError` if the group is missing.
 - **UK region** with four Tier-1 detectors, all default-on with `feasibility="high"`:
   - `gb_nhs`: NHS Number. Uses `stdnum.gb.nhs`. Weighted mod-11 checksum:
     weights (10, 9, 8, 7, 6, 5, 4, 3, 2) over the first 9 digits; check digit

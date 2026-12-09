@@ -110,11 +110,15 @@ Opt-in detectors (default disabled, `feasibility="medium"`):
   `secrets_gitlab_token`, `secrets_slack_token`, `secrets_stripe_key`,
   `secrets_anthropic_key`, `secrets_openai_key`, `secrets_google_api_key`, `secrets_jwt`,
   `secrets_private_key`, `secrets_url_credentials`, `secrets_assignment`. These catch API
-  keys, tokens, PEM private keys, passwords in URLs and `KEY=value` lines whose key names
-  a credential. `secrets_url_credentials` replaces only `user:password`, and
-  `secrets_assignment` replaces only the value, so `DB_PASSWORD=hunter22` becomes
-  `DB_PASSWORD={{SECRETS_ASSIGNMENT}}`. The full list is in
-  `piigex.presets.SECRET_DETECTORS`: `Scrubber(detectors=list(SECRET_DETECTORS))`.
+  keys, tokens, PEM and PGP private keys, passwords in URLs and assignments whose key
+  names a credential (`KEY=value`, `KEY: value`, `"key": "value"`, `'key' => 'value'`).
+  `secrets_url_credentials` replaces only `user:password`, and `secrets_assignment`
+  replaces only the value, so `DB_PASSWORD=hunter22` becomes
+  `DB_PASSWORD={{SECRETS_ASSIGNMENT}}`. With `secrets_assignment` on, `clean_json` and
+  `scan_json` also treat a whole string under a credential-named dict key as a secret,
+  so `{"password": "hunter 22"}` becomes `{"password": "{{SECRETS_ASSIGNMENT}}"}`. The
+  full list is in `piigex.presets.SECRET_DETECTORS`:
+  `Scrubber(detectors=list(SECRET_DETECTORS))`.
 
 Enable them by name: `Scrubber(detectors=["us_phone", "us_passport", ...])`. They
 stay off by default because phone numbers and shape-only IDs are noisier. The
