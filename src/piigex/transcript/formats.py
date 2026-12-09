@@ -17,7 +17,8 @@ _ISO_TS = re.compile(
 )
 _BASE64 = re.compile(r"[A-Za-z0-9+/=_-]+")
 _DATA_URI = re.compile(
-    r"data:(?:[\w.+-]+/[\w.+-]+)?(?:;[\w.+-]+=[^;,\s]*)*;base64,[A-Za-z0-9+/=_-]*",
+    r"data:(?:[A-Za-z][\w.+-]*/[A-Za-z0-9][\w.+-]*)?(?:;(?i:charset)=[\w.:-]+)*"
+    r";base64,[A-Za-z0-9+/=_-]*",
     re.ASCII,
 )
 _BASE64_MIN = 200
@@ -56,6 +57,12 @@ _CHAT_ROLES = frozenset({"user", "assistant"})
 _GENERIC_ROLES = frozenset({"user", "human", "assistant"})
 _CODEX_TEXT_TYPES = frozenset({"input_text", "output_text"})
 _TEXT_TYPES = frozenset({"text"})
+
+Marks = set[tuple[int, int]]
+
+
+def _one_of(value: Any, options: frozenset[str]) -> bool:
+    return isinstance(value, str) and value in options
 
 
 class _Obj:
@@ -108,14 +115,14 @@ def _parse(text: str) -> Any:
         raise TranscriptFormatError(
             f"invalid JSON at line {exc.lineno}, column {exc.colno}: {exc.msg}"
         ) from exc
-    except (ValueError, RecursionError) as exc:
-        raise TranscriptFormatError(f"invalid JSON: {exc}") from exc
+    except RecursionError as exc:
+        raise TranscriptFormatError("invalid JSON: nesting too deep") from exc
 
 
 def _try_parse(text: str) -> tuple[bool, Any]:
     try:
         return True, _loads(text)
-    except (ValueError, RecursionError):
+    except (json.JSONDecodeError, RecursionError):
         return False, None
 
 
@@ -156,8 +163,11 @@ def _lines(text: str) -> Iterator[tuple[int, int, int, int]]:
 def detect_format(text: str, filename: str | None = None) -> Format:
     _, body = _strip_bom(text)
     jsonl_ext = filename is not None and filename.lower().endswith(".jsonl")
-    if _try_parse(body)[0]:
-        if jsonl_ext and "\n" not in body.strip():
+    ok, root = _try_parse(body)
+    if ok and not isinstance(root, (_Obj, list)):
+        return "text"
+    if ok:
+        if jsonl_ext and isinstance(root, _Obj) and "\n" not in body.strip():
             return "jsonl"
         return "json"
     if jsonl_ext:
@@ -250,9 +260,6 @@ def _injected(text: str, tags: tuple[str, ...]) -> bool:
     return text.lstrip().startswith(tags)
 
 
-Marks = set[tuple[int, int]]
-
-
 def _mark(container: _Obj, key: str, tags: tuple[str, ...] | None, marks: Marks) -> None:
     value = container.get(key)
     if isinstance(value, str) and not (tags and _injected(value, tags)):
@@ -265,14 +272,14 @@ def _mark_text_children(
     if not isinstance(content, list):
         return
     for child in content:
-        if isinstance(child, _Obj) and child.get("type") in types:
+        if isinstance(child, _Obj) and _one_of(child.get("type"), types):
             _mark(child, "text", tags, marks)
 
 
 def _rules_claude_code(obj: _Obj, marks: Marks) -> bool:
     kind = obj.get("type")
     message = obj.get("message")
-    if kind not in _CC_TYPES or not isinstance(message, _Obj):
+    if not _one_of(kind, _CC_TYPES) or not isinstance(message, _Obj):
         return False
     if obj.get("isMeta") is True or obj.get("isSidechain") is True:
         return True
@@ -288,7 +295,7 @@ def _rules_codex(obj: _Obj, marks: Marks) -> bool:
     if obj.get("type") != "response_item":
         return False
     payload = obj.get("payload")
-    if isinstance(payload, _Obj) and payload.get("role") in _CHAT_ROLES:
+    if isinstance(payload, _Obj) and _one_of(payload.get("role"), _CHAT_ROLES):
         tags = _CODEX_INJECTED_TAGS if payload.get("role") == "user" else None
         _mark_text_children(payload.get("content"), _CODEX_TEXT_TYPES, tags, marks)
     return True
@@ -311,7 +318,7 @@ def _rules_chatgpt(obj: _Obj, marks: Marks) -> None:
         author = msg.get("author")
         role = author.get("role") if isinstance(author, _Obj) else None
         parts = content.get("parts")
-        if role in _CHAT_ROLES and isinstance(parts, list):
+        if _one_of(role, _CHAT_ROLES) and isinstance(parts, list):
             for j, part in enumerate(parts):
                 if isinstance(part, str):
                     marks.add((id(parts), j))
@@ -329,7 +336,7 @@ def _rules_claude_ai(obj: _Obj, marks: Marks) -> None:
 
 def _rules_generic(obj: _Obj, marks: Marks) -> None:
     role = obj.get("role")
-    if role in _GENERIC_ROLES:
+    if _one_of(role, _GENERIC_ROLES):
         tags = None if role == "assistant" else _ALL_INJECTED_TAGS
         _mark(obj, "content", tags, marks)
 
@@ -353,7 +360,7 @@ def _children(node: Any) -> Iterator[tuple[int, str | int, Any]]:
 def _enter(node: Any, locked: bool, marks: Marks) -> bool:
     if locked or not isinstance(node, _Obj):
         return locked
-    if node.get("type") in _MACHINE_BLOCKS:
+    if _one_of(node.get("type"), _MACHINE_BLOCKS):
         return True
     return _apply_rules(node, marks)
 
@@ -532,7 +539,7 @@ def _splice_doc(
             else:
                 pieces.append(_encode(new, _has_u_escape(doc[lit.start : lit.end])))
             last = lit.end
-        numbers += lit.number
+        numbers += int(lit.number)
         k += 1
     if not pieces:
         return doc, k

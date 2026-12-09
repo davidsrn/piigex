@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import json
+import random
 import time
 from pathlib import Path
 from typing import cast
@@ -70,7 +72,7 @@ def test_detect_format_rules() -> None:
     assert detect_format(one + "\r\n\r\n" + one + "\r\n") == "jsonl"
     assert detect_format('{\n  "a": 1\n}\n') == "json"
     assert detect_format("[1]\n[2]\n") == "text"
-    assert detect_format('"just a string"') == "json"
+    assert detect_format('"just a string"') == "text"
     assert detect_format("hello\nworld\n") == "text"
     assert detect_format("") == "text"
     assert detect_format("\ufeff" + '{"a": "b"}') == "json"
@@ -576,7 +578,7 @@ def test_backslash_heavy_literal_is_linear() -> None:
     start = time.perf_counter()
     segs = read_segments(raw, "json")
     assert write(raw, "json", segs, {0: "x"}) == '["x"]'
-    assert time.perf_counter() - start < 4.0
+    assert time.perf_counter() - start < 2.0
 
 
 def test_five_megabyte_jsonl_tokenizes_quickly() -> None:
@@ -611,7 +613,7 @@ def test_five_megabyte_jsonl_tokenizes_quickly() -> None:
     targets = {s.index: s.text.replace("mnunez", "{{USER_1}}") for s in segs if "mnunez" in s.text}
     out = write(text, "jsonl", segs, targets)
     elapsed = time.perf_counter() - start
-    assert elapsed < 10.0, elapsed
+    assert elapsed < 5.0, elapsed
     assert len(keys) > len(segs) > 20_000
     assert "mnunez" not in out
     assert out.count("\n") == text.count("\n")
@@ -808,3 +810,166 @@ def test_chatgpt_user_editable_context_is_conversation() -> None:
         (*base, "user_profile"),
         (*base, "user_instructions"),
     }
+
+
+@pytest.mark.parametrize(
+    "doc",
+    [
+        {"properties": {"x": {"type": ["string", "null"]}}},
+        {"role": ["user"], "content": "x"},
+        {"type": {"a": 1}, "role": {"b": 2}},
+        {"type": ["user"], "message": {"role": "user", "content": "x"}},
+        {"type": "user", "message": {"content": [{"type": ["text"], "text": "x"}]}},
+        {"type": "response_item", "payload": {"role": ["user"], "content": []}},
+        {"type": "response_item", "payload": {"role": "user", "content": [{"type": [1]}]}},
+        {
+            "mapping": {
+                "a": {"message": {"author": {"role": ["user"]}, "content": {"parts": ["x"]}}}
+            }
+        },
+        {"chat_messages": [{"content": [{"type": ["text"], "text": "x"}]}]},
+        {"content": [{"type": [["tool_use"]], "input": {"role": "user", "content": "x"}}]},
+    ],
+)
+def test_non_string_type_and_role_do_not_crash(doc: object) -> None:
+    text = json.dumps(doc)
+    segs = read_segments(text, "json")
+    assert write(text, "json", segs, {}) == text
+    two = text + "\n" + text
+    assert write(two, "jsonl", read_segments(two, "jsonl"), {}) == two
+
+
+_FUZZ_KEYS = [
+    "type", "role", "content", "message", "text", "payload", "mapping", "chat_messages",
+    "parts", "author", "isMeta", "isSidechain", "content_type", "user_profile",
+    "about_user_message", "input", "data",
+]  # fmt: skip
+_FUZZ_STRS = [
+    "user", "assistant", "human", "text", "tool_use", "tool_result", "response_item",
+    "input_text", "output_text", "user_editable_context", "<system-reminder>x",
+    "<environment_context>", "Marta Núñez", "mnunez", "", "data:;base64,", B64_300,
+    "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f", 'q"uo\\te', "é 𝄞",
+]  # fmt: skip
+
+
+def _fuzz_value(rng: random.Random, depth: int) -> object:
+    r = rng.random()
+    if depth > 5 or r < 0.35:
+        return rng.choice(
+            [
+                rng.choice(_FUZZ_STRS),
+                rng.randint(-(10**9), 10**9),
+                rng.random() * 1e7,
+                True,
+                False,
+                None,
+            ]
+        )
+    if r < 0.6:
+        return [_fuzz_value(rng, depth + 1) for _ in range(rng.randint(0, 4))]
+    return {rng.choice(_FUZZ_KEYS): _fuzz_value(rng, depth + 1) for _ in range(rng.randint(0, 5))}
+
+
+def _fuzz_doc(rng: random.Random) -> object:
+    v = lambda: _fuzz_value(rng, 2)  # noqa: E731
+    shapes = [
+        lambda: {"type": v(), "isSidechain": v(), "message": {"role": v(), "content": v()}},
+        lambda: {"type": "user", "message": {"content": [{"type": v(), "text": v()}, v()]}},
+        lambda: {"type": "response_item", "payload": {"role": v(), "content": [v(), v()]}},
+        lambda: {"mapping": {"n": {"message": {"author": {"role": v()}, "content": v()}}}},
+        lambda: {"chat_messages": [{"text": v(), "content": [v(), {"type": v()}]}, v()]},
+        lambda: [{"role": v(), "content": v()}, {"type": v(), "input": v()}],
+        lambda: _fuzz_value(rng, 0),
+    ]
+    return rng.choice(shapes)()
+
+
+def test_random_json_never_crashes_and_round_trips() -> None:
+    rng = random.Random(20261209)
+    for _ in range(400):
+        doc = _fuzz_doc(rng)
+        text = json.dumps(doc, ensure_ascii=rng.random() < 0.5, indent=rng.choice([None, 1]))
+        fmt: Format = "json"
+        if rng.random() < 0.3:
+            text = "\n".join(json.dumps(_fuzz_doc(rng)) for _ in range(rng.randint(1, 4)))
+            fmt = "jsonl"
+        detect_format(text)
+        segs = read_segments(text, fmt)
+        assert write(text, fmt, segs, {}) == text
+        new = {s.index: s.text + "~" for s in segs if rng.random() < 0.5}
+        out = write(text, fmt, segs, new)
+        after = read_segments(out, fmt)
+        assert [s.key_path for s in after] == [s.key_path for s in segs]
+        assert [s.text for s in after] == [new.get(s.index, s.text) for s in segs]
+        cut = text[: rng.randint(0, len(text))]
+        with contextlib.suppress(TranscriptFormatError):
+            write(cut, fmt, read_segments(cut, fmt), {})
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "data:image/png;name=cv.png;base64,iVBORw0KGgo=",
+        "data:application/pdf;filename=Marta_Nunez_CV.pdf;base64,JVBERi0=",
+        "data:text/plain;charset=utf-8;name=x;base64,aGVsbG8=",
+        "data:9x/y;base64,aGVsbG8=",
+        "data:text/plain;charset=;base64,aGVsbG8=",
+    ],
+)
+def test_data_uri_with_other_parameters_is_not_opaque(value: str) -> None:
+    assert not is_opaque(value)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "data:text/plain;charset=utf-8;base64,aGVsbG8=",
+        "data:text/plain;CHARSET=UTF-8;base64,aGVsbG8=",
+        "data:application/vnd.ms-excel;base64,aGVsbG8=",
+    ],
+)
+def test_data_uri_with_charset_only_is_opaque(value: str) -> None:
+    assert is_opaque(value)
+
+
+def test_structural_segments_accept_replacements() -> None:
+    text = '{"role": "mnunez", "type": "user", "n": [{"role": "assistant"}]}'
+    segs = read_segments(text, "json")
+    assert [(s.text, s.structural) for s in segs] == [
+        ("mnunez", True),
+        ("user", True),
+        ("assistant", True),
+    ]
+    out = write(text, "json", segs, {0: "{{USER_1}}"})
+    assert out == '{"role": "{{USER_1}}", "type": "user", "n": [{"role": "assistant"}]}'
+    jl = text + "\n"
+    jsegs = read_segments(jl, "jsonl")
+    assert write(jl, "jsonl", jsegs, {0: "{{USER_1}}"}) == out + "\n"
+
+
+def test_integer_digit_threshold() -> None:
+    text = "[-12345, 123456, -123456, -0, 0, 12345, 1234567890123]"
+    segs = read_segments(text, "json")
+    assert [(s.key_path, s.text) for s in segs] == [
+        ((1,), "123456"),
+        ((2,), "-123456"),
+        ((6,), "1234567890123"),
+    ]
+    assert write(text, "json", segs, {1: "N"}) == text.replace("-123456,", '"N",')
+
+
+def test_detect_scalars_arrays_and_empty() -> None:
+    for scalar in ("42", "-1234567", "true", "null", '"s"', "  3.5\n"):
+        assert detect_format(scalar) == "text"
+        assert detect_format(scalar, "a.jsonl") == "text"
+    assert detect_format("[1, 2]") == "json"
+    assert detect_format('[\n  {"role": "user", "content": "hi"}\n]\n') == "json"
+    assert detect_format('[{"a": 1}]', "a.jsonl") == "json"
+    assert detect_format('{"a": 1}', "a.jsonl") == "jsonl"
+    assert detect_format("") == "text"
+    assert detect_format("\ufeff") == "text"
+    assert detect_format("", "a.jsonl") == "jsonl"
+    assert read_segments("", "text") == []
+    assert read_segments("", "jsonl") == []
+    with pytest.raises(TranscriptFormatError, match="line 1, column 1"):
+        read_segments("", "json")
