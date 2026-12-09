@@ -438,9 +438,9 @@ def test_opaque_is_by_shape_not_key() -> None:
         B64_300,
         B64URL_300,
         B64_300.replace("+", "/"),
-        "data:image/png;base64,iVBORw0KGgo=",
+        "data:image/png;base64," + B64_300,
         "data:image/svg+xml;charset=utf-8;base64," + B64_300,
-        "data:;base64,",
+        "data:;base64," + B64URL_300,
     ],
 )
 def test_opaque_values(value: str) -> None:
@@ -923,9 +923,9 @@ def test_data_uri_with_other_parameters_is_not_opaque(value: str) -> None:
 @pytest.mark.parametrize(
     "value",
     [
-        "data:text/plain;charset=utf-8;base64,aGVsbG8=",
-        "data:text/plain;CHARSET=UTF-8;base64,aGVsbG8=",
-        "data:application/vnd.ms-excel;base64,aGVsbG8=",
+        "data:text/plain;charset=utf-8;base64," + B64_300,
+        "data:text/plain;CHARSET=UTF-8;base64," + B64_300,
+        "data:application/vnd.ms-excel;base64," + B64_300,
     ],
 )
 def test_data_uri_with_charset_only_is_opaque(value: str) -> None:
@@ -973,3 +973,41 @@ def test_detect_scalars_arrays_and_empty() -> None:
     assert read_segments("", "jsonl") == []
     with pytest.raises(TranscriptFormatError, match="line 1, column 1"):
         read_segments("", "json")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '{"a":1}\r{"b":2}\n{"c":"x"}\n',
+        '{"a": "x"}\r\n{"b": "y"}\r\n{"trunc\r\r\n',
+        'not json\rmore\n{"a":"b"}\n',
+    ],
+)
+def test_raw_jsonl_line_with_bare_cr_round_trips(text: str) -> None:
+    fmt = detect_format(text, "f.jsonl")
+    assert fmt == "jsonl"
+    segs = read_segments(text, fmt)
+    assert write(text, fmt, segs, {}) == text
+
+
+def test_raw_jsonl_line_with_bare_cr_can_be_redacted() -> None:
+    text = 'mail ana.ruiz@example.com\rok\n{"a":"b"}\n'
+    segs = read_segments(text, "jsonl")
+    raw = next(i for i, s in enumerate(segs) if "\r" in s.text)
+    new = segs[raw].text.replace("ana.ruiz@example.com", "{{EMAIL}}")
+    out = write(text, "jsonl", segs, {raw: new})
+    assert out == 'mail {{EMAIL}}\rok\n{"a":"b"}\n'
+    with pytest.raises(TranscriptFormatError):
+        write(text, "jsonl", segs, {raw: new.replace("\r", "")})
+
+
+def test_short_data_uri_payload_is_scanned() -> None:
+    assert not is_opaque("data:;base64,4111111111111111")
+    assert is_opaque("data:image/png;base64," + B64_300)
+
+
+@pytest.mark.parametrize(
+    "value", ["data:image/png;base64,iVBORw0KGgo=", "data:;base64,", "data:;base64,aGVsbG8="]
+)
+def test_data_uri_with_short_payload_is_scanned(value: str) -> None:
+    assert not is_opaque(value)

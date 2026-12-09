@@ -18,7 +18,7 @@ _ISO_TS = re.compile(
 _BASE64 = re.compile(r"[A-Za-z0-9+/=_-]+")
 _DATA_URI = re.compile(
     r"data:(?:[A-Za-z][\w.+-]*/[A-Za-z0-9][\w.+-]*)?(?:;(?i:charset)=[\w.:-]+)*"
-    r";base64,[A-Za-z0-9+/=_-]*",
+    r";base64,[A-Za-z0-9+/=_-]{64,}",
     re.ASCII,
 )
 _BASE64_MIN = 200
@@ -578,7 +578,7 @@ def write(text: str, fmt: Format, segments: list[Segment], new_texts: dict[int, 
                 if k >= len(segments) or segments[k].text != line:
                     raise _mismatch()
                 new = new_texts.get(k, line)
-                if "\n" in new or "\r" in new:
+                if new != line and ("\n" in new or new.count("\r") != line.count("\r")):
                     raise TranscriptFormatError(f"replacement for line {line_no} spans lines")
                 line = new
                 k += 1
