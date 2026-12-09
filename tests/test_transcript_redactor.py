@@ -723,3 +723,27 @@ def test_single_name_string_is_one_seed() -> None:
 def test_checksum_hits_inside_uuids_are_not_warnings() -> None:
     res = red(json.dumps({"uuid": "00000000-0000-4000-8000-000000000001"}))
     assert res.report["audit"]["warnings"] == 0
+
+
+def test_opacity_is_by_shape_not_key_inside_tool_results() -> None:
+    line = {
+        "type": "user",
+        "message": {
+            "role": "user",
+            "content": [
+                {
+                    "type": "tool_result",
+                    "content": [
+                        {"customer_id": IBAN, "data": f"DNI {DNI} on file", "signature": "x1"}
+                    ],
+                }
+            ],
+        },
+    }
+    res = red(json.dumps(line), format="jsonl")
+    item = json.loads(res.text)["message"]["content"][0]["content"][0]
+    assert item == {
+        "customer_id": "{{IBAN_1}}",
+        "data": "DNI {{ES_DNI_1}} on file",
+        "signature": "x1",
+    }
