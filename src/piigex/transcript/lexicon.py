@@ -575,6 +575,14 @@ EXCLUDED_HOSTS = frozenset(
     }
 )
 
+TOPIC_WORDS = _words(
+    """
+    software hardware serie series série séries musique música musica musik muziek cine cinéma
+    película deporte fútbol tecnología technologie informática informatique datos données
+    ingeniero ingeniera ingénieur chef fan fans cocina cuisine
+    """
+)
+
 COMMON_WORDS = (
     EN_WORDS
     | ES_WORDS
@@ -584,6 +592,7 @@ COMMON_WORDS = (
     | PT_WORDS
     | NL_WORDS
     | TECH_WORDS
+    | TOPIC_WORDS
     | AMBIGUOUS_NAMES
 )
 

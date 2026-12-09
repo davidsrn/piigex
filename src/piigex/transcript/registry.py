@@ -32,7 +32,14 @@ REGISTRY_KINDS = {"person": "PERSON", "user": "USER", "host": "HOST"}
 
 _WS = re.compile(r"[ \t ]+")
 _ENC = re.compile(r"[^A-Za-z0-9]")
-_LEFT = r"(?:(?<![^\W_])|(?<=\\[nrtbf])|(?<=\\u[0-9A-Fa-f]{4})|(?<=%[0-9A-Fa-f]{2}))"
+# Left word boundary, escape-aware. capture._ESC and capture._CSI describe the same terminal
+# sequences for prompt capture; keep the two in step when adding a sequence.
+_LEFT = (
+    r"(?:(?<![^\W_])|(?<=\\[nrtbfvae0])|(?<=\\u[0-9A-Fa-f]{4})|(?<=\\U[0-9A-Fa-f]{8})"
+    r"|(?<=\\x[0-9A-Fa-f]{2})|(?<=%[0-9A-Fa-f]{2})|(?<=%u[0-9A-Fa-f]{4})"
+    r"|(?<=[\[;?0-9][@-~])|(?<=\x1b[0-9=>])|(?<=[()][AB0-2])|(?<=\\e[0-9=>])"
+    r"|(?<=\\x1[bB][0-9=>])|(?<=\\u001[bB][0-9=>])|(?<=\\033[0-9=>]))"
+)
 _DOMAIN_SUFFIX = re.compile(r"(?P<base>[^.]{1,64})\.(?P<dom>[A-Z0-9][A-Z0-9-]{1,14})")
 _STRENGTH_RANK: dict[str, int] = {"seed": 0, "strong": 1, "weak": 1, "confirm": 2}
 
@@ -237,11 +244,21 @@ class Registry:
         reg._merge(cand.names)
         ordered = sorted(cand.accounts, key=lambda a: a.order)
         plain = [a for a in ordered if a.rule != "encoded"]
-        longer = sorted({a.value.casefold() for a in plain}, key=lambda v: (-len(v), v))
+        confirmed = {_wsfold(a.value) for a in plain if a.rule != "context_end" and _ends(a)}
+        plain = [
+            a
+            for a in plain
+            if a.rule != "context_end" or not any(_covers(v, a.value) for v in confirmed)
+        ]
+        longer = sorted({_wsfold(a.value) for a in plain}, key=lambda v: (-len(v), v))
+        added: set[str] = set()
         for acc in plain:
-            low = acc.tail.casefold()
-            if not any(len(v) > len(acc.value) and _prefix(low, v) for v in longer):
+            low, own = _wsfold(acc.tail), _wsfold(acc.value)
+            if own in added:
+                continue
+            if not any(len(v) > len(own) and _prefix(low, v) for v in longer):
                 reg._add_account(acc.value)
+                added.add(own)
         reg._refresh_lookups()
         if any(a.rule == "encoded" and reg._encoded_match(a.tail) is None for a in ordered):
             reg.notes.append(ENCODED_ONLY_NOTE)
@@ -395,11 +412,15 @@ class Registry:
     @staticmethod
     def _word_variants(word: str, seed: bool, out: dict[str, bool]) -> bool:
         if " " in word:
-            _put(out, _expand(word, upper=True), True)
+            if not _weak_core(word.split()[-1]):
+                _put(out, _expand(word, upper=True), True)
+                return True
+            titled = " ".join(w[:1].upper() + w[1:] for w in word.split())
+            _put(out, _dedupe(_expand(word, upper=True) + _expand(titled, upper=True)), False)
             return True
         if len(word) < 2:
             return False
-        if lx.is_common_like(word):
+        if _weak_core(word):
             if not seed:
                 return False
             cap = word[:1].upper() + word[1:]
@@ -430,7 +451,8 @@ class Registry:
             while last_at > 0 and toks[last_at - 1].casefold() in lx.PARTICLES:
                 last_at -= 1
             last = " ".join(toks[last_at:])
-            for w in (first, last):
+            core = toks[-1] if last_at < len(toks) - 1 else last
+            for w in dict.fromkeys((first, last, core)):
                 if w not in base and w != full and self._word_variants(w, p.seed, variants):
                     base.append(w)
         else:
@@ -746,6 +768,24 @@ def _gaps(spans: Sequence[tuple[int, int]], n: int) -> list[tuple[int, int]]:
     if pos < n:
         out.append((pos, n))
     return out
+
+
+def _weak_core(word: str) -> bool:
+    return lx.is_common_like(word) or lx.is_hard_stop(word)
+
+
+def _covers(confirmed: str, value: str) -> bool:
+    folded = _wsfold(value)
+    return folded == confirmed or folded.startswith(confirmed + " ")
+
+
+def _wsfold(text: str) -> str:
+    return _WS.sub(" ", text).casefold()
+
+
+def _ends(acc: AccountCandidate) -> bool:
+    rest = acc.tail[len(acc.value) :].lstrip(" \t")
+    return not rest or rest[0] in "\\/>\"'`)]\r\n"
 
 
 def _prefix(low: str, form: str) -> bool:

@@ -433,16 +433,17 @@ def test_us_passport_stable_token() -> None:
 
 
 # ---------------------------------------------------------------------------
-# AU_TFN, AU_ACN, NO_ORGNR
+# AU_TFN, AU_ACN, NO_ORGNR, IL_IDNR
 # ---------------------------------------------------------------------------
 
 # Bare 8- and 9-digit numbers with a weak mod-10 or mod-11 check. The shape is
 # shared with us_ssn, fr_siren, nl_bsn and others, so these stay opt-in. Full
-# coverage lives in tests/test_au.py and tests/test_no.py.
+# coverage lives in tests/test_au.py, tests/test_no.py and tests/test_il.py.
 OPT_IN_SAMPLES = [
     ("au_tfn", "123 456 782"),
     ("au_acn", "004 085 616"),
     ("no_orgnr", "988 077 917"),
+    ("il_idnr", "123456782"),
 ]
 
 

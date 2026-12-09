@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gc
 import subprocess
 import time
 
@@ -628,6 +629,28 @@ _ADVERSARIAL = [
     "C:\\Users\\Qz Leeman" * 2_500,
     "my name is Ana " + "de la " * 8_333,
     "Soy Ana " + "De " * 16_667,
+    "C:\\Users\\" + "a  " * 16_667,
+    "C:\\Users\\" + "Qz Lee Mo Ra Ti Vo\n" * 2_500,
+    "C:\\Users\\Qz" + " is" * 16_667,
+    "my name is Ana " + "De La " * 8_333,
+    "Soy Ana " + "de la Cruz " * 4_545,
+    "my name is Ali " + "Can " * 12_500,
+    "my name is Ana " + "Status " * 7_142,
+    "\x1b[" * 25_000,
+    "\x1b[?" + "1" * 50_000,
+    "\x1b]" + "a" * 50_000,
+    "\\u001b[" * 8_333 + "a@b:~$",
+    ("\x1b[?2004h" * 4 + "a") * 5_000,
+    "my name is Jo " + "Can " * 12_500,
+    "Hi " + "I'm " * 12_500,
+    "C:\\Users\\Qz" + "\u00a0Lee" * 12_500,
+    "C:\\Users\\Qz Leeman" + ":" * 50_000,
+    "a@b" + "\x1b[0m" * 12_500,
+    "\x1b]0;a@b: ~/" + "x" * 50_000,
+    "\x1b]0;" * 12_500,
+    "my name is Ana " + "Monday " * 7_142,
+    "I'm Ana Ruiz " + "Can Bob " * 6_250,
+    "C:\\Users\\mnunez" + "   1" * 12_500,
 ]
 
 
@@ -677,7 +700,7 @@ def test_capture_whole_pass_is_fast_on_adversarial_input() -> None:
         ("my name is The Doctor", []),
         ("my name is Ana And Bob", ["Ana"]),
         ("my name is Ana Is here", ["Ana"]),
-        ("I'm Ana De La Cruz Gil Soto Vera", []),
+        ("I'm Ana De La Cruz Gil Soto Vera", ["Ana De La Cruz Gil Soto"]),
         ("Hi Ana y Bob,", []),
     ],
 )
@@ -765,3 +788,257 @@ def test_weak_intro_sentence_starter_stop(text: str) -> None:
 
 def test_weak_intro_starter_cannot_shrink_below_two_words() -> None:
     assert names("I'm Ana Thanks") == []
+
+
+# --- M3.8 registry hardening -------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["Soy Ingeniero De Software.", "Soy Fan De La Serie.", "Je suis Fan De La Musique."],
+)
+def test_title_cased_particle_phrase_is_not_a_name(text: str) -> None:
+    assert names(text) == []
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Soy Ana De La Cruz.", ["Ana De La Cruz"]),
+        ("me llamo Ana de la Rosa.", ["Ana de la Rosa"]),
+        ("my name is Ana del Campo", ["Ana del Campo"]),
+        ("my name is Ana Ruiz Del Valle", ["Ana Ruiz Del Valle"]),
+    ],
+)
+def test_real_particle_names_are_kept(text: str, expected: list[str]) -> None:
+    assert names(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("my name is Ali Can", ["Ali Can"]),
+        ("my name is Mia Will", ["Mia Will"]),
+        ("my name is Ali Can Thanks", ["Ali Can"]),
+        ("my name is Ana Can", ["Ana"]),
+        ("my name is Ana Ruiz Can you help", ["Ana Ruiz"]),
+    ],
+)
+def test_starter_in_second_position_after_common_word(text: str, expected: list[str]) -> None:
+    assert names(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("my name is Ana Ruiz Status", ["Ana Ruiz"]),
+        ("my name is Ana Ruiz Note", ["Ana Ruiz"]),
+        ("my name is Ana Ruiz Error", ["Ana Ruiz"]),
+        ("my name is Ana Ruiz Monday", ["Ana Ruiz"]),
+        ("I'm Ana Ruiz Status", ["Ana Ruiz"]),
+        ("my name is Ana Con", ["Ana Con"]),
+    ],
+)
+def test_intro_stops_at_label_stop_word(text: str, expected: list[str]) -> None:
+    assert names(text) == expected
+
+
+def _capture_time(text: str) -> float:
+    best = float("inf")
+    for _ in range(3):
+        gc.collect()
+        start = time.perf_counter()
+        capture.capture([seg(text)])
+        best = min(best, time.perf_counter() - start)
+    return best
+
+
+@pytest.mark.parametrize(
+    "unit",
+    [
+        "my name is Ana De La Cruz. ",
+        "Soy Ana de la Cruz Gil. ",
+        "C:\\Users\\Qz Leeman \\x ",
+        "\x1b[?2004hjo@box:~/r$ ls\n",
+        "my name is Jo Can Park. ",
+        "I'm Ana Ruiz Thanks Bob. ",
+        "my name is Ana Ruiz Monday Gil Matin. ",
+        "C:\\Users\\mnunez   1,024 bytes\n",
+        "\x1b[01;32mjo@box\x1b[00m:\x1b[01;34m~/r\x1b[00m$ ls\n",
+        "\x1b]0;jo@box: ~/r\x07\n",
+    ],
+)
+def test_particle_and_profile_capture_scales_linearly(unit: str) -> None:
+    def ratio() -> float:
+        n = 250
+        small = _capture_time(unit * n)
+        while small < 0.05:
+            n *= 2
+            small = _capture_time(unit * n)
+        return _capture_time(unit * (4 * n)) / small
+
+    assert any(ratio() < 6 for _ in range(3))
+
+
+# --- M3.8 review round 1 -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("my name is Ana De La Rosa", ["Ana De La Rosa"]),
+        ("me llamo Ana De La Paz", ["Ana De La Paz"]),
+        ("my name is Mia De La Paz", ["Mia De La Paz"]),
+        ("my name is Ana Del Sol", ["Ana Del Sol"]),
+        ("me llamo Ana De Las Mercedes", ["Ana De Las Mercedes"]),
+        ("my name is Ana De La Luz", ["Ana De La Luz"]),
+        ("mi nombre es Ana Del Campo", ["Ana Del Campo"]),
+        ("my name is Ana Van Der Berg", ["Ana Van Der Berg"]),
+        ("my name is Jo De Wit", ["Jo De Wit"]),
+        ("my name is Ana Le Blanc", ["Ana Le Blanc"]),
+        ("Soy Ingeniero De Software.", []),
+        ("Soy Fan De La Serie.", []),
+        ("Je suis Fan De La Musique.", []),
+        ("Soy Chef De Cocina.", []),
+    ],
+)
+def test_title_cased_particle_names(text: str, expected: list[str]) -> None:
+    assert names(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Hi, I'm Ana Ruiz.", ["Ana Ruiz"]),
+        ("Hello I've got it", []),
+        ("Hi I'd say,", []),
+        ("Hi It's me,", []),
+        ("Hey That's it,", []),
+        ("Hi Don't,", []),
+        ("Hi I’ll,", []),
+        ("my name is Seán O'Brien", ["Seán O'Brien"]),
+        ("Hi D'Angelo,", ["D'Angelo"]),
+        ("Hi N'Diaye,", ["N'Diaye"]),
+    ],
+)
+def test_contractions_are_not_name_words(text: str, expected: list[str]) -> None:
+    assert names(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("me llamo Marta Domingo Núñez", ["Marta Domingo Núñez"]),
+        ("my name is Ana Mayo", ["Ana Mayo"]),
+        ("me llamo Ana Abril Gil", ["Ana Abril Gil"]),
+        ("my name is Jo English", ["Jo English"]),
+        ("my name is Bob French", ["Bob French"]),
+        ("my name is Ana March", ["Ana March"]),
+        ("my name is Ana Gallego", ["Ana Gallego"]),
+        ("me llamo Marta Alemán", ["Marta Alemán"]),
+        ("my name is Bob Welsh", ["Bob Welsh"]),
+        ("my name is Ana Mayo Thanks Bob", ["Ana"]),
+        ("my name is Ana Ruiz Spanish", ["Ana Ruiz"]),
+        ("Je m'appelle Marta Lundi Matin.", ["Marta"]),
+        ("my name is Jo English Gil", ["Jo English Gil"]),
+        ("my name is Ana Pro", ["Ana Pro"]),
+        ("my name is Ana Ruiz Status", ["Ana Ruiz"]),
+        ("my name is Ana Ruiz Notes", ["Ana Ruiz"]),
+        ("my name is Monday Ruiz", []),
+    ],
+)
+def test_label_words_and_trailing_hard_stops_cut_an_intro(text: str, expected: list[str]) -> None:
+    assert names(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("my name is Jo Can Park", ["Jo Can Park"]),
+        ("my name is Ana Will Smith", ["Ana Will Smith"]),
+        ("my name is Ana And Bob", ["Ana"]),
+        ("my name is Ana Ruiz Can you help", ["Ana Ruiz"]),
+        ("my name is Ana Ruiz Can You help", ["Ana Ruiz"]),
+        ("my name is Ana Ruiz This Is it", ["Ana Ruiz"]),
+        ("my name is Ana Ruiz Thanks", ["Ana Ruiz"]),
+    ],
+)
+def test_starter_kept_before_another_name_word(text: str, expected: list[str]) -> None:
+    assert names(text) == expected
+
+
+@pytest.mark.parametrize(
+    "prefix",
+    [
+        "\x1b[?2004h",
+        "\\u001b[?2004h",
+        "\x1b[0m\x1b[?2004h",
+        "\x1b]0;title\x07",
+        "\\x1b[1m",
+        "\\e[0m",
+    ],
+)
+def test_prompt_after_terminal_escapes(prefix: str) -> None:
+    caps = capture.capture([seg(f"{prefix}mnunez@workbox:~/repo$ ls", zone="machine")])
+    assert [a.value for a in caps.accounts] == ["mnunez"]
+    assert [h.value for h in caps.hosts] == ["workbox"]
+
+
+# --- M3.8 review round 2 -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("I'm Ana Ruiz Thanks Bob", ["Ana Ruiz"]),
+        ("Hi, I'm Ana Ruiz Can Bob join?", ["Ana Ruiz"]),
+        ("Soy Ana Ruiz Gracias Bob", ["Ana Ruiz"]),
+        ("I am Ana Ruiz Monday.", ["Ana Ruiz"]),
+        ("Hi, I'm Ana Ruiz Spanish teacher.", ["Ana Ruiz"]),
+        ("Soy Ana Ruiz Lunes y Martes.", ["Ana Ruiz"]),
+        ("I'm Marta Núñez January intern.", ["Marta Núñez"]),
+    ],
+)
+def test_weak_intro_falls_back_to_longest_acceptable_prefix(text: str, expected: list[str]) -> None:
+    assert names(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("my name is Ana Ruiz Thanks Bob", ["Ana Ruiz"]),
+        ("my name is Ana Ruiz Hello Bob", ["Ana Ruiz"]),
+        ("my name is Ana Ruiz Gracias Bob", ["Ana Ruiz"]),
+        ("my name is Ana Ruiz Today Bob is out", ["Ana Ruiz"]),
+        ("my name is Jo Can Park", ["Jo Can Park"]),
+        ("my name is Ana Will Smith", ["Ana Will Smith"]),
+        ("my name is Ana Ruiz Monday", ["Ana Ruiz"]),
+        ("my name is Ana Ruiz Spanish", ["Ana Ruiz"]),
+        ("my name is Ana Ruiz Gil Monday", ["Ana Ruiz Gil"]),
+        ("me llamo Marta Domingo Núñez", ["Marta Domingo Núñez"]),
+        ("Je m'appelle Marta Lundi Matin.", ["Marta"]),
+        ("my name is Ingeniero De Software Thanks Bob", []),
+    ],
+)
+def test_strong_intro_never_extends_past_greetings_or_trailing_stops(
+    text: str, expected: list[str]
+) -> None:
+    assert names(text) == expected
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "\x1b[01;32mmnunez@workbox\x1b[00m:\x1b[01;34m~/repo\x1b[00m$ ls",
+        "\\u001b[01;32mmnunez@workbox\\u001b[00m:\\u001b[01;34m~/repo\\u001b[00m$ ls",
+        "\x1b]0;mnunez@workbox: ~/repo\x07",
+        "\\u001b]0;mnunez@workbox: ~/repo\\u0007",
+        "\x1b]2;mnunez@workbox: ~/repo\x1b\\",
+        "\\x1b]0;mnunez@workbox: ~/repo\\a",
+        "\x1b[32mmnunez@workbox \x1b[35mMINGW64 \x1b[33m~/repo\x1b[0m",
+    ],
+)
+def test_coloured_and_title_prompts_are_captured(line: str) -> None:
+    caps = capture.capture([seg(line, zone="machine")])
+    assert [a.value for a in caps.accounts] == ["mnunez"]
+    assert [h.value for h in caps.hosts] == ["workbox"]
