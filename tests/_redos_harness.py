@@ -323,6 +323,20 @@ def _run_job(job: Job, cfg: Config, report: Callable[[str], None]) -> list[str]:
         )
         if not ok:
             problems.append(_growth_problem("mixed", small, large, tn, t2n))
+        # Long runs of one adversarial unit reach the engine's per-position
+        # matchers, which a pattern probe cannot test: they only run anchored
+        # at the starts the lanes report.
+        for label, make in scaled_inputs("", FULL):
+            ok, small, large, tn, t2n = _check_growth(
+                scrubber.scan,
+                make,
+                cfg.n,
+                cfg.scrubber_slack_s,
+                cfg,
+                lambda label=label: report(label),
+            )
+            if not ok:
+                problems.append(_growth_problem(label, small, large, tn, t2n))
         return problems
 
     pattern = re.compile(job.payload, job.flags)

@@ -28,7 +28,20 @@ from piigex import Scrubber
 from piigex.detectors import get_registry
 
 _NAMES = sorted(get_registry())
-_COMBINED = "combined_all_detectors"
+_COMBINED = "engine"
+
+
+def _engine_patterns() -> list[tuple[str, re.Pattern[str]]]:
+    # The prefilter lanes are the regexes the engine searches through the text
+    # with, so they get the pattern probe. The per-category bucket matchers only
+    # run anchored at lane hits; the scrubber jobs cover them on the same inputs.
+    s = Scrubber(detectors=_NAMES)
+    out: list[tuple[str, re.Pattern[str]]] = []
+    for i, lane in enumerate(s._lanes):
+        out.append((f"lane{i}", lane.pattern))
+        if lane.at_start is not None:
+            out.append((f"lane{i}_start", lane.at_start))
+    return out
 
 
 def _registry_jobs() -> list[Job]:
@@ -36,8 +49,10 @@ def _registry_jobs() -> list[Job]:
         Job(name, PATTERN, det.pattern.pattern, det.pattern.flags & ~re.UNICODE, FULL)
         for name, det in sorted(get_registry().items())
     ]
-    combined = Scrubber(detectors=_NAMES)._pattern
-    jobs.append(Job(_COMBINED, PATTERN, combined.pattern, re.ASCII, NEAR_MISS))
+    jobs += [
+        Job(f"{_COMBINED}_{label}", PATTERN, p.pattern, p.flags & ~re.UNICODE, NEAR_MISS)
+        for label, p in _engine_patterns()
+    ]
     jobs.append(Job("scrubber_default", SCRUBBER, "default"))
     jobs.append(Job("scrubber_all", SCRUBBER, "all"))
     return jobs
@@ -69,8 +84,11 @@ def test_detector_pattern_is_linear(registry_results: dict[str, Result], name: s
     _assert_ok(registry_results, name)
 
 
-def test_combined_pattern_is_linear(registry_results: dict[str, Result]) -> None:
-    _assert_ok(registry_results, _COMBINED)
+def test_engine_patterns_are_linear(registry_results: dict[str, Result]) -> None:
+    ids = [j for j in registry_results if j.startswith(_COMBINED)]
+    assert len(ids) >= 2, ids
+    for job_id in ids:
+        _assert_ok(registry_results, job_id)
 
 
 @pytest.mark.parametrize("job_id", ["scrubber_default", "scrubber_all"])
