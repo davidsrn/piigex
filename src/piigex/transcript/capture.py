@@ -184,6 +184,21 @@ class ParsedName:
     tokens: tuple[str, ...]
     words: tuple[str, ...]
     end: int
+    cuts: tuple[int, ...] = ()
+    ends: tuple[int, ...] = ()
+
+    def prefixes(self) -> Iterator[ParsedName]:
+        for k in range(len(self.words), 0, -1):
+            if not self.cuts:
+                yield self
+                return
+            yield ParsedName(
+                self.tokens[: self.cuts[k - 1]],
+                self.words[:k],
+                self.ends[k - 1],
+                self.cuts[:k],
+                self.ends[:k],
+            )
 
 
 _INTRO_PARTICLES = lx.PARTICLES | {"y", "e"}
@@ -207,6 +222,7 @@ _CLAUSE_TEXT = (
 )
 _CLAUSE_WORDS = frozenset(lx.key(w) for w in _CLAUSE_TEXT.split())
 _LABEL_SURNAMES = frozenset({"pro", "con"})
+_NAME_STARTERS = frozenset(k for k in _SENTENCE_STARTERS if k in lx.AMBIGUOUS_NAMES) | {"can"}
 
 
 def _label_stop(word: str) -> bool:
@@ -217,7 +233,9 @@ def _weak_single(word: str) -> bool:
     return lx.is_common(word) and lx.key(word) not in lx.AMBIGUOUS_NAMES
 
 
-def _name_follows(toks: Sequence[tuple[str, int, int]], i: int, *, strict: bool) -> bool:
+def _name_follows(
+    toks: Sequence[tuple[str, int, int]], i: int, *, strict: bool, uncommon: bool = False
+) -> bool:
     if lx.key(toks[i][0]) in _CLAUSE_WORDS or i + 1 >= len(toks):
         return False
     nxt = toks[i + 1][0]
@@ -226,7 +244,23 @@ def _name_follows(toks: Sequence[tuple[str, int, int]], i: int, *, strict: bool)
         and lx.key(nxt) not in _SENTENCE_STARTERS
         and not _label_stop(nxt)
         and not lx.is_function_word(nxt)
+        and not (uncommon and (lx.is_hard_stop(nxt) or _plain_common(nxt)))
     )
+
+
+def _cuts_intro(
+    toks: Sequence[tuple[str, int, int]], i: int, words: Sequence[str], *, strict: bool
+) -> bool:
+    word = toks[i][0]
+    k = lx.key(word)
+    if k in _SENTENCE_STARTERS:
+        if k not in _NAME_STARTERS:
+            return True
+        second = len(words) == 1 and _weak_single(words[0])
+        return not second and not _name_follows(toks, i, strict=strict)
+    if _label_stop(word):
+        return True
+    return lx.is_hard_stop(word) and not _name_follows(toks, i, strict=strict, uncommon=True)
 
 
 def parse_name(
@@ -241,6 +275,8 @@ def parse_name(
     used: list[str] = []
     words: list[str] = []
     pending: list[str] = []
+    cuts: list[int] = []
+    ends: list[int] = []
     end = -1
     for i, (word, _start, wend) in enumerate(toks):
         folded = word.casefold()
@@ -252,22 +288,20 @@ def parse_name(
         if is_name_word(word, strict=strict):
             if stop_function and not words and (folded in _INTRO_STOP or lx.is_function_word(word)):
                 break
-            if stop_starters and words and lx.key(word) in _SENTENCE_STARTERS:
-                second = len(words) == 1 and _weak_single(words[0])
-                if not second and not _name_follows(toks, i, strict=strict):
-                    break
-            elif stop_starters and words and _label_stop(word):
+            if stop_starters and words and _cuts_intro(toks, i, words, strict=strict):
                 break
             used.extend(pending)
             pending = []
             used.append(word)
             words.append(word)
+            cuts.append(len(used))
+            ends.append(wend)
             end = wend
             continue
         break
     if not words:
         return None
-    return ParsedName(tuple(used), tuple(words), end)
+    return ParsedName(tuple(used), tuple(words), end, tuple(cuts), tuple(ends))
 
 
 def acceptable(
@@ -434,6 +468,8 @@ _ANY_WORD = re.compile(r"(?<![^\W_])[^\W\d_]{2,64}(?![^\W_])")
 # --- account and host patterns --------------------------------------------------------------
 
 _UCHARS = r"[^\s\\/:*?\"<>|%,;'`(){}\[\]]"
+# Terminal escape sequences in raw or literal form. registry._LEFT holds the matching
+# lookbehind boundaries; keep the two in step when adding a sequence.
 _ESC = r"(?:\x1b|\\u001[bB]|\\x1[bB]|\\e|\\033)"
 _CSI = r"(?:" + _ESC + r"(?:\[[0-9;?]{0,16}[@-~]|\][^\x07\n]{0,200}\x07|[()][AB0-2]|[0-9=>]))"
 _PFX = r"^" + _CSI + r"{0,4}(?:\([^()\n]{1,38}\)[ \t]?)?" + _CSI + r"{0,4}"
@@ -470,13 +506,20 @@ USER_CONTEXTS: tuple[re.Pattern[str], ...] = (
 _ENCODED = 6
 _DOMAIN = 7
 
+_C = _CSI + r"{0,4}"
+_AT = _PU + _C + "@" + _C + _PH + _C
+_OSC_END = r"(?:\x07|\\x07|\\a|\\u0007|" + _ESC + r"\\)"
+
 PROMPTS: tuple[re.Pattern[str], ...] = (
-    re.compile(_PFX + _PU + "@" + _PH + r":[~/][^\s$#%]{0,200}[ \t]?[$#%]", re.MULTILINE),
-    re.compile(_PFX + r"\[" + _PU + "@" + _PH + r"[ \t][^\]\n]{1,200}\][$#%]", re.MULTILINE),
-    re.compile(_PFX + _PU + "@" + _PH + r"[ \t][~/][^\s]{0,200}[ \t][%$#]", re.MULTILINE),
+    re.compile(_PFX + _AT + ":" + _C + r"[~/][^\s$#%]{0,200}[ \t]?[$#%]", re.MULTILINE),
+    re.compile(_PFX + r"\[" + _C + _AT + r"[ \t][^\]\n]{1,200}\][$#%]", re.MULTILINE),
+    re.compile(_PFX + _AT + r"[ \t]" + _C + r"[~/][^\s]{0,200}[ \t][%$#]", re.MULTILINE),
     re.compile(
-        _PFX + _PU + "@" + _PH + r"[ \t](?:MINGW64|MINGW32|MSYS|UCRT64|CLANG64)(?![\w-])",
+        _PFX + _AT + r"[ \t]" + _C + r"(?:MINGW64|MINGW32|MSYS|UCRT64|CLANG64)(?![\w-])",
         re.MULTILINE,
+    ),
+    re.compile(
+        _ESC + r"\][02];" + _PU + "@" + _PH + r":[ \t]?[~/][^\x07\x1b\\\n]{0,200}" + _OSC_END
     ),
 )
 
@@ -542,16 +585,28 @@ _USER_GUARDS: tuple[tuple[str, ...], ...] = (
 )
 
 
-_EXTRA_WORD = re.compile(r"[ \u00a0]{1,3}(\S+)")
-_MULTI = re.compile(r"[ \u00a0]")
+_PROFILE_SEP = re.compile(r"[ \u00a0]")
+_PROFILE_WORD = re.compile(r"[^ \u00a0]+")
+_NAME_SHAPE = re.compile(r"[^\W\d_](?:[^\W\d_]|['’-](?=[^\W\d_])){0,63}")
+_HARD_PATH_END = frozenset("\\/>\"'")
+_SOFT_PATH_END = frozenset({"", "\r", "\n", ",", ":"})
 
 
-def _trim_prose(value: str) -> str:
-    for m in _EXTRA_WORD.finditer(value):
-        word = m.group(1)
-        if word == word.lower() and lx.is_common(word) and word not in lx.PARTICLES:
-            return value[: m.start()]
-    return value
+def _name_shaped(word: str) -> bool:
+    return word[:1].isupper() and _NAME_SHAPE.fullmatch(word) is not None
+
+
+def _shaped_profile(value: str) -> str:
+    end = 0
+    for i, m in enumerate(_PROFILE_WORD.finditer(value)):
+        word = m.group()
+        if i == 0 and not _name_shaped(word):
+            return word
+        if _name_shaped(word):
+            end = m.end()
+        elif word not in lx.PARTICLES:
+            break
+    return value[:end]
 
 
 def iter_contexts(text: str) -> Iterator[ContextHit]:
@@ -560,14 +615,15 @@ def iter_contexts(text: str) -> Iterator[ContextHit]:
         if not any(g in low for g in guards):
             continue
         for m in pat.finditer(text):
-            value = m.group("u").rstrip(".")
+            matched = m.group("u").rstrip(".")
             start = m.start("u")
-            after = start + len(value)
-            soft = _MULTI.search(value) is not None and text[after : after + 3].lstrip(" \t")[
-                :1
-            ] in ("", "\r", "\n", ",", ":")
-            if soft:
-                value = _trim_prose(value)
+            after = start + len(matched)
+            ending = text[after : after + 3].lstrip(" \t")[:1]
+            value = matched
+            if _PROFILE_SEP.search(value) and ending not in _HARD_PATH_END:
+                value = _shaped_profile(value)
+            multi_word = _PROFILE_SEP.search(value) is not None
+            soft = multi_word and (value != matched or ending in _SOFT_PATH_END)
             if value:
                 end = start + len(value)
                 yield ContextHit(
@@ -620,12 +676,39 @@ def _add_name(
     lexicon: bool,
     min_words: int = 1,
     max_words: int = 4,
-) -> None:
+) -> bool:
     if parsed is None or not min_words <= len(parsed.words) <= max_words:
-        return
+        return False
     if not acceptable(parsed.words, lexicon=lexicon, max_words=max_words):
-        return
+        return False
     out.append(NameCandidate(parsed.tokens, parsed.words, strength, order, rule))
+    return True
+
+
+def _add_longest(
+    out: list[NameCandidate],
+    parsed: ParsedName | None,
+    strength: Strength,
+    order: Order,
+    rule: str,
+    *,
+    lexicon: bool,
+    min_words: int,
+    max_words: int,
+) -> None:
+    if parsed is None:
+        return
+    for cand in parsed.prefixes():
+        if len(cand.words) < min_words:
+            return
+        if len(cand.words) == 1 and _weak_single(cand.words[0]):
+            continue
+        if _particle_phrase(cand):
+            continue
+        if _add_name(
+            out, cand, strength, order, rule, lexicon=lexicon, min_words=1, max_words=max_words
+        ):
+            return
 
 
 def _particle_phrase(parsed: ParsedName | None) -> bool:
@@ -649,17 +732,13 @@ def _cue_names(seg: Segment, out: list[NameCandidate]) -> None:
             max_words=6,
             particles=_INTRO_PARTICLES,
         )
-        if parsed is not None and len(parsed.words) == 1 and _weak_single(parsed.words[0]):
-            continue
-        if _particle_phrase(parsed):
-            continue
-        _add_name(out, parsed, "strong", _order(seg, m.end()), "intro", lexicon=False, max_words=6)
+        order = _order(seg, m.end())
+        _add_longest(out, parsed, "strong", order, "intro", lexicon=False, min_words=1, max_words=6)
     for m in WEAK_INTRO.finditer(text):
         parsed = parse_name(read_tokens(text, m.end()), strict=True, stop_starters=True)
-        if _particle_phrase(parsed):
-            continue
-        _add_name(
-            out, parsed, "weak", _order(seg, m.end()), "weak_intro", lexicon=True, min_words=2
+        order = _order(seg, m.end())
+        _add_longest(
+            out, parsed, "weak", order, "weak_intro", lexicon=True, min_words=2, max_words=4
         )
     for m in HONORIFIC.finditer(text):
         parsed = parse_name(read_tokens(text, m.end()), strict=True)
