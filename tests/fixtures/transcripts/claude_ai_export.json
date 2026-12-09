@@ -1,0 +1,61 @@
+[
+  {
+    "uuid": "11111111-2222-4333-8444-555555555555",
+    "name": "CV review",
+    "created_at": "2026-10-01T12:00:00.000000+00:00",
+    "account": {
+      "uuid": "66666666-7777-4888-9999-000000000000"
+    },
+    "chat_messages": [
+      {
+        "uuid": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+        "text": "Hello, I am Marta Núñez.",
+        "content": [
+          {
+            "type": "text",
+            "text": "Hello, I am Marta Núñez."
+          }
+        ],
+        "sender": "human",
+        "created_at": "2026-10-01T12:00:01.000000+00:00",
+        "attachments": [
+          {
+            "file_name": "cv.txt",
+            "extracted_content": "Marta Núñez, CV"
+          }
+        ],
+        "files": []
+      },
+      {
+        "uuid": "bbbbbbbb-cccc-4ddd-8eee-ffffffffffff",
+        "text": "Nice to meet you, Marta.",
+        "content": [
+          {
+            "type": "text",
+            "text": "Nice to meet you, Marta."
+          },
+          {
+            "type": "tool_use",
+            "name": "web_search",
+            "input": {
+              "query": "Marta Núñez"
+            }
+          },
+          {
+            "type": "tool_result",
+            "content": [
+              {
+                "type": "text",
+                "text": "no results"
+              }
+            ]
+          }
+        ],
+        "sender": "assistant",
+        "created_at": "2026-10-01T12:00:02.000000+00:00",
+        "attachments": [],
+        "files": []
+      }
+    ]
+  }
+]
