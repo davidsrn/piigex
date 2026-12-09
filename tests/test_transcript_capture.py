@@ -1214,3 +1214,25 @@ def test_ssh_dotted_host_gives_account_only(line: str, account: str) -> None:
 )
 def test_ssh_prose_is_not_a_target(text: str) -> None:
     assert accounts(text) == []
+
+
+@pytest.mark.parametrize(
+    ("line", "account"),
+    [
+        ("C:\\Users\\Marta Núñez   <DIR>", "Marta Núñez"),
+        ("C:\\Users\\Marta Núñez 2 Dir(s)", "Marta Núñez"),
+        ("C:\\Users\\Marta Núñez (copy)", "Marta Núñez"),
+        ("error at C:\\Users\\Marta Núñez is my profile line 3", "Marta Núñez"),
+        ("C:\\Users\\Marta Núñez Desktop", "Marta Núñez"),
+        ("C:\\Users\\Marta Núñez Documentos", "Marta Núñez"),
+        ("C:\\Users\\Marta Núñez Téléchargements", "Marta Núñez"),
+        ("C:\\Users\\Marta Núñez Saved Games", "Marta Núñez"),
+        ("C:\\Users\\Marta Núñez OneDrive, ok", "Marta Núñez"),
+        ("C:\\Users\\Marta Núñez Desktop\\x", "Marta Núñez Desktop"),
+        ("C:\\Users\\Marta Saved Núñez", "Marta Saved Núñez"),
+        ("C:\\Users\\mnunez   <DIR>", "mnunez"),
+        ("C:\\Users\\mnunez Desktop", "mnunez"),
+    ],
+)
+def test_profile_stops_at_dir_listing_and_folder_names(line: str, account: str) -> None:
+    assert accounts(line) == [account]

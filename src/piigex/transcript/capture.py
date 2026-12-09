@@ -519,9 +519,9 @@ USER_CONTEXTS: tuple[re.Pattern[str], ...] = (
     re.compile(
         r"(?<![A-Za-z])[A-Za-z]:(?:\\{1,2}|/)(?i:users)(?:\\{1,2}|/)(?P<u>"
         + _UCHARS
-        + r"{1,64}(?:(?:[ \u00a0]{1,3}"
+        + r"{1,64}(?:[ \u00a0]{1,3}"
         + _UCHARS
-        + r"{1,64}){1,5}(?=[ \t]{0,2}(?:[\\/>\"'`)\]:,\r\n]|\Z)))?)"
+        + r"{1,64}){0,5})"
     ),
     re.compile(
         r"%(?:5[Cc]|2[Ff])(?i:users)%(?:5[Cc]|2[Ff])(?P<u>[A-Za-z0-9_][A-Za-z0-9._-]{0,63})"
@@ -659,12 +659,22 @@ def _name_shaped(word: str) -> bool:
     return word[:1].isupper() and _NAME_SHAPE.fullmatch(word) is not None
 
 
+def _folder_at(words: Sequence[str], i: int) -> bool:
+    if lx.is_windows_folder(words[i]):
+        return True
+    return i + 1 < len(words) and lx.is_windows_folder(words[i] + " " + words[i + 1])
+
+
 def _shaped_profile(value: str) -> str:
     end = 0
-    for i, m in enumerate(_PROFILE_WORD.finditer(value)):
+    found = list(_PROFILE_WORD.finditer(value))
+    words = [m.group() for m in found]
+    for i, m in enumerate(found):
         word = m.group()
         if i == 0 and not _name_shaped(word):
             return word
+        if i > 0 and _folder_at(words, i):
+            break
         if _name_shaped(word):
             end = m.end()
         elif word not in lx.PARTICLES:

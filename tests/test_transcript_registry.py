@@ -1396,3 +1396,30 @@ def test_common_word_salutations_register_nothing(text: str) -> None:
     reg = build([text])
     assert reg.persons == []
     assert Run(reg)(text) == text
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("C:\\Users\\Marta Núñez   <DIR>", "C:\\Users\\{{USER_1}}   <DIR>"),
+        ("C:\\Users\\Marta Núñez 2 Dir(s)", "C:\\Users\\{{USER_1}} 2 Dir(s)"),
+        (
+            "error at C:\\Users\\Marta Núñez is my profile line 3",
+            "error at C:\\Users\\{{USER_1}} is my profile line 3",
+        ),
+        ("C:\\Users\\Marta Núñez Desktop", "C:\\Users\\{{USER_1}} Desktop"),
+    ],
+)
+def test_profile_before_listing_or_folder_redacts_whole_name(line: str, expected: str) -> None:
+    reg = build([line], zone="machine")
+    assert [a.value for a in reg.accounts] == ["Marta Núñez"]
+    run = Run(reg)
+    assert run(line) == expected
+    assert run("later Marta Núñez logged in") == "later {{USER_1}} logged in"
+    assert reg.audit(expected, scrubber=Scrubber(detectors=[])) == 0
+
+
+def test_folder_cut_profile_yields_to_terminated_profile() -> None:
+    texts = ["C:\\Users\\Marta Núñez Desktop", "C:\\Users\\Marta Núñez\\x"]
+    reg = build(texts, zone="machine")
+    assert [a.value for a in reg.accounts] == ["Marta Núñez"]

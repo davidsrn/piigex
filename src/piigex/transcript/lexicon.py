@@ -575,6 +575,33 @@ EXCLUDED_HOSTS = frozenset(
     }
 )
 
+WINDOWS_FOLDERS = frozenset(
+    _words(
+        """
+    desktop documents downloads pictures music videos appdata onedrive favorites links contacts
+    searches escritorio documentos descargas imágenes música vídeos favoritos vínculos contactos
+    búsquedas bureau téléchargements images musique vidéos favoris liens recherches dokumente
+    bilder musik favoriten kontakte suchvorgänge documenti immagini musica video preferiti
+    collegamenti contatti ricerche download imagens músicas contatos pesquisas transferências
+    bureaublad documenten afbeeldingen muziek favorieten koppelingen contactpersonen
+    zoekopdrachten
+    """
+    )
+    | {
+        "saved games",
+        "3d objects",
+        "juegos guardados",
+        "objetos 3d",
+        "jeux enregistrés",
+        "objets 3d",
+        "gespeicherte spiele",
+        "giochi salvati",
+        "oggetti 3d",
+        "jogos salvos",
+        "opgeslagen games",
+    }
+)
+
 TOPIC_WORDS = _words(
     """
     software hardware serie series série séries musique música musica musik muziek cine cinéma
@@ -647,6 +674,10 @@ def is_hard_stop(word: str) -> bool:
 
 def is_calendar(word: str) -> bool:
     return key(word) in _CALENDAR_KEYS
+
+
+def is_windows_folder(name: str) -> bool:
+    return unicodedata.normalize("NFC", name).casefold() in WINDOWS_FOLDERS
 
 
 def is_label_stop(word: str) -> bool:
