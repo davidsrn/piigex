@@ -1,0 +1,725 @@
+from __future__ import annotations
+
+import base64
+import json
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+import piigex
+from piigex.core import Scrubber
+from piigex.detectors import get_registry
+from piigex.presets import SECRET_DETECTORS
+from piigex.transcript import capture, redactor
+from piigex.transcript.capture import SelfIdentity
+from piigex.transcript.redactor import (
+    RestoredText,
+    TranscriptRedactor,
+    TranscriptResult,
+    decode_bytes,
+    dump_map,
+    restore,
+)
+from piigex.transcript.registry import ENCODED_ONLY_NOTE, MAP_WARNING, REGISTRY_KINDS, TOKEN_RE
+from piigex.transcript.segments import TranscriptFormatError
+
+# All names, accounts, hosts and identifiers below are fictional.
+
+FIXTURES = Path(__file__).parent / "fixtures" / "transcripts"
+IBAN = "GB29NWBK60161331926819"
+IBAN_ES = "ES91 2100 0418 4502 0005 1332"
+DNI = "12345678Z"
+ANTHROPIC = "sk-ant-api03-" + "Ab1Cd2Ef3Gh4Ij5Kl6Mn7Op8_-Qr9"
+CATASTRO = "9872023VH5797S0001WX"
+
+
+def red(text: str, **kwargs: Any) -> TranscriptResult:
+    fmt = kwargs.pop("format", "auto")
+    return TranscriptRedactor(**kwargs).redact_text(text, format=fmt)
+
+
+def blob(middle: str = "") -> str:
+    head = base64.b64encode(bytes(range(256)) * 2).decode()[:240]
+    return head + middle + "Zz9Yy8Xx7"
+
+
+@pytest.fixture(autouse=True)
+def no_real_identity(monkeypatch: pytest.MonkeyPatch) -> None:
+    def boom() -> SelfIdentity:
+        raise AssertionError("tests must never read the real identity")
+
+    monkeypatch.setattr(capture, "read_self_identity", boom)
+
+
+# --- package surface -----------------------------------------------------------------------
+
+
+def test_public_exports_resolve_lazily() -> None:
+    assert piigex.TranscriptRedactor is TranscriptRedactor
+    assert piigex.TranscriptResult is TranscriptResult
+    assert piigex.restore is restore
+    assert "TranscriptRedactor" in dir(piigex)
+    with pytest.raises(AttributeError):
+        _ = piigex.NoSuchThing  # type: ignore[attr-defined]
+
+
+def test_import_piigex_does_not_load_transcript() -> None:
+    code = "import sys, piigex; print(any(m.startswith('piigex.transcript') for m in sys.modules))"
+    out = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, check=True, timeout=120
+    )
+    assert out.stdout.strip() == "False"
+
+
+def test_token_strings_unique_across_detectors_and_registry_kinds() -> None:
+    dets = get_registry()
+    assert set(SECRET_DETECTORS) <= set(dets)
+    tokens = [d.token for d in dets.values()] + list(REGISTRY_KINDS.values())
+    assert len(tokens) == len(set(tokens))
+    assert not set(REGISTRY_KINDS) & set(dets)
+
+
+# --- two passes, ordering, shared map ------------------------------------------------------
+
+
+def test_name_introduced_late_is_redacted_early() -> None:
+    res = red("Turn 1: Ana said hi.\nTurn 40: my name is Ana Ruiz.\n")
+    assert res.text == "Turn 1: {{PERSON_1}} said hi.\nTurn 40: my name is {{PERSON_1}}.\n"
+
+
+def test_token_numbers_follow_pass_two_document_order() -> None:
+    res = red("Jo Park wrote first. Later Ana Ruiz replied.", names=["Ana Ruiz", "Jo Park"])
+    assert res.text == "{{PERSON_1}} wrote first. Later {{PERSON_2}} replied."
+    tokens = res.token_map["tokens"]
+    assert tokens["{{PERSON_1}}"]["value"] == "Jo Park"
+    assert tokens["{{PERSON_2}}"]["value"] == "Ana Ruiz"
+
+
+def test_shared_token_map_across_segments_and_kinds() -> None:
+    doc = [
+        {"role": "user", "content": f"Pay {IBAN} please, my name is Marta Núñez"},
+        {"role": "assistant", "content": f"Paying {IBAN} for Marta, and {IBAN_ES} too."},
+    ]
+    res = red(json.dumps(doc, ensure_ascii=False))
+    out = json.loads(res.text)
+    assert out[0]["content"] == "Pay {{IBAN_1}} please, my name is {{PERSON_1}}"
+    assert out[1]["content"] == "Paying {{IBAN_1}} for {{PERSON_1}}, and {{IBAN_2}} too."
+    assert res.report["tokens"] == {"IBAN": 2, "PERSON": 1}
+    assert res.report["replacements"] == {"IBAN": 3, "PERSON": 2}
+
+
+def test_determinism_output_and_map_bytes() -> None:
+    text = (FIXTURES / "claude_code_session.jsonl").read_text(encoding="utf-8")
+    a = TranscriptRedactor(names=["Ana Ruiz"]).redact_text(text, filename="s.jsonl")
+    b = TranscriptRedactor(names=["Ana Ruiz"]).redact_text(text, filename="s.jsonl")
+    assert a.text == b.text
+    assert a.map_json() == b.map_json()
+    assert a.report == b.report
+
+
+def test_redactor_is_reusable_with_fresh_state() -> None:
+    r = TranscriptRedactor()
+    first = r.redact_text(f"IBAN {IBAN}")
+    second = r.redact_text(f"IBAN {IBAN_ES}")
+    assert first.text == second.text == "IBAN {{IBAN_1}}"
+
+
+# --- token reservation ---------------------------------------------------------------------
+
+
+def test_reserved_person_token_shifts_numbering_and_survives_restore() -> None:
+    text = "Earlier I wrote {{PERSON_1}} by hand. my name is Ana Ruiz."
+    res = red(text)
+    assert res.text == "Earlier I wrote {{PERSON_1}} by hand. my name is {{PERSON_2}}."
+    assert res.report["reserved"] == {"PERSON": 1}
+    back = restore(res.text, res.token_map)
+    assert back == text
+    assert back.unknown == 1
+    assert back.restored == 1
+
+
+def test_reservation_maps_token_kind_to_detector_name() -> None:
+    res = red(f"Ref {{{{ES_CATASTRO_3}}}} and {CATASTRO}")
+    assert res.text == "Ref {{ES_CATASTRO_3}} and {{ES_CATASTRO_4}}"
+    assert res.report["reserved"] == {"ES_CATASTRO": 3}
+    assert res.token_map["tokens"]["{{ES_CATASTRO_4}}"]["kind"] == "es_referencia_catastral"
+
+
+def test_reservation_of_huge_number_is_fast_and_unknown_kinds_ignored() -> None:
+    start = time.perf_counter()
+    res = red(f"{{{{IBAN_999999999}}}} {{{{NOT_A_KIND_4}}}} {IBAN}")
+    assert time.perf_counter() - start < 5
+    assert res.text == "{{IBAN_999999999}} {{NOT_A_KIND_4}} {{IBAN_1000000000}}"
+    assert res.report["reserved"] == {"IBAN": 999999999}
+
+
+# --- segments: opaque, structural, numeric, key-aware secrets ------------------------------
+
+
+def test_opaque_values_untouched_and_audited() -> None:
+    doc = {
+        "uuid": "8d5f3a2e-1b4c-4d6e-9f70-123456789abc",
+        "timestamp": "2026-11-02T09:01:00.000Z",
+        "signature": blob(f"/{IBAN}/mnunez/"),
+        "cwd": "/home/mnunez/repo",
+    }
+    text = json.dumps(doc)
+    res = red(text)
+    out = json.loads(res.text)
+    assert out["uuid"] == doc["uuid"]
+    assert out["timestamp"] == doc["timestamp"]
+    assert out["signature"] == doc["signature"]
+    assert out["cwd"] == "/home/{{USER_1}}/repo"
+    kinds = res.report["audit"]["warning_kinds"]
+    assert kinds["match_in_opaque"] >= 1
+    assert kinds["user_in_opaque"] == 1
+    assert res.report["audit"]["failures"] == 0
+
+
+def test_secret_key_beats_opacity() -> None:
+    value = blob()
+    res = red(json.dumps({"access_token": value, "signature": value}))
+    out = json.loads(res.text)
+    assert out["access_token"] == "{{SECRETS_ASSIGNMENT_1}}"
+    assert out["signature"] == value
+
+
+def test_structural_values_exact_match_only() -> None:
+    doc = {
+        "cwd": "/home/mnunez/x",
+        "items": [
+            {"type": "mnunez", "role": "user"},
+            {"role": "Head of Payroll, Marta Núñez", "type": "text"},
+        ],
+    }
+    res = red(json.dumps(doc, ensure_ascii=False), names=["Marta Núñez"])
+    out = json.loads(res.text)
+    # mnunez is a handle of the seeded person (first initial + last), so it links.
+    assert out["items"][0] == {"type": "{{PERSON_1}}", "role": "user"}
+    assert out["items"][1] == {"role": "Head of Payroll, {{PERSON_1}}", "type": "text"}
+
+
+def test_numeric_segment_redacted_as_string() -> None:
+    text = '{"npi": 1234567893, "count": 1234, "big": 123456, "f": 1.5e10}'
+    res = red(text)
+    out = json.loads(res.text)
+    assert isinstance(out["npi"], str)
+    assert TOKEN_RE.fullmatch(out["npi"])
+    assert "1234567893" not in res.text
+    assert out["count"] == 1234
+    assert out["big"] == 123456
+    assert res.report["audit"]["failures"] == 0
+
+
+def test_key_aware_secret_in_tool_use_input() -> None:
+    line = {
+        "type": "assistant",
+        "message": {
+            "role": "assistant",
+            "content": [
+                {
+                    "type": "tool_use",
+                    "name": "Bash",
+                    "input": {
+                        "password": "hunter22",
+                        "db": {"PGPASSWORD": "s3cr3t-value"},
+                        "token": "${API_TOKEN}",
+                        "api_keys": ["first-key-1", "second-key-2"],
+                        "passport": "keep me",
+                    },
+                }
+            ],
+        },
+    }
+    res = red(json.dumps(line), format="jsonl")
+    inp = json.loads(res.text)["message"]["content"][0]["input"]
+    assert inp["password"] == "{{SECRETS_ASSIGNMENT_1}}"
+    assert inp["db"]["PGPASSWORD"] == "{{SECRETS_ASSIGNMENT_2}}"
+    assert inp["token"] == "${API_TOKEN}"
+    assert inp["api_keys"] == ["{{SECRETS_ASSIGNMENT_3}}", "{{SECRETS_ASSIGNMENT_4}}"]
+    assert inp["passport"] == "keep me"
+    assert res.token_map["tokens"]["{{SECRETS_ASSIGNMENT_1}}"]["value"] == "hunter22"
+
+
+def test_secrets_on_by_default_and_off() -> None:
+    text = f"key {ANTHROPIC} and password=hunter22"
+    on = red(text)
+    assert on.text == "key {{SECRETS_ANTHROPIC_KEY_1}} and password={{SECRETS_ASSIGNMENT_1}}"
+    off = red(text, secrets=False)
+    assert off.text == text
+    keyed = red('{"password": "hunter22"}', secrets=False)
+    assert keyed.text == '{"password": "hunter22"}'
+
+
+def test_detector_selection_options() -> None:
+    text = f"IBAN {IBAN} DNI {DNI} key {ANTHROPIC}"
+    only = red(text, detectors=["es_dni"])
+    assert only.text == f"IBAN {IBAN} DNI {{{{ES_DNI_1}}}} key {{{{SECRETS_ANTHROPIC_KEY_1}}}}"
+    excl = red(text, exclude=["es_dni", "secrets_anthropic_key"])
+    assert excl.text == f"IBAN {{{{IBAN_1}}}} DNI {DNI} key {ANTHROPIC}"
+    region = red(text, regions=["es"], secrets=False)
+    assert region.text == f"IBAN {IBAN} DNI {{{{ES_DNI_1}}}} key {ANTHROPIC}"
+    pref = red("NPI 1234567893", prefer=["us"])
+    assert pref.text == "NPI {{US_NPI_1}}"
+
+
+def test_zones_only_affect_capture_pass_two_runs_everywhere() -> None:
+    lines = [
+        {"type": "user", "message": {"role": "user", "content": "my name is Marta Núñez"}},
+        {
+            "type": "user",
+            "message": {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "tool_result",
+                        "content": f"Marta at /home/mnunez/x, my name is Jo Park, {IBAN}",
+                    }
+                ],
+            },
+        },
+    ]
+    text = "\n".join(json.dumps(x, ensure_ascii=False) for x in lines) + "\n"
+    res = red(text)
+    second = json.loads(res.text.splitlines()[1])["message"]["content"][0]["content"]
+    assert second == "{{PERSON_1}} at /home/{{PERSON_1}}/x, my name is Jo Park, {{IBAN_1}}"
+
+
+# --- formats -------------------------------------------------------------------------------
+
+
+def test_bom_and_crlf_round_trip_text() -> None:
+    text = "\ufeffMarta: hola\r\nAna: hi Marta\r\nMarta: my name is Marta Núñez\r\n"
+    res = red(text)
+    assert res.text.startswith("\ufeff")
+    assert res.text.count("\r\n") == 3
+    assert "Marta" not in res.text
+
+
+def test_bom_and_crlf_round_trip_jsonl() -> None:
+    lines = [
+        json.dumps({"type": "user", "message": {"role": "user", "content": "my name is Ana Ruiz"}}),
+        json.dumps({"cwd": "/home/mnunez/x"}),
+    ]
+    text = "\ufeff" + "\r\n".join(lines) + "\r\n"
+    res = red(text)
+    assert res.report["format"] == "jsonl"
+    assert res.text.startswith("\ufeff")
+    assert res.text.count("\r\n") == 2
+    assert "Ana" not in res.text and "mnunez" not in res.text
+
+
+def test_broken_jsonl_line_redacted_as_text_and_counted() -> None:
+    good = json.dumps(
+        {"type": "user", "message": {"role": "user", "content": "my name is Ana Ruiz"}}
+    )
+    text = good + "\n" + '{"broken": "Ana Ruiz at /home/mnunez/' + "\n" + good + "\n"
+    res = red(text)
+    assert res.report["unparsed_lines"] == 1
+    assert res.text.splitlines()[1] == '{"broken": "{{PERSON_1}} at /home/{{USER_1}}/'
+    assert res.report["audit"]["failures"] == 0
+
+
+def test_nested_json_inside_string() -> None:
+    inner = json.dumps({"owner": "Marta Núñez", "path": "C:\\Users\\mnunez\\x"})
+    doc = {"role": "user", "content": "my name is Marta Núñez", "tool": inner}
+    res = red(json.dumps(doc))
+    assert "Marta" not in res.text and "mnunez" not in res.text
+    inner_out = json.loads(json.loads(res.text)["tool"])
+    assert inner_out == {"owner": "{{PERSON_1}}", "path": "C:\\Users\\{{PERSON_1}}\\x"}
+    assert res.report["audit"]["failures"] == 0
+
+
+def test_forced_json_on_malformed_input_raises_with_position() -> None:
+    with pytest.raises(TranscriptFormatError, match="line 1, column"):
+        red('{"a": ', format="json")
+
+
+def test_unknown_format_rejected() -> None:
+    with pytest.raises(ValueError, match="unknown format"):
+        red("x", format="xml")
+
+
+def test_empty_input() -> None:
+    res = red("")
+    assert res.text == ""
+    assert res.token_map == {"piigex_map": 1, "warning": MAP_WARNING, "tokens": {}}
+    assert res.report["segments"] == 0
+
+
+def test_redact_json_returns_objects_with_keys_preserved() -> None:
+    obj = {
+        "messages": [
+            {"role": "user", "content": f"my name is Marta Núñez, IBAN {IBAN}"},
+            {"role": "assistant", "content": "Hello Marta"},
+        ],
+        "meta": ("Marta", 1, None, True, 2.5),
+        7: "Núñez",
+        "id": 1234567893,
+    }
+    res = TranscriptRedactor().redact_json(obj)
+    data = res.data
+    assert data["messages"][0] == {
+        "role": "user",
+        "content": "my name is {{PERSON_1}}, IBAN {{IBAN_1}}",
+    }
+    assert data["messages"][1]["content"] == "Hello {{PERSON_1}}"
+    assert data["meta"] == ("{{PERSON_1}}", 1, None, True, 2.5)
+    assert data[7] == "{{PERSON_1}}"
+    assert isinstance(data["id"], str)
+    assert list(data) == list(obj)
+    assert obj["messages"][0]["content"].startswith("my name is Marta")
+    assert json.loads(res.text)["7"] == "{{PERSON_1}}"
+
+
+def test_redact_json_rejects_colliding_keys() -> None:
+    with pytest.raises(ValueError, match="collide"):
+        TranscriptRedactor().redact_json({1: "a", "1": "b"})
+
+
+def test_redact_file_and_bytes_encodings(tmp_path: Path) -> None:
+    p = tmp_path / "log.txt"
+    p.write_bytes(b"\xff\xfe" + "my name is Marta Núñez\n".encode("utf-16-le"))
+    res = TranscriptRedactor().redact_file(p)
+    assert res.encoding == "utf-16-le"
+    assert res.text == "\ufeffmy name is {{PERSON_1}}\n"
+    latin = TranscriptRedactor().redact_bytes("my name is Marta Núñez\n".encode("latin-1"))
+    assert latin.encoding == "latin-1"
+    assert latin.text == "my name is {{PERSON_1}}\n"
+    assert "Latin-1" in latin.report["notes"][-1]
+
+
+def test_decode_bytes() -> None:
+    assert decode_bytes(b"\xfe\xff\x00a") == ("\ufeffa", "utf-16-be")
+    assert decode_bytes("ñ".encode()) == ("ñ", "utf-8")
+    assert decode_bytes(b"\xef\xbb\xbfx") == ("\ufeffx", "utf-8")
+
+
+# --- value map and restore -----------------------------------------------------------------
+
+
+def test_value_map_shape_and_serialization() -> None:
+    text = (
+        "my name is Marta Núñez. Marta pays IBAN ES91 2100 0418 4502 0005 1332, "
+        "path /home/mnunez/x, DNI 12345678Z"
+    )
+    res = red(text)
+    m = res.token_map
+    assert m["piigex_map"] == 1
+    assert m["warning"] == "Contains the original values. Keep it local."
+    assert list(m["tokens"]) == sorted(m["tokens"])
+    assert m["tokens"]["{{IBAN_1}}"] == {"kind": "intl_iban", "value": IBAN_ES}
+    assert m["tokens"]["{{PERSON_1}}"] == {
+        "kind": "person",
+        "value": "Marta Núñez",
+        "aliases": ["Marta", "Núñez"],
+    }
+    dumped = res.map_json()
+    assert dumped == dump_map(m)
+    assert dumped.endswith("}\n")
+    assert '\n  "piigex_map": 1' in dumped
+    assert "Núñez" in dumped
+    assert json.loads(dumped) == m
+
+
+def test_restore_round_trip_is_exact_for_single_form_values() -> None:
+    text = f"DNI {DNI}, IBAN {IBAN_ES}, again {DNI}, path /home/mnunez/x, key {ANTHROPIC}"
+    res = red(text)
+    assert DNI not in res.text
+    back = restore(res.text, res.token_map)
+    assert back == text
+    assert isinstance(back, RestoredText)
+    assert back.restored == 5
+    assert back.unknown == 0
+
+
+def test_restore_persons_to_canonical_name_not_byte_identical() -> None:
+    text = "my name is Marta Núñez. Later: thanks Marta, and marta.nunez@ too."
+    res = red(text)
+    back = restore(res.text, res.token_map)
+    assert back != text
+    assert back.startswith("my name is Marta Núñez. Later: thanks Marta Núñez")
+
+
+def test_restore_ai_reply_and_unknown_tokens() -> None:
+    res = red(f"my name is Ana Ruiz, IBAN {IBAN}")
+    reply = "Dear {{PERSON_1}}, the account {{IBAN_1}} is fine. {{PERSON_9}} {{X_1}}"
+    back = restore(reply, res.token_map)
+    assert back == f"Dear Ana Ruiz, the account {IBAN} is fine. {{{{PERSON_9}}}} {{{{X_1}}}}"
+    assert (back.restored, back.unknown) == (2, 2)
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {},
+        {"piigex_map": 2, "tokens": {}},
+        {"piigex_map": 1},
+        {"piigex_map": 1, "tokens": {"{{A_1}}": {"kind": "a"}}},
+        {"piigex_map": 1, "tokens": {"{{A_1}}": "x"}},
+        [],
+    ],
+)
+def test_restore_rejects_bad_maps(bad: Any) -> None:
+    with pytest.raises(ValueError, match="not a piigex map"):
+        restore("x", bad)
+
+
+# --- report and audit ----------------------------------------------------------------------
+
+
+def test_report_never_contains_values() -> None:
+    text = (FIXTURES / "claude_code_session.jsonl").read_text(encoding="utf-8")
+    res = TranscriptRedactor(names=["Ana Ruiz"]).redact_text(text + f"{IBAN} {DNI}\n")
+    dumped = json.dumps(res.report, ensure_ascii=False)
+    for raw in ("Marta", "Núñez", "mnunez", "Ana", "Ruiz", IBAN, DNI, "GB29"):
+        assert raw not in dumped
+    assert set(res.report) == {
+        "format",
+        "segments",
+        "changed_segments",
+        "tokens",
+        "replacements",
+        "audit",
+        "unparsed_lines",
+        "reserved",
+        "notes",
+    }
+
+
+def test_audit_catches_a_skipped_segment(monkeypatch: pytest.MonkeyPatch) -> None:
+    real = redactor._redact_segment
+
+    def buggy(seg: Any, *args: Any) -> str:
+        out = real(seg, *args)
+        return seg.text if "pays" in seg.text else out
+
+    monkeypatch.setattr(redactor, "_redact_segment", buggy)
+    res = red(f"my name is Ana Ruiz\n\n```\nAna pays {IBAN}\n```\n")
+    audit = res.report["audit"]
+    assert audit["failures"] == 2
+    assert audit["failure_kinds"] == {"intl_iban": 1, "person": 1}
+    assert IBAN not in json.dumps(res.report)
+
+
+def test_audit_catches_a_splice_bug(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(redactor.formats, "write", lambda text, fmt, segs, new: text)
+    res = red(json.dumps({"type": "tool_use", "password": "hunter22", "role": "mnunez"}))
+    kinds = res.report["audit"]["failure_kinds"]
+    assert kinds == {"secrets_assignment": 1}
+    res = red(json.dumps({"cwd": "/home/mnunez/x", "role": "mnunez"}))
+    assert res.report["audit"]["failure_kinds"] == {"structural": 1, "user": 1}
+
+
+def test_audit_catches_segment_count_mismatch(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(redactor.formats, "write", lambda text, fmt, segs, new: text + "\nextra")
+    res = red("a\n\n```\nb\n```\n")
+    assert res.report["audit"]["failure_kinds"].get("structure") == 1
+
+
+def test_warnings_names_in_keys_and_unspread_aliases() -> None:
+    res = red(json.dumps({"Marta Núñez": "x", "author": {"name": "Marta Núñez"}}))
+    assert res.report["audit"]["warning_kinds"] == {"person_in_key": 1}
+    res = red("my name is Will Ruiz. Will you check? Ruiz agreed.")
+    assert res.text == "my name is {{PERSON_1}}. Will you check? {{PERSON_1}} agreed."
+    assert res.report["audit"]["warning_kinds"] == {"unspread_alias": 1}
+    res = red("dir /home/mark/x then mark the line")
+    assert res.text == "dir /home/{{USER_1}}/x then mark the line"
+    assert res.report["audit"]["warning_kinds"] == {"unspread_account": 1}
+
+
+def test_notes_include_encoded_only_and_self(monkeypatch: pytest.MonkeyPatch) -> None:
+    res = red("see ~/.claude/projects/C--Users-zzq-repo for memory")
+    assert res.report["notes"] == [ENCODED_ONLY_NOTE]
+    monkeypatch.setattr(
+        capture,
+        "read_self_identity",
+        lambda: SelfIdentity(None, "jpark", "workbox", ("self: git is not available",)),
+    )
+    res = red("jpark logged in on workbox as jpark@workbox:~/x$ ls", self_identity=True)
+    assert res.text == "{{USER_1}} logged in on {{HOST_1}} as {{USER_1}}@{{HOST_1}}:~/x$ ls"
+    assert res.report["notes"] == ["self: git is not available"]
+
+
+def test_self_identity_seeds_person(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        capture,
+        "read_self_identity",
+        lambda: SelfIdentity("Jo Park", "jpark", "DESKTOP-AB12CD3", ()),
+    )
+    res = red("Jo pushed from C:\\Users\\jpark on DESKTOP-AB12CD3", self_identity=True)
+    assert res.text == "{{PERSON_1}} pushed from C:\\Users\\{{PERSON_1}} on {{HOST_1}}"
+
+
+def test_redact_remotes_option() -> None:
+    text = "remote https://github.com/workbox-team/repo.git"
+    assert red(text).text == text
+    assert red(text, redact_remotes=True).text == "remote https://github.com/{{USER_1}}/repo.git"
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason='capture bug in the registry branch: the salutation rule takes "I\'m" as a '
+    'name word, so "Hi, I\'m Ana Ruiz" registers "I\'m Ana Ruiz" and every "I\'m" '
+    "is redacted. Remove this marker once the capture fix is merged.",
+)
+def test_salutation_does_not_swallow_im_contraction() -> None:
+    res = red("Hi, I'm Ana Ruiz. I'm late, sorry.")
+    assert res.text == "Hi, I'm {{PERSON_1}}. I'm late, sorry."
+    assert res.report["tokens"] == {"PERSON": 1}
+
+
+# --- fixtures end to end -------------------------------------------------------------------
+
+# Values each fixture is designed to redact. Pedro Gil in the Claude Code fixture is
+# only named by a cue inside a tool result (machine zone), and the bare handle
+# "mnunez" in the generic list has no path or prompt around it; neither is captured
+# by design, so neither is listed.
+KNOWN = {
+    "chat_log.md": ["Marta", "Núñez", "Nunez", "mnunez", "Pedro"],
+    "chatgpt_conversations.json": ["Marta", "Núñez", "N\\u00fa\\u00f1ez"],
+    "claude_ai_export.json": ["Marta", "Núñez", "N\\u00fa\\u00f1ez"],
+    "claude_code_session.jsonl": ["Marta", "Núñez", "N\\u00fa\\u00f1ez", "mnunez"],
+    "codex_session.jsonl": ["Marta", "Núñez", "N\\u00fa\\u00f1ez", "mnunez"],
+    "generic_messages.json": ["Marta", "Núñez", "N\\u00fa\\u00f1ez"],
+}
+
+
+def _structure(text: str, fmt: str) -> list[Any]:
+    docs = [json.loads(x) for x in text.splitlines() if x.strip()] if fmt == "jsonl" else []
+    if fmt == "json":
+        docs = [json.loads(text)]
+    out: list[Any] = []
+
+    def walk(node: Any, path: tuple[Any, ...]) -> None:
+        if isinstance(node, dict):
+            out.append((path, list(node)))
+            for k, v in node.items():
+                if k in ("role", "type", "sender", "content_type", "uuid", "signature", "data"):
+                    out.append((path, k, v))
+                walk(v, (*path, k))
+        elif isinstance(node, list):
+            out.append((path, len(node)))
+            for i, v in enumerate(node):
+                walk(v, (*path, i))
+
+    for i, d in enumerate(docs):
+        walk(d, (i,))
+    return out
+
+
+@pytest.mark.parametrize("name", sorted(KNOWN))
+def test_fixture_end_to_end(name: str) -> None:
+    path = FIXTURES / name
+    original = path.read_text(encoding="utf-8")
+    res = TranscriptRedactor().redact_file(path)
+    for raw in KNOWN[name]:
+        assert raw not in res.text, raw
+    audit = res.report["audit"]
+    assert audit["failures"] == 0
+    fmt = res.report["format"]
+    if fmt != "text":
+        assert _structure(res.text, fmt) == _structure(original, fmt)
+    assert res.token_map["tokens"]
+    back = restore(res.text, res.token_map)
+    assert back.unknown == 0
+    assert "Marta Núñez" in back
+
+
+def test_claude_code_fixture_details() -> None:
+    path = FIXTURES / "claude_code_session.jsonl"
+    original = path.read_text(encoding="utf-8").splitlines()
+    res = TranscriptRedactor().redact_file(path)
+    out = res.text.splitlines()
+    assert len(out) == len(original)
+    assert res.report["format"] == "jsonl"
+    for before, after in zip(original, out, strict=True):
+        b, a = json.loads(before), json.loads(after)
+        assert a.get("uuid") == b.get("uuid")
+        assert a.get("type") == b.get("type")
+    assert "Meta Line" in res.text and "Hidden Note" in res.text
+    assert json.loads(out[0])["cwd"] == "C:\\Users\\{{PERSON_1}}\\projects\\informe"
+
+
+def test_chat_log_round_trip_lines() -> None:
+    path = FIXTURES / "chat_log.md"
+    res = TranscriptRedactor().redact_file(path)
+    assert res.text.splitlines()[0] == "{{PERSON_1}}: Hola, me llamo {{PERSON_1}}."
+    assert res.text.splitlines()[1] == "{{PERSON_2}}: Hi {{PERSON_1}}, paste the error."
+    assert "my name is Inside Fence" in res.text
+
+
+# --- performance smoke ---------------------------------------------------------------------
+
+
+def _synthetic_session(size: int) -> str:
+    out: list[str] = []
+    total = 0
+    i = 0
+    while total < size:
+        base: dict[str, Any] = {
+            "parentUuid": f"8d5f3a2e-1b4c-4d6e-9f70-{i:012x}",
+            "cwd": "C:\\Users\\mnunez\\projects\\informe",
+            "sessionId": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+            "uuid": f"8d5f3a2e-1b4c-4d6e-9f70-{i + 1:012x}",
+            "timestamp": "2026-11-02T09:01:00.000Z",
+        }
+        if i % 3 == 0:
+            base["type"] = "user"
+            base["message"] = {
+                "role": "user",
+                "content": f"Hola, me llamo Marta Núñez. Step {i}: the build fails, look again?",
+            }
+        elif i % 3 == 1:
+            base["type"] = "assistant"
+            base["message"] = {
+                "role": "assistant",
+                "content": [
+                    {"type": "text", "text": f"Sure Marta, reading the file. Iteration {i}."},
+                    {
+                        "type": "tool_use",
+                        "name": "Read",
+                        "input": {"file_path": "C:\\Users\\mnunez\\projects\\informe\\r.py"},
+                    },
+                ],
+            }
+        else:
+            body = "\n".join(f"{n:4d}  def step_{n}(x):  # IBAN {IBAN}" for n in range(12))
+            base["type"] = "user"
+            base["message"] = {
+                "role": "user",
+                "content": [{"type": "tool_result", "content": body}],
+            }
+        line = json.dumps(base, ensure_ascii=False)
+        out.append(line)
+        total += len(line) + 1
+        i += 1
+    return "\n".join(out) + "\n"
+
+
+def test_one_megabyte_session_within_relative_bound() -> None:
+    text = _synthetic_session(1_000_000)
+    sample = text[:100_000]
+    start = time.perf_counter()
+    Scrubber().clean(sample)
+    baseline = (time.perf_counter() - start) * (len(text) / len(sample))
+    start = time.perf_counter()
+    res = TranscriptRedactor().redact_text(text, filename="session.jsonl")
+    elapsed = time.perf_counter() - start
+    assert res.report["audit"]["failures"] == 0
+    assert "mnunez" not in res.text and "Marta" not in res.text and IBAN not in res.text
+    assert elapsed < 4 * baseline + 10, (elapsed, baseline)
+
+
+def test_single_name_string_is_one_seed() -> None:
+    res = TranscriptRedactor(names="Ana Ruiz").redact_text("Ana and Ruiz")  # type: ignore[arg-type]
+    assert res.text == "{{PERSON_1}} and {{PERSON_1}}"
+
+
+def test_checksum_hits_inside_uuids_are_not_warnings() -> None:
+    res = red(json.dumps({"uuid": "00000000-0000-4000-8000-000000000001"}))
+    assert res.report["audit"]["warnings"] == 0

@@ -23,8 +23,11 @@ def test_public_api_exports():
         "Match",
         "Scrubber",
         "TokenMap",
+        "TranscriptRedactor",
+        "TranscriptResult",
         "clean",
         "clean_json",
+        "restore",
         "scan",
         "scan_json",
     }
