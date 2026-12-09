@@ -74,6 +74,20 @@ TRICKY = [
     r"(?:K\d|[xy]{2})\$",
     r"(?:)a",
     r"(?:a|)b",
+    r"(?u:\d)",
+    r"(?u:\d)+",
+    r"(?u:\d{4})(?![0-9])",
+    r"(?u:\w)\d",
+    r"(?u:(?<!\s))x",
+    r"(?u:[^\W\d])1",
+    r"(?a:\w)\d",
+    r"(?u:(?a:\d)\w)",
+    r"(\d)\d\d",
+    r"(\d)\1\1\1",
+    r"(?P<n>[ab])c(?P=n)",
+    r"(z)?(?(1)\d|[A-Z])x",
+    r"(?i)abc",
+    r"(?s).x",
 ]
 if sys.version_info >= (3, 11):
     TRICKY += [r"(?>ab|a)c", r"a++b", r"(?>x)y"]
@@ -82,6 +96,8 @@ if sys.version_info >= (3, 11):
 def _texts() -> list[str]:
     rng = random.Random(1729)
     out = ["", "a", "K1", "\u212a1", "ab", "abc", " word ", "start end", "xx", "AZ", "A1Z"]
+    out += ["pin \u0661\u0662\u0663\u0664 ok", "\u0663x \u0663\u0663", "code 7777", "bcb aca"]
+    out += ["z1x Ax zAx", "ABC aBc", "\u00e91 \u0663\u0663"]
     out += ["".join(rng.choices(PALETTE, k=rng.randint(1, 24))) for _ in range(400)]
     return out
 
@@ -131,7 +147,7 @@ def test_conditions_hold_for_every_detector() -> None:
 
 
 def _triggers(sources: tuple[str, ...], text: str) -> list[int]:
-    lanes = core._lanes(sources)
+    lanes = core._lanes(tuple((s, int(re.ASCII)) for s in sources))
     end = len(text) + 1
     out: list[int] = []
     pos = 0

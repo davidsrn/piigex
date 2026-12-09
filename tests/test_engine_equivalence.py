@@ -12,6 +12,7 @@ import ast
 import importlib
 import random
 import re
+import warnings
 from collections.abc import Callable
 from pathlib import Path
 
@@ -20,6 +21,7 @@ from _engine_reference import ReferenceEngine
 from test_engine_robust import _RaisingGrouped, _RaisingNormalize, _RaisingValidate
 
 from piigex import Scrubber
+from piigex._prefilter import stands_alone
 from piigex.detectors import _REGISTRY, get_registry, register
 from piigex.detectors.base import Detector
 from piigex.presets import SECRET_DETECTORS
@@ -170,20 +172,75 @@ CONFIGS: dict[str, Callable[[], Scrubber]] = {
     "secrets": lambda: Scrubber(detectors=list(SECRET_DETECTORS)),
     "all_validate_false": lambda: Scrubber(detectors=ALL, validate=False),
     "all_prefer": lambda: Scrubber(detectors=ALL, prefer=["secrets", "us", "gb"]),
+    "stable": lambda: Scrubber(stable_tokens=True),
+    "all_stable": lambda: Scrubber(detectors=ALL, stable_tokens=True),
 }
+# clean() and the JSON paths run on top of scan(); a prefix of the corpus is
+# enough to show that they agree too.
+CLEAN_TEXTS = 200
+JSON_TEXTS = 60
 
 
-def _check(s: Scrubber, texts: list[str]) -> None:
-    ref = ReferenceEngine(s)
+class _Earliest:
+    # Finds the earliest position where any one detector pattern matches, each
+    # compiled on its own, as the combined regex would if joining patterns could
+    # not change their meaning. It tries match() at each position, because
+    # search() can skip a match when a pattern opens with a scoped type flag:
+    # re.compile(r"(?u:\w)\d", re.ASCII).search("\u00e91") is None although
+    # match() succeeds (CPython builds the search prefix with the outer flags).
+    def __init__(self, dets: list[Detector]) -> None:
+        self._rxs: list[re.Pattern[str]] = []
+        for d in dets:
+            try:
+                self._rxs.append(re.compile(d.pattern.pattern, re.ASCII))
+            except re.error:
+                self._rxs.append(d.pattern)
+
+    def search(self, text: str, pos: int) -> re.Match[str] | None:
+        for p in range(pos, len(text) + 1):
+            for rx in self._rxs:
+                m = rx.match(text, p)
+                if m is not None:
+                    return m
+        return None
+
+
+class _OracleEngine(ReferenceEngine):
+    # The reference engine with its single combined regex replaced by _Earliest.
+    # The reference joins patterns with "|", which renumbers numeric group
+    # references and cannot hold a global inline flag such as (?i) on Python
+    # 3.11+; for detectors like that this is the behaviour it stands for.
+    def __init__(self, scrubber: Scrubber) -> None:
+        self._validate = scrubber._validate
+        self._prefer_rank = scrubber._prefer_rank
+        self._main = scrubber._main
+        self._grouped = scrubber._grouped
+        self._pattern = _Earliest(self._main)  # type: ignore[assignment]
+
+
+def _json_doc(texts: list[str]) -> dict[str, object]:
+    doc: dict[str, object] = {f"k{i}": t for i, t in enumerate(texts)}
+    doc["rows"] = [{"password": t, "note": [t, i]} for i, t in enumerate(texts[:20])]
+    return doc
+
+
+def _check(make: Callable[[], Scrubber], texts: list[str], *, oracle: bool = False) -> None:
+    s = make()
+    twin = make()
+    engine = _OracleEngine(twin) if oracle else ReferenceEngine(twin)
+    twin.scan = engine.scan  # type: ignore[method-assign]
     for text in texts:
-        got = s.scan(text)
-        want = ref.scan(text)
-        assert got == want, f"scan differs on {text!r}"
+        assert s.scan(text) == twin.scan(text), f"scan differs on {text!r}"
+    for text in texts[:CLEAN_TEXTS]:
+        assert s.clean(text) == twin.clean(text), f"clean differs on {text!r}"
+    doc = _json_doc(texts[:JSON_TEXTS])
+    assert s.scan_json(doc) == twin.scan_json(doc)
+    assert s.clean_json(doc) == twin.clean_json(doc)
 
 
 @pytest.mark.parametrize("config", list(CONFIGS))
 def test_scan_matches_reference(config: str) -> None:
-    _check(CONFIGS[config](), CORPUS)
+    _check(CONFIGS[config], CORPUS)
 
 
 def _has_valid_sample(det: Detector) -> bool:
@@ -200,44 +257,116 @@ def test_corpus_holds_a_valid_value_for_every_detector() -> None:
     assert not missing
 
 
-class _BackrefDetector(Detector):
-    # A group reference cannot sit inside the engine's lookbehind wrapper, so the
-    # engine must fall back to a plain alternation and still agree.
-    name = "_test_backref"
-    token = "BACKREF"
-    region = "intl"
-    feasibility = "high"
-    default_enabled = False
-    pattern = re.compile(r"(?<![A-Za-z])(?P<_test_backref_q>['\"])[A-Z]{3}(?P=_test_backref_q)")
+def _custom(name: str, pattern: re.Pattern[str], check: Callable[[str], bool]) -> Detector:
+    cls = type(
+        f"_Custom_{name}",
+        (Detector,),
+        {
+            "name": f"_test_{name}",
+            "token": name.upper(),
+            "region": "intl",
+            "feasibility": "high",
+            "default_enabled": False,
+            "pattern": pattern,
+            "validate": lambda self, candidate: check(candidate),
+        },
+    )
+    det: Detector = cls()
+    return det
 
-    def validate(self, candidate: str) -> bool:
-        return True
+
+def _always(candidate: str) -> bool:
+    return True
 
 
-class _NullableDetector(Detector):
+def _even(candidate: str) -> bool:
+    return len(candidate) % 2 == 0
+
+
+CUSTOM: dict[str, Callable[[], Detector]] = {
+    # A group reference cannot sit inside the engine's lookbehind wrapper.
+    "backref_named": lambda: _custom(
+        "backref_named",
+        re.compile(r"(?<![A-Za-z])(?P<_test_backref_q>['\"])[A-Z]{3}(?P=_test_backref_q)"),
+        _always,
+    ),
     # Can match the empty string, so no first character can be derived for it.
-    name = "_test_nullable"
-    token = "NULLABLE"
-    region = "intl"
-    feasibility = "high"
-    default_enabled = False
-    pattern = re.compile(r"(?<=\$)\d*")
+    "nullable": lambda: _custom("nullable", re.compile(r"(?<=\$)\d*"), bool),
+    # A scoped Unicode group inside an ASCII pattern: \d also takes Arabic digits.
+    "scoped_unicode": lambda: _custom(
+        "scoped_unicode", re.compile(r"(?<![0-9])(?u:\d{4})(?![0-9])", re.ASCII), _always
+    ),
+    "scoped_unicode_word": lambda: _custom("scoped_unicode_word", re.compile(r"(?u:\w)\d"), _even),
+    "scoped_ascii": lambda: _custom("scoped_ascii", re.compile(r"(?a:\w)\d\d\d\d\d"), _always),
+    # Unicode semantics throughout, on text with non-ASCII letters and digits.
+    "unicode_word": lambda: _custom(
+        "unicode_word", re.compile(r"(?<![^\W\d_])[^\W\d_]{2,}\d"), _always
+    ),
+    # Numeric group references, which joining patterns would renumber.
+    "ref_prefix": lambda: _custom("ref_prefix", re.compile(r"(\d)\d\d", re.ASCII), _always),
+    "ref_repeat": lambda: _custom("ref_repeat", re.compile(r"(\d)\1\1\1", re.ASCII), _always),
+    "conditional": lambda: _custom(
+        "conditional", re.compile(r"(<)?[A-Z]{3}\d(?(1)>)", re.ASCII), _always
+    ),
+    # A global inline flag, the only kind the engine accepts: joined with other
+    # patterns it would apply to all of them. Next to it, a pattern of the same
+    # start that must keep Unicode semantics.
+    "global_ascii": lambda: _custom("global_ascii", re.compile(r"(?a)zq\d\w?"), _always),
+    "unicode_next": lambda: _custom("unicode_next", re.compile(r"zq\d\w\w"), _always),
+}
+CUSTOM_TEXTS = [
+    'say "ABC" to $12 and $',
+    "x'QQQ'y $ a@b.co",
+    "$$1 'ABC\" GB29NWBK60161331926819",
+    "pin \u0661\u0662\u0663\u0664 ok, pin 1234, pin 12345, \u0663\u0663\u0663\u0663\u0663",
+    "\u00e91 \u00f12 \u0663\u0663 x1 \u6771\u4eac9 caf\u00e95 \u00d1and\u00fa77",
+    "code 7777 and 123 and 1111 1112 22223 \u0662\u0662\u0662\u0662",
+    "<ABC1> ABC2 <ABD3 ABE4> <<XYZ9>>",
+    "zq12 zq1\u00e9\u00e9 zq1\u00e9 zq1 zq123 zq1x\u00f1 zq\u0661",
+    "a12345 _99999 \u00e912345 ana@example.com 123-45-6789",
+]
 
-    def validate(self, candidate: str) -> bool:
-        return bool(candidate)
 
-
-@pytest.mark.parametrize("extra", [_BackrefDetector, _NullableDetector])
-def test_engine_fallbacks_match_reference(extra: type[Detector]) -> None:
-    det = extra()
-    register(det)
+@pytest.mark.parametrize("names", [[n] for n in CUSTOM] + [list(CUSTOM)])
+@pytest.mark.parametrize("kwargs", [{}, {"stable_tokens": True}, {"validate": False}])
+def test_custom_detectors_match_reference(names: list[str], kwargs: dict[str, bool]) -> None:
+    dets = [CUSTOM[n]() for n in names]
+    for d in dets:
+        register(d)
     try:
-        s = Scrubber(detectors=[det.name, "intl_email", "intl_iban", "us_ssn"])
-        texts = ['say "ABC" to $12 and $', "x'QQQ'y $ a@b.co", "$$1 'ABC\" GB29NWBK60161331926819"]
-        _check(s, texts + CORPUS[:150])
-        assert any(m.name == det.name for t in texts for m in s.scan(t))
+        detectors = [*(d.name for d in dets), "intl_email", "intl_iban", "us_ssn"]
+        texts = CUSTOM_TEXTS + CORPUS[:150]
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            _check(lambda: Scrubber(detectors=detectors, **kwargs), texts, oracle=True)
+        # Patterns that stand alone are the ones the reference engine gets wrong
+        # (renumbered group references) or cannot build (global flags).
+        if not any(stands_alone(d.pattern.pattern, int(d.pattern.flags)) for d in dets):
+            _check(lambda: Scrubber(detectors=detectors, **kwargs), texts)
     finally:
-        _REGISTRY.pop(det.name, None)
+        for d in dets:
+            _REGISTRY.pop(d.name, None)
+
+
+def test_custom_detectors_are_found() -> None:
+    dets = [CUSTOM[n]() for n in CUSTOM]
+    for d in dets:
+        register(d)
+    try:
+        s = Scrubber(detectors=[d.name for d in dets])
+        found = {m.name for t in CUSTOM_TEXTS for m in s.scan(t) if m.valid}
+        assert found == {d.name for d in dets}
+        assert s.clean("pin \u0661\u0662\u0663\u0664 ok") == "pin {{SCOPED_UNICODE}} ok"
+        refs = Scrubber(detectors=["_test_ref_prefix", "_test_ref_repeat"])
+        assert refs.clean("code 7777 and 778") == "code {{REF_REPEAT}} and {{REF_PREFIX}}"
+        cond = Scrubber(detectors=["_test_conditional"])
+        assert cond.clean("<ABC1> ABC2 <ABC3") == "{{CONDITIONAL}} {{CONDITIONAL}} <{{CONDITIONAL}}"
+        flags = Scrubber(detectors=["_test_global_ascii", "_test_unicode_next"])
+        text = "zq1 zq1\u00e9\u00e9 zq12"
+        assert flags.clean(text) == "{{GLOBAL_ASCII}} {{UNICODE_NEXT}} {{GLOBAL_ASCII}}"
+    finally:
+        for d in dets:
+            _REGISTRY.pop(d.name, None)
 
 
 def test_raising_detectors_do_not_change_other_results() -> None:
@@ -247,8 +376,9 @@ def test_raising_detectors_do_not_change_other_results() -> None:
     for d in dets:
         register(d)
     try:
-        s = Scrubber(detectors=[*ALL, *(d.name for d in dets)], stable_tokens=True)
-        _check(s, CORPUS)
+        _check(
+            lambda: Scrubber(detectors=[*ALL, *(d.name for d in dets)], stable_tokens=True), CORPUS
+        )
     finally:
         for d in dets:
             _REGISTRY.pop(d.name, None)

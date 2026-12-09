@@ -33,6 +33,16 @@ _TOP = (ALL, True, True)
 _CHAR_OPS = frozenset({"LITERAL", "NOT_LITERAL", "IN", "ANY"})
 _REPEAT_OPS = frozenset({"MAX_REPEAT", "MIN_REPEAT", "POSSESSIVE_REPEAT"})
 _ZERO_WIDTH_OPS = frozenset({"AT", "ASSERT", "ASSERT_NOT"})
+_GROUP_REFERENCE_OPS = frozenset({"GROUPREF", "GROUPREF_EXISTS", "GROUPREF_IGNORE"})
+_GROUP_REFERENCE_OPS |= {"GROUPREF_LOC_IGNORE", "GROUPREF_UNI_IGNORE"}
+_TYPE_FLAGS = re.ASCII | re.LOCALE | re.UNICODE
+# A global inline flag such as (?i) or (?a); a scoped one has a colon or a dash.
+# The parentheses must not be escaped. A match inside a character class is a
+# false alarm, which only costs speed.
+# Any inline type flag, scoped or global.
+_TYPE_FLAG = re.compile(r"\(\?[aiLmsux]*[aLu]")
+_LEADING_FLAGS = re.compile(r"(?:\(\?[aiLmsux]+\))+")
+_GLOBAL_FLAG = re.compile(r"(?<!\\)(?:\\\\)*\(\?[aiLmsux]+\)")
 _CATEGORY_SOURCE = {
     "CATEGORY_DIGIT": (r"\d", False),
     "CATEGORY_NOT_DIGIT": (r"\D", True),
@@ -67,6 +77,14 @@ def _name(op: Any) -> str:
 
 def _data(sub: Any) -> list[Any]:
     return list(sub.data)
+
+
+def _scoped(flags: int, add: int, delete: int) -> int:
+    # Flags inside a scoped group (?a:...), (?u:...), (?i:...). As in sre, a
+    # scoped type flag replaces the outer one instead of joining it.
+    if add & _TYPE_FLAGS:
+        flags &= ~_TYPE_FLAGS
+    return (flags | add) & ~delete
 
 
 def _bit(c: int) -> int:
@@ -162,7 +180,7 @@ def _item_first(op: str, av: Any, flags: int) -> tuple[int, bool, bool]:
         return m, n, nullable or lo == 0
     if op == "SUBPATTERN":
         _group, add, delete, sub = av
-        return _seq_first(_data(sub), (flags | add) & ~delete)
+        return _seq_first(_data(sub), _scoped(flags, add, delete))
     if op == "ATOMIC_GROUP":
         return _seq_first(_data(av), flags)
     if op == "BRANCH":
@@ -220,7 +238,7 @@ def _seq_prev(items: list[Any], flags: int) -> tuple[int, bool, bool]:
             continue
         elif name == "SUBPATTERN":
             _group, add, delete, sub = av
-            return _and(cond, _seq_prev(_data(sub), (flags | add) & ~delete))
+            return _and(cond, _seq_prev(_data(sub), _scoped(flags, add, delete)))
         elif name == "BRANCH":
             alts = [_seq_prev(_data(alt), flags) for alt in av[1]]
             union = alts[0] if alts else _TOP
@@ -230,6 +248,53 @@ def _seq_prev(items: list[Any], flags: int) -> tuple[int, bool, bool]:
         else:
             break
     return cond
+
+
+def _refers_to_groups(items: Any) -> bool:
+    for op, av in items:
+        name = _name(op)
+        if name in _GROUP_REFERENCE_OPS:
+            return True
+        for sub in av if isinstance(av, (list, tuple)) else (av,):
+            if isinstance(sub, _parser.SubPattern) and _refers_to_groups(_data(sub)):
+                return True
+            if isinstance(sub, (list, tuple)):
+                for alt in sub:
+                    if isinstance(alt, _parser.SubPattern) and _refers_to_groups(_data(alt)):
+                        return True
+    return False
+
+
+def searchable(source: str) -> str:
+    """``source``, made safe for ``search()`` when it holds an inline type flag.
+
+    CPython builds the character set that ``search()`` uses to skip ahead from
+    the pattern's opening class with the outer flags, ignoring a scoped type
+    flag: ``re.compile(r"(?u:\\w)\\d", re.ASCII).search("\\u00e91")`` finds
+    nothing although ``match()`` succeeds. An empty lookahead in front, after
+    any global flags, turns that skip off.
+    """
+    if not _TYPE_FLAG.search(source):
+        return source
+    lead = _LEADING_FLAGS.match(source)
+    k = lead.end() if lead else 0
+    return f"{source[:k]}(?=){source[k:]}"
+
+
+@lru_cache(maxsize=1024)
+def stands_alone(source: str, flags: int) -> bool:
+    """Whether ``source`` must be compiled on its own, never joined with others.
+
+    A group reference (a backreference or a conditional) points at a group by
+    number, which changes when the pattern sits after other patterns, and a
+    global inline flag would apply to every joined pattern.
+    """
+    if _GLOBAL_FLAG.search(source):
+        return True
+    try:
+        return _refers_to_groups(_data(_parse(source, flags)))
+    except Exception:
+        return True
 
 
 @lru_cache(maxsize=1024)
@@ -277,7 +342,7 @@ def _fixed_paths(items: list[Any], flags: int) -> list[list[tuple[int, int, bool
         elif name in ("SUBPATTERN", "BRANCH") and offset == 0:
             if name == "SUBPATTERN":
                 _group, add, delete, sub = av
-                return _fixed_paths(_data(sub), (flags | add) & ~delete)
+                return _fixed_paths(_data(sub), _scoped(flags, add, delete))
             paths: list[list[tuple[int, int, bool]]] = []
             for alt in av[1]:
                 paths.extend(_fixed_paths(_data(alt), flags))
@@ -292,9 +357,10 @@ def _fixed_paths(items: list[Any], flags: int) -> list[list[tuple[int, int, bool
 # pick the cheapest way to scan for a detector; it never affects which
 # positions are found.
 _LETTERS_BY_FREQUENCY = "etaoinshrdlcumwfgypbvkjxqz"
-_LETTER_PERCENTS: tuple[float, ...] = (12.7, 9.1, 8.2, 7.5, 7.0, 6.7, 6.3, 6.1, 6.0, 4.3)
-_LETTER_PERCENTS += (4.0, 2.8, 2.8)
-_LETTER_PERCENTS += (2.4, 2.4, 2.2, 2.0, 2.0, 1.9, 1.5, 1.0, 0.8, 0.15, 0.15, 0.1, 0.07)
+_LETTER_PERCENTS = (
+    *(12.7, 9.1, 8.2, 7.5, 7.0, 6.7, 6.3, 6.1, 6.0, 4.3, 4.0, 2.8, 2.8),
+    *(2.4, 2.4, 2.2, 2.0, 2.0, 1.9, 1.5, 1.0, 0.8, 0.15, 0.15, 0.1, 0.07),
+)
 _LETTER_PERCENT = dict(zip(_LETTERS_BY_FREQUENCY, _LETTER_PERCENTS, strict=True))
 
 
@@ -382,12 +448,15 @@ def signature(source: str, flags: int) -> tuple[tuple[int, bool], ...]:
         # Fall back to the first character, which shape() can still derive.
         sh = shape(source, flags)
         return () if sh is None else ((sh.first, sh.first_na),)
+    by_offset = [{o: (m, n) for o, m, n in path} for path in paths]
     out: list[tuple[int, bool]] = []
-    for k in range(min(_SIGNATURE, *(len(path) for path in paths))):
+    for k in range(_SIGNATURE):
+        if not all(k in sets for sets in by_offset):
+            break
         mask = 0
         na = False
-        for path in paths:
-            _o, m, n = path[k]
+        for sets in by_offset:
+            m, n = sets[k]
             mask |= m
             na = na or n
         out.append((mask, na))
@@ -556,8 +625,9 @@ def plan_lanes(sources: list[str], flags: int) -> list[LaneSpec]:
             prev_groups.setdefault((sh.prev, sh.prev_na), []).append(src)
             if sh.prev_start:
                 prev_start.append(src)
+        elif anc is None:
+            plain.append(src)
         else:
-            assert anc is not None
             for key in dict.fromkeys(anc):
                 anchor_groups.setdefault(key, []).append(src)
 
@@ -575,5 +645,5 @@ def plan_lanes(sources: list[str], flags: int) -> list[LaneSpec]:
         body = _subgroups(members, flags, False)
         lanes.append(LaneSpec(o, f"{char_class(m, n)}(?<=(?=(?:{body})){_back(o)})", ""))
     if plain:
-        lanes.append(LaneSpec(0, "|".join(f"(?:{src})" for src in plain), ""))
+        lanes.append(LaneSpec(0, searchable("|".join(f"(?:{src})" for src in plain)), ""))
     return lanes

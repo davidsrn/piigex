@@ -8,7 +8,7 @@ from collections.abc import Callable
 from functools import lru_cache
 from typing import Any, NamedTuple
 
-from piigex._prefilter import CATEGORIES, plan_lanes, shape
+from piigex._prefilter import CATEGORIES, plan_lanes, searchable, shape, stands_alone
 from piigex.detectors import get_detectors
 from piigex.detectors.base import Detector
 from piigex.tokens import TokenMap
@@ -108,7 +108,9 @@ class Scrubber:
                     f"({int(extra):#x}) not allowed in the combined engine"
                 )
 
-        self._lanes: tuple[_Lane, ...] = _lanes(tuple(d.pattern.pattern for d in self._main))
+        self._lanes: tuple[_Lane, ...] = _lanes(
+            tuple((d.pattern.pattern, int(d.pattern.flags)) for d in self._main)
+        )
         # For each ASCII character, and one entry for any non-ASCII one, the
         # detectors that may start a match there, in registry order: those whose
         # first character can fall in the same category (digit, upper, lower,
@@ -277,11 +279,7 @@ class Scrubber:
                 key = (det.name, value)
                 ok = memo.get(key)
                 if ok is None:
-                    try:
-                        ok = det.validate(value)
-                    except Exception:
-                        ok = False  # see _checked
-                    memo[key] = ok
+                    ok = memo[key] = _checked(det.validate, value)
                 if ok or not validate:
                     valid = ok
                     break
@@ -427,9 +425,12 @@ class Scrubber:
 class _Bucket(NamedTuple):
     dets: tuple[Detector, ...]
     # Matches at any position and captures, in group groups[i], what
-    # dets[i].pattern.match would match there. None when it cannot compile.
+    # dets[i].pattern.match would match there; group -1 marks a detector that
+    # stands alone and is matched with its own pattern. None when no combined
+    # matcher is used.
     matcher: re.Pattern[str] | None
     groups: tuple[int, ...]
+    alone: bool
 
     def candidates(self, text: str, start: int) -> list[tuple[Detector, int]]:
         m = self.matcher.match(text, start) if self.matcher is not None else None
@@ -441,11 +442,21 @@ class _Bucket(NamedTuple):
                     out.append((det, dm.end()))
             return out
         regs = m.regs
-        return [
-            (det, regs[g][1])
-            for det, g in zip(self.dets, self.groups, strict=True)
-            if regs[g][0] >= 0
-        ]
+        if not self.alone:
+            return [
+                (det, regs[g][1])
+                for det, g in zip(self.dets, self.groups, strict=True)
+                if regs[g][0] >= 0
+            ]
+        out = []
+        for det, g in zip(self.dets, self.groups, strict=True):
+            if g < 0:
+                dm = det.pattern.match(text, start)
+                if dm is not None:
+                    out.append((det, dm.end()))
+            elif regs[g][0] >= 0:
+                out.append((det, regs[g][1]))
+        return out
 
 
 @lru_cache(maxsize=256)
@@ -453,13 +464,18 @@ def _bucket(dets: tuple[Detector, ...]) -> _Bucket:
     # Each detector pattern sits in an optional lookahead with a capture, so one
     # match call tries every detector at a position with the regex engine's own
     # backtracking, exactly as a separate match call would. Scoped flags keep
-    # each pattern's own ASCII or Unicode semantics.
-    if len(dets) < 2:
-        return _Bucket(dets, None, ())
+    # each pattern's own ASCII or Unicode semantics. Patterns that must stand
+    # alone (group references, global inline flags) keep their own match call.
+    solo = [stands_alone(d.pattern.pattern, int(d.pattern.flags)) for d in dets]
+    if len(dets) - sum(solo) < 2:
+        return _Bucket(dets, None, (), False)
     parts: list[str] = []
     groups: list[int] = []
     g = 1
-    for d in dets:
+    for d, alone in zip(dets, solo, strict=True):
+        if alone:
+            groups.append(-1)
+            continue
         src = d.pattern.pattern
         if d.pattern.flags & re.ASCII:
             src = f"(?a:{src})"
@@ -469,8 +485,8 @@ def _bucket(dets: tuple[Detector, ...]) -> _Bucket:
     try:
         matcher = re.compile("".join(parts))
     except re.error:
-        return _Bucket(dets, None, ())
-    return _Bucket(dets, matcher, tuple(groups))
+        return _Bucket(dets, None, (), False)
+    return _Bucket(dets, matcher, tuple(groups), any(solo))
 
 
 class _Lane(NamedTuple):
@@ -479,26 +495,38 @@ class _Lane(NamedTuple):
     at_start: re.Pattern[str] | None
 
 
-@lru_cache(maxsize=64)
-def _lanes(sources: tuple[str, ...]) -> tuple[_Lane, ...]:
-    # Together the lanes match at exactly the positions where some detector
-    # pattern (compiled with ASCII semantics) matches. If a lane cannot compile,
-    # for instance a group reference inside its lookbehind wrapper, one plain
-    # alternation finds the same positions, only more slowly.
-    if not sources:
-        return ()
+def _own_lane(source: str, flags: int) -> _Lane:
+    # A pattern searched on its own, with the lanes' ASCII semantics when its
+    # own inline flags allow them.
     try:
-        return tuple(
+        return _Lane(0, re.compile(searchable(source), _SAFE_FLAGS), None)
+    except re.error:
+        return _Lane(0, re.compile(searchable(source), flags), None)
+
+
+@lru_cache(maxsize=64)
+def _lanes(patterns: tuple[tuple[str, int], ...]) -> tuple[_Lane, ...]:
+    # Together the lanes match at exactly the positions where some detector
+    # pattern (compiled with ASCII semantics) matches. Patterns that must stand
+    # alone get a lane each. If the shared lanes cannot compile, for instance
+    # when two patterns use the same group name, every pattern gets its own
+    # lane, which finds the same positions, only more slowly.
+    shared = [src for src, flags in patterns if not stands_alone(src, flags)]
+    alone = [_own_lane(src, flags) for src, flags in patterns if stands_alone(src, flags)]
+    if not shared:
+        return tuple(alone)
+    try:
+        lanes = [
             _Lane(
                 spec.offset,
                 re.compile(spec.source, _SAFE_FLAGS),
                 re.compile(spec.at_start, _SAFE_FLAGS) if spec.at_start else None,
             )
-            for spec in plan_lanes(list(sources), _SAFE_FLAGS)
-        )
+            for spec in plan_lanes(shared, _SAFE_FLAGS)
+        ]
     except re.error:
-        plain = "|".join(f"(?:{s})" for s in sources)
-        return (_Lane(0, re.compile(plain, _SAFE_FLAGS), None),)
+        return tuple(_own_lane(src, flags) for src, flags in patterns)
+    return (*lanes, *alone)
 
 
 def _next_trigger(lane: _Lane, text: str, pos: int, none: int) -> int:
