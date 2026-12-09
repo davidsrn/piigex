@@ -1,4 +1,8 @@
-"""A validator or normalizer that raises must never crash scan(), clean() or the JSON paths."""
+"""A validator or normalizer that raises must never crash scan(), clean() or the JSON paths.
+
+A raising validator counts as valid, so the value is redacted: a crashed check
+must never leave the value visible.
+"""
 
 from __future__ import annotations
 
@@ -79,18 +83,18 @@ def _registered() -> Iterator[None]:
         _REGISTRY.pop(d.name, None)
 
 
-def test_raising_validator_counts_as_invalid() -> None:
+def test_raising_validator_counts_as_valid() -> None:
     s = Scrubber(detectors=["_test_raise_validate", "intl_email"])
     text = "id RAISE123 for ana@example.com"
-    assert s.clean(text) == "id RAISE123 for {{EMAIL}}"
+    assert s.clean(text) == "id {{RAISEV}} for {{EMAIL}}"
     matches = s.scan(text)
     assert [(m.name, m.valid) for m in matches] == [
-        ("_test_raise_validate", False),
+        ("_test_raise_validate", True),
         ("intl_email", True),
     ]
 
 
-def test_raising_validator_still_redacted_without_validation() -> None:
+def test_raising_validator_redacted_without_validation() -> None:
     s = Scrubber(detectors=["_test_raise_validate"], validate=False)
     assert s.clean("id RAISE123") == "id {{RAISEV}}"
 
@@ -100,16 +104,21 @@ def test_raising_normalizer_falls_back_to_raw_value() -> None:
     assert s.clean("NORM1 NORM1 NORM2") == "{{NORM_1}} {{NORM_1}} {{NORM_2}}"
 
 
-def test_raising_value_group_validator_counts_as_invalid() -> None:
-    assert Scrubber(detectors=["_test_raise_grouped"]).clean("RG=abcd") == "RG=abcd"
+def test_raising_value_group_validator_counts_as_valid() -> None:
+    assert Scrubber(detectors=["_test_raise_grouped"]).clean("RG=abcd") == "RG={{RAISEG}}"
     s = Scrubber(detectors=["_test_raise_grouped"], validate=False)
     assert s.clean("RG=abcd") == "RG={{RAISEG}}"
 
 
-def test_raising_keyed_validator_counts_as_invalid() -> None:
+def test_raising_keyed_validator_counts_as_valid() -> None:
     s = Scrubber(detectors=["_test_raise_grouped"])
-    assert s.clean_json({"rg": "abcd", "other": "RG=wxyz"}) == {"rg": "abcd", "other": "RG=wxyz"}
-    assert s.scan_json({"rg": "abcd"}) == []
+    assert s.clean_json({"rg": "abcd", "other": "RG=wxyz"}) == {
+        "rg": "{{RAISEG}}",
+        "other": "RG={{RAISEG}}",
+    }
+    assert [(m.name, m.value, m.path) for m in s.scan_json({"rg": "abcd"})] == [
+        ("_test_raise_grouped", "abcd", "rg")
+    ]
 
 
 def test_keyboard_interrupt_propagates() -> None:

@@ -26,12 +26,13 @@ def _format_key(k: object) -> str:
 
 def _checked(check: Callable[[str], bool], value: str) -> bool:
     # A validator that raises (stdnum modules have done so on odd input) counts
-    # as invalid, so one detector can never crash a scan. KeyboardInterrupt and
-    # SystemExit are not Exceptions and still propagate.
+    # as valid, so the value is redacted: a crashed check must never leave PII
+    # in the output, and one detector can never crash a scan. KeyboardInterrupt
+    # and SystemExit are not Exceptions and still propagate.
     try:
         return check(value)
     except Exception:
-        return False
+        return True
 
 
 def _merge_invalid(valid: list[Match], invalid: list[Match]) -> list[Match]:
