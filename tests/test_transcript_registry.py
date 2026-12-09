@@ -15,6 +15,7 @@ from piigex.tokens import TokenMap
 from piigex.transcript import capture
 from piigex.transcript.capture import SelfIdentity
 from piigex.transcript.registry import (
+    ENCODED_ONLY_NOTE,
     MAP_WARNING,
     REGISTRY_KINDS,
     TOKEN_RE,
@@ -265,7 +266,7 @@ def test_short_account_not_spread() -> None:
 
 
 def test_lexicon_account_in_encoded_path() -> None:
-    run = Run(build(["projects/-Users-mark-dev/a.jsonl"], zone="machine"))
+    run = Run(build(["/Users/mark/x", "projects/-Users-mark-dev/a.jsonl"], zone="machine"))
     assert run("projects/-Users-mark-dev/a.jsonl and mark") == (
         "projects/-Users-{{USER_1}}-dev/a.jsonl and mark"
     )
@@ -858,7 +859,8 @@ def test_structural_honours_case_rules() -> None:
     assert structural("grace núñez") == "{{PERSON_2}}"
     seeded = build([], names=["Grace"])
     assert seeded.audit("Grace", structural=True) == 0
-    common_account = build(["projects/-Users-mark-dev/a"], zone="machine")
+    common_account = build(["/Users/mark/x", "projects/-Users-mark-dev/a"], zone="machine")
+    assert [a.value for a in common_account.accounts] == ["mark"]
     assert common_account.audit("mark", structural=True) == 0
 
 
@@ -882,3 +884,47 @@ def test_single_large_segment_scales_linearly() -> None:
         small = _redact_time(reg, "Marta mnunez x " * n)
     large = _redact_time(reg, "Marta mnunez x " * (4 * n))
     assert large < 6 * small
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "C--Users-m-qzlee-repo",
+        "c--Users-mnunez-repo",
+        "projects/-Users-mnunez-dev/a.jsonl",
+        "projects/-home-mnunez/a.jsonl",
+        "C--Users-mnunez-",
+    ],
+)
+def test_encoded_only_account_is_not_registered(path: str) -> None:
+    reg = build([path], zone="machine")
+    assert reg.accounts == []
+    assert reg.notes.count(ENCODED_ONLY_NOTE) == 1
+    assert Run(reg)(path) == path
+    assert reg.audit(path, scrubber=Scrubber(detectors=[])) == 0
+
+
+def test_encoded_only_note_once_per_build() -> None:
+    reg = build(["C--Users-m-qzlee-repo", "c--Users-mnunez-repo"], zone="machine")
+    assert reg.notes.count(ENCODED_ONLY_NOTE) == 1
+
+
+@pytest.mark.parametrize(
+    "plain", [r"C:\Users\m.qzlee\x", "/home/m.qzlee/x", r"PS C:\Users\m.qzlee> dir"]
+)
+def test_encoded_path_redacts_after_plain_sighting(plain: str) -> None:
+    for texts in ([plain, "C--Users-m-qzlee-repo"], ["C--Users-m-qzlee-repo", plain]):
+        reg = build(texts, zone="machine")
+        assert [a.value for a in reg.accounts] == ["m.qzlee"]
+        assert ENCODED_ONLY_NOTE not in reg.notes
+        assert Run(reg)("C--Users-m-qzlee-repo") == "C--Users-{{USER_1}}-repo"
+
+
+def test_self_account_covers_encoded_path(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        capture, "read_self_identity", lambda: SelfIdentity(None, "mnunez", None, ())
+    )
+    reg = build(["c--Users-mnunez-repo"], zone="machine", self_identity=True)
+    assert [a.value for a in reg.accounts] == ["mnunez"]
+    assert ENCODED_ONLY_NOTE not in reg.notes
+    assert Run(reg)("c--Users-mnunez-repo") == "c--Users-{{USER_1}}-repo"

@@ -25,6 +25,7 @@ from piigex.transcript.capture import (
 )
 from piigex.transcript.segments import Segment
 
+ENCODED_ONLY_NOTE = "encoded-only account, not registered"
 MAP_WARNING = "Contains the original values. Keep it local."
 TOKEN_RE = re.compile(r"\{\{[A-Z][A-Z0-9_]*_\d+\}\}")
 REGISTRY_KINDS = {"person": "PERSON", "user": "USER", "host": "HOST"}
@@ -242,9 +243,8 @@ class Registry:
             if not any(len(v) > len(acc.value) and _prefix(low, v) for v in longer):
                 reg._add_account(acc.value)
         reg._refresh_lookups()
-        for acc in ordered:
-            if acc.rule == "encoded" and reg._encoded_match(acc.tail) is None:
-                reg._add_account(acc.value)
+        if any(a.rule == "encoded" and reg._encoded_match(a.tail) is None for a in ordered):
+            reg.notes.append(ENCODED_ONLY_NOTE)
         for host in sorted(cand.hosts, key=lambda h: h.order):
             reg._add_host(host.value, host.always_spread)
         reg._alias_suffix_hosts()
