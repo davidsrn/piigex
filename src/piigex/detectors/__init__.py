@@ -36,7 +36,7 @@ def get_detectors(
             continue
 
         if names is not None:
-            # Explicit list: include if named, regardless of default_enabled
+            # Explicit list: include if named, regardless of default_enabled/region/feasibility
             if name not in names:
                 continue
         else:
