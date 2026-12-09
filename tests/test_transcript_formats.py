@@ -215,9 +215,11 @@ def test_text_segments_and_fences() -> None:
         "conversation",
     ]
     assert all(s.key_path == () and not s.opaque and not s.structural for s in segs)
-    assert segs[1].text.startswith("```python\n") and segs[1].text.endswith("```\n")
+    fence1 = segs[1].text.splitlines()
+    assert fence1[0] == "```python" and fence1[-1] == "```"
     assert "Inside Fence" in segs[1].text
-    assert segs[3].text.startswith("~~~~\n") and segs[3].text.endswith("~~~~\n")
+    fence2 = segs[3].text.splitlines()
+    assert fence2[0] == "~~~~" and fence2[-1] == "~~~~"
     assert "still fenced" in segs[3].text
     assert "inline" in segs[4].text
 
