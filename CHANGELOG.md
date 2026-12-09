@@ -67,6 +67,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `pl_regon` matched the last 14 digits of a longer digit or alphanumeric run,
+  because its 14-digit branch had no left guard. `ref 919259818400008` became
+  `ref 9{{PL_REGON}}`. Both the 9- and 14-digit forms now need a non-alphanumeric
+  character, or the start or end of the text, on each side.
 - `piigex.__version__` reported 0.1.0 after the 0.2.0 release. It is now read from the
   installed package metadata, and a test checks it against `pyproject.toml`.
 - The README said `regions=[...]` could turn on opt-in detectors. It cannot; only

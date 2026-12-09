@@ -138,6 +138,22 @@ def test_regon_embedded(regon_s: Scrubber) -> None:
     assert len(m) == 1
 
 
+def test_regon_14_digit_form(regon_s: Scrubber) -> None:
+    assert regon_s.clean("ref 19259818400008 end") == "ref {{PL_REGON}} end"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "ref 919259818400008 end",
+        "acct X19259818400008",
+        "acct 19259818400008X",
+    ],
+)
+def test_regon_14_digit_not_inside_longer_token(regon_s: Scrubber, text: str) -> None:
+    assert regon_s.clean(text) == text
+
+
 def test_regon_stable_token() -> None:
     scrubber = Scrubber(detectors=["pl_regon"], stable_tokens=True)
     result = scrubber.clean("192598184 and 192598184")
