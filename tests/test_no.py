@@ -7,6 +7,8 @@ check digit or the embedded birth date.
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from piigex import Scrubber
@@ -179,3 +181,15 @@ def test_orgnr_opt_in_only() -> None:
     assert names == {"no_fodselsnummer", "no_mva"}
     # A bare 9-digit number keeps its existing default label.
     assert "no_orgnr" not in {x.name for x in Scrubber().scan("988077917")}
+
+
+def test_fnr_prefer_fixes_label() -> None:
+    # 01019049961 also passes hr_oib, which wins the alphabetical tie-break.
+    assert [x.name for x in Scrubber().scan("01019049961") if x.valid] == ["hr_oib"]
+    preferred = Scrubber(prefer=["no"]).scan("01019049961")
+    assert [x.name for x in preferred if x.valid] == ["no_fodselsnummer"]
+
+
+def test_invalid_mva_does_not_hide_valid_digits() -> None:
+    out = Scrubber().clean("-NO897817215MVA-155")
+    assert re.search(r"\d{9}", out) is None
