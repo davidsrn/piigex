@@ -4,6 +4,7 @@ import dataclasses
 import re
 import threading
 from bisect import bisect_left, bisect_right
+from collections.abc import Callable
 from functools import lru_cache
 from typing import Any, NamedTuple
 
@@ -21,6 +22,16 @@ def _format_key(k: object) -> str:
     if any(c in sk for c in ".[]"):
         return f'["{sk}"]'
     return sk
+
+
+def _checked(check: Callable[[str], bool], value: str) -> bool:
+    # A validator that raises (stdnum modules have done so on odd input) counts
+    # as invalid, so one detector can never crash a scan. KeyboardInterrupt and
+    # SystemExit are not Exceptions and still propagate.
+    try:
+        return check(value)
+    except Exception:
+        return False
 
 
 def _merge_invalid(valid: list[Match], invalid: list[Match]) -> list[Match]:
@@ -147,7 +158,7 @@ class Scrubber:
                     pos = nxt
                     continue
                 s, e = dm.span(g)
-                valid = det.validate(value)
+                valid = _checked(det.validate, value)
                 out.append(Match(det.name, det.token, s, e, value, valid))
                 # A rejected value is searched again, so a credential nested in it
                 # (TOKEN="{password=...}") is still found.
@@ -266,7 +277,10 @@ class Scrubber:
                 key = (det.name, value)
                 ok = memo.get(key)
                 if ok is None:
-                    ok = det.validate(value)
+                    try:
+                        ok = det.validate(value)
+                    except Exception:
+                        ok = False  # see _checked
                     memo[key] = ok
                 if ok or not validate:
                     valid = ok
@@ -312,7 +326,10 @@ class Scrubber:
     def _render(self, m: Match, tm: TokenMap | None) -> str:
         if tm is not None:
             det = self._det_by_name[m.name]
-            normalized = det.normalize(m.value)
+            try:
+                normalized = det.normalize(m.value)
+            except Exception:
+                normalized = m.value
             idx = tm.get(m.name, normalized)
             effective = f"{m.token}_{idx}"
         else:
@@ -341,7 +358,7 @@ class Scrubber:
             valid = True
         elif isinstance(value, str):
             raw = value
-            valid = det.validate_keyed(value)
+            valid = _checked(det.validate_keyed, value)
         else:
             return None
         if not det.match_key(key):

@@ -17,6 +17,7 @@ from pathlib import Path
 
 import pytest
 from _engine_reference import ReferenceEngine
+from test_engine_robust import _RaisingGrouped, _RaisingNormalize, _RaisingValidate
 
 from piigex import Scrubber
 from piigex.detectors import _REGISTRY, get_registry, register
@@ -238,3 +239,16 @@ def test_engine_fallbacks_match_reference(extra: type[Detector]) -> None:
     finally:
         _REGISTRY.pop(det.name, None)
 
+
+def test_raising_detectors_do_not_change_other_results() -> None:
+    # Validators that raise are caught by the engine; on a corpus where they
+    # never match, the results must equal the reference exactly.
+    dets = [_RaisingValidate(), _RaisingNormalize(), _RaisingGrouped()]
+    for d in dets:
+        register(d)
+    try:
+        s = Scrubber(detectors=[*ALL, *(d.name for d in dets)], stable_tokens=True)
+        _check(s, CORPUS)
+    finally:
+        for d in dets:
+            _REGISTRY.pop(d.name, None)
