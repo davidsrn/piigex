@@ -75,6 +75,7 @@ class ContextHit:
     end: int
     register: bool = True
     tail: str = ""
+    encoded: bool = False
 
 
 @dataclass
@@ -181,22 +182,33 @@ class ParsedName:
     end: int
 
 
+_INTRO_PARTICLES = lx.PARTICLES | {"y"}
+_INTRO_STOP = frozenset({"i", "is", "am", "and", "but", "or", "the"})
+
+
 def parse_name(
     toks: Sequence[tuple[str, int, int]],
     *,
     strict: bool,
     stop_function: bool = False,
     max_words: int | None = None,
+    particles: frozenset[str] = lx.PARTICLES,
 ) -> ParsedName | None:
     used: list[str] = []
     words: list[str] = []
     pending: list[str] = []
     end = -1
     for word, _start, wend in toks:
+        folded = word.casefold()
+        if words and folded in particles and len(pending) < 3:
+            pending.append(word)
+            continue
         if max_words is not None and len(words) >= max_words:
             break
         if is_name_word(word, strict=strict):
-            if stop_function and lx.is_function_word(word):
+            if stop_function and (
+                folded in _INTRO_STOP or (not words and lx.is_function_word(word))
+            ):
                 break
             used.extend(pending)
             pending = []
@@ -204,19 +216,20 @@ def parse_name(
             words.append(word)
             end = wend
             continue
-        if words and word in lx.PARTICLES and len(pending) < 2:
-            pending.append(word)
-            continue
         break
     if not words:
         return None
     return ParsedName(tuple(used), tuple(words), end)
 
 
-def acceptable(words: Sequence[str], *, lexicon: bool, plurals: bool = False) -> bool:
-    if not 1 <= len(words) <= 4:
+def acceptable(
+    words: Sequence[str], *, lexicon: bool, plurals: bool = False, max_words: int = 4
+) -> bool:
+    if not 1 <= len(words) <= max_words:
         return False
-    if any(lx.is_stop(w) for w in words):
+    if lx.is_stop(words[0]) or lx.is_stop(" ".join(words)):
+        return False
+    if any(lx.is_hard_stop(w) for w in words):
         return False
     common = lx.is_common_like if plurals else lx.is_common
     return not (lexicon and any(common(w) for w in words))
@@ -384,7 +397,9 @@ USER_CONTEXTS: tuple[re.Pattern[str], ...] = (
         + _UCHARS
         + r"{1,64}(?:(?: "
         + _UCHARS
-        + r"{1,64}){1,3}(?=[\\/]))?)"
+        + r"{1,64}){1,3}(?=[\\/>\"'])| "
+        + _UCHARS
+        + r"{1,64}\Z)?)"
     ),
     re.compile(
         r"%(?:5[Cc]|2[Ff])(?i:users)%(?:5[Cc]|2[Ff])(?P<u>[A-Za-z0-9_][A-Za-z0-9._-]{0,63})"
@@ -488,8 +503,15 @@ def iter_contexts(text: str) -> Iterator[ContextHit]:
             value = m.group("u").rstrip(".")
             if value:
                 start = m.start("u")
-                tail = text[start : start + 130] if idx == _ENCODED else ""
-                yield ContextHit("user", value, start, start + len(value), idx != _DOMAIN, tail)
+                yield ContextHit(
+                    "user",
+                    value,
+                    start,
+                    start + len(value),
+                    idx != _DOMAIN,
+                    text[start : start + 130],
+                    idx == _ENCODED,
+                )
     prompts = PROMPTS if "@" in text else ()
     for pat in prompts:
         for m in pat.finditer(text):
@@ -533,7 +555,7 @@ def _add_name(
 ) -> None:
     if parsed is None or not min_words <= len(parsed.words) <= max_words:
         return
-    if not acceptable(parsed.words, lexicon=lexicon):
+    if not acceptable(parsed.words, lexicon=lexicon, max_words=max_words):
         return
     out.append(NameCandidate(parsed.tokens, parsed.words, strength, order, rule))
 
@@ -542,13 +564,17 @@ def _cue_names(seg: Segment, out: list[NameCandidate]) -> None:
     text = seg.text
     for m in STRONG_INTRO.finditer(text):
         parsed = parse_name(
-            read_tokens(text, m.end()), strict=False, stop_function=True, max_words=4
+            read_tokens(text, m.end(), limit=16),
+            strict=False,
+            stop_function=True,
+            max_words=6,
+            particles=_INTRO_PARTICLES,
         )
         if parsed is not None and len(parsed.words) == 1:
             word = parsed.words[0]
             if lx.is_common(word) and lx.key(word) not in lx.AMBIGUOUS_NAMES:
                 continue
-        _add_name(out, parsed, "strong", _order(seg, m.end()), "intro", lexicon=False)
+        _add_name(out, parsed, "strong", _order(seg, m.end()), "intro", lexicon=False, max_words=6)
     for m in WEAK_INTRO.finditer(text):
         parsed = parse_name(read_tokens(text, m.end()), strict=True)
         _add_name(
@@ -682,7 +708,7 @@ def _machine(seg: Segment, caps: Captures) -> None:
         if not hit.register:
             continue
         if hit.kind == "user":
-            rule = "encoded" if hit.tail else "context"
+            rule = "encoded" if hit.encoded else "context"
             caps.accounts.append(AccountCandidate(hit.value, order, rule, hit.tail))
         elif hit.kind == "host":
             caps.hosts.append(HostCandidate(hit.value, order, False, "prompt"))

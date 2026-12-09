@@ -373,7 +373,7 @@ AMBIGUOUS_NAMES = _words(
     """
 )
 
-PARTICLES = _words("de del la van der von da das do dos di du le bin al ter")
+PARTICLES = _words("de del la las los van der den von da das do dos di du le bin al ter")
 
 WEEKDAYS = _words(
     """
@@ -589,6 +589,9 @@ COMMON_WORDS = (
 
 _COMMON_KEYS = frozenset(key(w) for w in COMMON_WORDS)
 _STOP_KEYS = frozenset(key(w) for w in STOPLIST)
+_HARD_STOP_KEYS = frozenset(
+    key(w) for w in ROLE_WORDS | ADDRESSEES | WEEKDAYS | MONTHS | NATIONALITIES
+)
 _LABEL_STOP_KEYS = frozenset(key(w) for w in LABEL_STOPLIST)
 _MAILBOX_STOP_KEYS = frozenset(key(w) for w in MAILBOX_STOPLIST)
 
@@ -626,6 +629,10 @@ def is_function_word(word: str) -> bool:
 
 def is_stop(word: str) -> bool:
     return key(word) in _STOP_KEYS
+
+
+def is_hard_stop(word: str) -> bool:
+    return key(word) in _HARD_STOP_KEYS
 
 
 def is_label_stop(word: str) -> bool:

@@ -87,12 +87,12 @@ def test_strong_intro_negative(text: str) -> None:
 
 
 def test_strong_intro_trims_following_sentence_word() -> None:
-    assert names("my name is Ana Ruiz This is my question") == ["Ana Ruiz"]
+    assert names("my name is Ana Ruiz and this is my question") == ["Ana Ruiz"]
     assert names("my name is Will Gil") == ["Will Gil"]
 
 
-def test_strong_intro_takes_first_four_words() -> None:
-    assert names("my name is Ana Bea Cora Dina Elsa") == ["Ana Bea Cora Dina"]
+def test_strong_intro_takes_first_six_words() -> None:
+    assert names("my name is Ana Bea Cora Dina Elsa Fe Gala") == ["Ana Bea Cora Dina Elsa Fe"]
 
 
 @pytest.mark.parametrize(
@@ -622,6 +622,11 @@ _ADVERSARIAL = [
     "/System/Volumes/Data/Users/" * 1_851,
     "{{A_1}}@" * 6_250,
     "C--Users-" + "a-" * 25_000,
+    "PS C:\\Users\\" + "Qz " * 16_667,
+    'cd "C:\\Users\\' + "Qz Leeman " * 5_000,
+    "C:\\Users\\Qz Leeman" * 2_500,
+    "my name is Ana " + "de la " * 8_333,
+    "Soy Ana " + "De " * 16_667,
 ]
 
 
@@ -659,7 +664,20 @@ def test_capture_whole_pass_is_fast_on_adversarial_input() -> None:
         ("call me Tomorrow", []),
         ("call me Mark", ["Mark"]),
         ("my name is Ben Lane and I", ["Ben Lane"]),
-        ("my name is Ana Ruiz Just checking", ["Ana Ruiz"]),
+        ("my name is Ana Ruiz Just checking", ["Ana Ruiz Just"]),
+        ("My name is Ana Para.", ["Ana Para"]),
+        ("my name is Ana An", ["Ana An"]),
+        ("my name is Ana He", ["Ana He"]),
+        ("my name is Ana Con", ["Ana Con"]),
+        ("Soy Ana De La Cruz.", ["Ana De La Cruz"]),
+        ("me llamo Ana de la Cruz", ["Ana de la Cruz"]),
+        ("me llamo Ana Ruiz y Gil", ["Ana Ruiz y Gil"]),
+        ("my name is Anna Maria Lopez Garcia Ruiz", ["Anna Maria Lopez Garcia Ruiz"]),
+        ("my name is The Doctor", []),
+        ("my name is Ana And Bob", ["Ana"]),
+        ("my name is Ana Is here", ["Ana"]),
+        ("I'm Ana De La Cruz Gil Soto Vera", []),
+        ("Hi Ana y Bob,", []),
     ],
 )
 def test_strong_intro_function_word_stop(text: str, expected: list[str]) -> None:
