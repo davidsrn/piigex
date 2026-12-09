@@ -147,11 +147,21 @@ def test_regon_14_digit_form(regon_s: Scrubber) -> None:
 
 
 @pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("REGON19259818400008", "REGON{{PL_REGON}}"),
+        ("19259818400008X", "{{PL_REGON}}X"),
+    ],
+)
+def test_regon_14_digit_next_to_letters(regon_s: Scrubber, text: str, expected: str) -> None:
+    assert regon_s.clean(text) == expected
+
+
+@pytest.mark.parametrize(
     "text",
     [
         "ref 919259818400008 end",
-        "acct X19259818400008",
-        "acct 19259818400008X",
+        "ref 192598184000089 end",
     ],
 )
 def test_regon_14_digit_not_inside_longer_token(regon_s: Scrubber, text: str) -> None:
