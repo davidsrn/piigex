@@ -16,7 +16,7 @@ class AhvDetector(Detector):
     default_enabled = True
 
     pattern = re.compile(
-        r"(?<![A-Za-z0-9])756(?:\.\d{4}\.\d{4}\.\d{2}|\d{10})(?![A-Za-z0-9])",
+        r"(?<![A-Za-z0-9])756(?:\.\d{4}\.\d{4}\.\d{2}|\d{10})(?![A-Za-z0-9]|[.-]\d)",
         re.ASCII,
     )
 

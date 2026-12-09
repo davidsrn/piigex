@@ -7,6 +7,8 @@ check digit or a structural rule.
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from piigex import Scrubber
@@ -191,3 +193,29 @@ def test_uid_default_label() -> None:
 def test_ch_all_default_on() -> None:
     names = {d.name for d in get_detectors(regions=["ch"])}
     assert names == {"ch_ahv", "ch_uid", "ch_vat"}
+
+
+# ---------------------------------------------------------------------------
+# Redaction regressions
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["CHE-300000006", "-CHE-995975789.9753", "CHE630476055TVA/499370"],
+)
+def test_invalid_che_match_does_not_hide_valid_digits(text: str) -> None:
+    # An invalid ch_uid/ch_vat candidate must not stop an inner valid number
+    # (pt_nif, us_itin) from being redacted.
+    out = Scrubber().clean(text)
+    assert re.search(r"\d{9}", out) is None
+
+
+def test_ahv_not_matched_before_more_digits(ahv_scrubber: Scrubber) -> None:
+    assert ahv_scrubber.scan("756.9217.0769.85-1") == []
+    assert ahv_scrubber.scan("756.9217.0769.85.1") == []
+    assert ahv_scrubber.scan("7569217076985.1") == []
+
+
+def test_ahv_followed_by_dash_digits_redacted() -> None:
+    assert "1555735" not in Scrubber().clean("756.8645.8382.26-1555735")
