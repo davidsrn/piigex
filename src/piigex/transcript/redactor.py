@@ -25,19 +25,48 @@ FormatOption = Literal["auto", "text", "json", "jsonl"]
 
 _FORMATS: frozenset[str] = frozenset({"auto", "text", "json", "jsonl"})
 _TOKEN_PARTS = re.compile(r"\{\{([A-Z][A-Z0-9_]*)_(\d+)\}\}")
-_LATIN1_NOTE = "input is not valid UTF-8, read as Latin-1"
 _MEMO_CHARS = 32_000_000
+_ESCAPED = re.compile("[\udc80-\udcff]")
+_ESCAPED_BRACE = re.compile(r"\\u007[bB]")
+_NUL_ERROR = (
+    "input contains NUL characters: it is probably UTF-16 or UTF-32 without a byte "
+    "order mark, or binary. Convert it to UTF-8 first"
+)
+_BOMS: tuple[tuple[bytes, str, int], ...] = (
+    (codecs.BOM_UTF32_LE, "utf-32-le", 4),
+    (codecs.BOM_UTF32_BE, "utf-32-be", 4),
+    (codecs.BOM_UTF16_LE, "utf-16-le", 2),
+    (codecs.BOM_UTF16_BE, "utf-16-be", 2),
+)
 
 
 def decode_bytes(data: bytes) -> tuple[str, str]:
-    if data.startswith(codecs.BOM_UTF16_LE):
-        return data.decode("utf-16-le"), "utf-16-le"
-    if data.startswith(codecs.BOM_UTF16_BE):
-        return data.decode("utf-16-be"), "utf-16-be"
-    try:
-        return data.decode("utf-8"), "utf-8"
-    except UnicodeDecodeError:
-        return data.decode("latin-1"), "latin-1"
+    # UTF-32 BOMs start with the UTF-16 ones, so they are checked first. UTF-8 is
+    # decoded with surrogateescape: stray bytes survive the round trip unchanged
+    # and the valid UTF-8 around them is still scanned.
+    for bom, encoding, width in _BOMS:
+        if data.startswith(bom):
+            if len(data) % width:
+                raise TranscriptFormatError(
+                    f"input starts with a {encoding.upper()} byte order mark but its "
+                    f"length is not a multiple of {width} bytes"
+                )
+            try:
+                return data.decode(encoding), encoding
+            except UnicodeDecodeError as exc:
+                raise TranscriptFormatError(
+                    f"input is not valid {encoding.upper()} at byte {exc.start}"
+                ) from exc
+    return data.decode("utf-8", errors="surrogateescape"), "utf-8"
+
+
+def encode_text(text: str, encoding: str) -> bytes:
+    return text.encode(encoding, errors="surrogateescape" if encoding == "utf-8" else "strict")
+
+
+def _check_text(text: str) -> None:
+    if "\x00" in text:
+        raise TranscriptFormatError(_NUL_ERROR)
 
 
 def dump_map(token_map: dict[str, Any]) -> str:
@@ -54,6 +83,9 @@ class TranscriptResult:
 
     def map_json(self) -> str:
         return dump_map(self.token_map)
+
+    def to_bytes(self) -> bytes:
+        return encode_text(self.text, self.encoding)
 
 
 class RestoredText(str):
@@ -254,8 +286,12 @@ class TranscriptRedactor:
     ) -> TranscriptResult:
         text, encoding = decode_bytes(data)
         result = self.redact_text(text, format=format, filename=filename)
-        if encoding == "latin-1":
-            result.report["notes"].append(_LATIN1_NOTE)
+        stray = len(_ESCAPED.findall(text)) if encoding == "utf-8" else 0
+        if stray:
+            result.report["notes"].append(
+                f"{stray} byte(s) are not valid UTF-8 and were kept unchanged; a name or "
+                "value that contains them is not matched"
+            )
         result.report["encoding"] = encoding
         return TranscriptResult(result.text, result.token_map, result.report, None, encoding)
 
@@ -290,6 +326,7 @@ class TranscriptRedactor:
     ) -> tuple[TranscriptResult, list[Segment], dict[int, str]]:
         if fmt_opt not in _FORMATS:
             raise ValueError(f"unknown format {fmt_opt!r}: use auto, text, json or jsonl")
+        _check_text(text)
         fmt: Format = (
             formats.detect_format(text, filename) if fmt_opt == "auto" else cast(Format, fmt_opt)
         )
@@ -299,6 +336,7 @@ class TranscriptRedactor:
             detectors=[d.name for d in dets], prefer=self.prefer, stable_tokens=True
         )
         keyed = next((d for d in dets if d.key_aware), None)
+        bare = Registry()
         reg = Registry.build(
             segments,
             names=self.names,
@@ -306,11 +344,11 @@ class TranscriptRedactor:
             redact_remotes=self.redact_remotes,
         )
         tm = _ReservingTokenMap()
-        reserved = _reserve(text, dets, tm)
+        reserved = _reserve(_token_sources(text, fmt, segments), dets, tm)
         values = ValueStore()
         new_texts: dict[int, str] = {}
         for seg in segments:
-            out = _redact_segment(seg, reg, tm, scrubber, values, keyed)
+            out = _redact_segment(seg, reg, bare, tm, scrubber, values, keyed)
             if out != seg.text:
                 new_texts[seg.index] = out
         output = formats.write(text, fmt, segments, new_texts)
@@ -320,16 +358,29 @@ class TranscriptRedactor:
         return TranscriptResult(output, token_map, report), segments, new_texts
 
 
-def _reserve(text: str, dets: Sequence[Detector], tm: _ReservingTokenMap) -> dict[str, int]:
-    if "{{" not in text:
-        return {}
+def _token_sources(text: str, fmt: Format, segments: Sequence[Segment]) -> list[str]:
+    # Raw text plus decoded values and keys, so a token written with JSON escapes
+    # (\u007b\u007bPERSON_1\u007d\u007d) is reserved too.
+    sources = [text]
+    sources.extend(s.text for s in segments if "{{" in s.text)
+    if fmt != "text" and _ESCAPED_BRACE.search(text):
+        sources.extend(k for k in formats.read_keys(text, fmt) if "{{" in k)
+    return sources
+
+
+def _reserve(
+    sources: Iterable[str], dets: Sequence[Detector], tm: _ReservingTokenMap
+) -> dict[str, int]:
     kinds: dict[str, str] = {d.token: d.name for d in dets}
     kinds.update({tok: name for name, tok in REGISTRY_KINDS.items()})
     reserved: dict[str, int] = {}
-    for m in _TOKEN_PARTS.finditer(text):
-        kind, num = m.group(1), int(m.group(2))
-        if kind in kinds and num > reserved.get(kind, 0):
-            reserved[kind] = num
+    for source in sources:
+        if "{{" not in source:
+            continue
+        for m in _TOKEN_PARTS.finditer(source):
+            kind, num = m.group(1), int(m.group(2))
+            if kind in kinds and num > reserved.get(kind, 0):
+                reserved[kind] = num
     for kind, num in reserved.items():
         tm.reserve(kinds[kind], num)
     return dict(sorted(reserved.items()))
@@ -338,6 +389,7 @@ def _reserve(text: str, dets: Sequence[Detector], tm: _ReservingTokenMap) -> dic
 def _redact_segment(
     seg: Segment,
     reg: Registry,
+    bare: Registry,
     tm: TokenMap,
     scrubber: Scrubber,
     values: ValueStore,
@@ -350,19 +402,28 @@ def _redact_segment(
     if seg.opaque:
         return seg.text
     if seg.structural:
+        # Detectors still run on schema-like values; only the exact whole-value
+        # match replaces person aliases, so "type": "user" never becomes a PERSON.
+        out = bare.redact(seg.text, tm, scrubber, values)
+        if out != seg.text:
+            return out
         return reg.redact(seg.text, tm, scrubber, values, structural=True)
     return reg.redact(seg.text, tm, scrubber, values)
 
 
-def _failure_kinds(text: str, reg: Registry, scrubber: Scrubber, into: Counter[str]) -> None:
+def _scrubber_hits(text: str, scrubber: Scrubber, into: Counter[str], prefix: str = "") -> int:
     tokens = [m.span() for m in TOKEN_RE.finditer(text)]
-
-    def free(s: int, e: int) -> bool:
-        return not any(ts < e and s < te for ts, te in tokens)
-
+    n = 0
     for m in scrubber.scan(text):
-        if m.valid and free(m.start, m.end):
-            into[m.name] += 1
+        if m.valid and not any(ts < m.end and m.start < te for ts, te in tokens):
+            into[prefix + m.name] += 1
+            n += 1
+    return n
+
+
+def _failure_kinds(text: str, reg: Registry, scrubber: Scrubber, into: Counter[str]) -> None:
+    _scrubber_hits(text, scrubber, into)
+    tokens = [m.span() for m in TOKEN_RE.finditer(text)]
     for h in reg._registry_hits(text, tokens):
         into[h.kind] += 1
 
@@ -401,7 +462,9 @@ def _audit(
         if seg.opaque:
             continue
         if seg.structural:
-            if reg.audit(seg.text, structural=True):
+            if not _scrubber_hits(seg.text, scrubber, result.failures) and reg.audit(
+                seg.text, structural=True
+            ):
                 result.failures["structural"] += 1
             continue
         n = memo.get(seg.text)
@@ -415,6 +478,7 @@ def _audit(
         for key, count in Counter(formats.read_keys(output, fmt)).items():
             found: Counter[str] = Counter()
             watch.names(key, "key", found)
+            _scrubber_hits(key, scrubber, found, "match_in_key:")
             for kind, n in found.items():
                 result.warnings[kind] += n * count
     return result

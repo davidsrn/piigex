@@ -386,3 +386,84 @@ def test_atomic_write_failure_leaves_no_temp_file(
     assert "No space left" in r.err
     assert out.read_text(encoding="utf-8") == "previous content"
     assert sorted(p.name for p in tmp_path.iterdir()) == ["in.txt", "out.txt"]
+
+
+def test_mixed_encoding_round_trips_bytes_and_prints_note(cli: Any, tmp_path: Path) -> None:
+    src = tmp_path / "mixed.txt"
+    src.write_bytes("Núñez approved it. Marta too.".encode() + b"\xe9\n")
+    out = tmp_path / "o.txt"
+    mp = tmp_path / "m.json"
+    r = cli(["transcript", str(src), "--name", "Marta Núñez", "-o", str(out), "--map", str(mp)])
+    assert r.code == 0
+    assert out.read_bytes() == b"{{PERSON_1}} approved it. {{PERSON_1}} too.\xe9\n"
+    assert "note: 1 byte(s) are not valid UTF-8" in r.err
+    back = tmp_path / "b.txt"
+    assert cli(["restore", str(out), "--map", str(mp), "-o", str(back)]).code == 0
+    assert back.read_bytes() == "Marta Núñez approved it. Marta Núñez too.".encode() + b"\xe9\n"
+
+
+def test_notes_printed_without_report(cli: Any, tmp_path: Path) -> None:
+    src = write(tmp_path / "t.txt", "see ~/.claude/projects/C--Users-zzq-repo")
+    r = cli(["transcript", str(src)])
+    assert r.code == 0
+    assert "note: encoded-only account, not registered" in r.err
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        f"IBAN {IBAN}\n".encode("utf-16-le"),
+        b"\xff\xfe" + b"a\x00b",
+        b"\xff\xfe\x00\x00" + b"a\x00\x00",
+    ],
+)
+def test_undecodable_input_exit_2_nothing_written(cli: Any, tmp_path: Path, data: bytes) -> None:
+    src = tmp_path / "in.txt"
+    src.write_bytes(data)
+    out = tmp_path / "o.txt"
+    r = cli(["transcript", str(src), "-o", str(out), "--map", str(tmp_path / "m.json")])
+    assert r.code == 2
+    assert "nothing written" in r.err
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["in.txt"]
+
+
+def test_restore_non_utf8_reply_with_non_latin1_value(cli: Any, tmp_path: Path) -> None:
+    reply = tmp_path / "reply.txt"
+    reply.write_bytes(b"caf\xe9 {{PERSON_1}}")
+    mp = tmp_path / "m.json"
+    mp.write_text(
+        json.dumps({"piigex_map": 1, "tokens": {"{{PERSON_1}}": {"value": "Ana Ruiz\u2013Gil"}}}),
+        encoding="utf-8",
+    )
+    r = cli(["restore", str(reply), "--map", str(mp)])
+    assert r.code == 0
+    assert r.out == b"caf\xe9 Ana Ruiz\xe2\x80\x93Gil"
+
+
+def test_restore_unencodable_value_exit_2(cli: Any, tmp_path: Path) -> None:
+    reply = tmp_path / "reply.txt"
+    reply.write_bytes(b"\xff\xfe" + "hi {{PERSON_1}}".encode("utf-16-le"))
+    mp = write(
+        tmp_path / "m.json", '{"piigex_map": 1, "tokens": {"{{PERSON_1}}": {"value": "\\ud800"}}}'
+    )
+    out = tmp_path / "o.txt"
+    r = cli(["restore", str(reply), "--map", str(mp), "-o", str(out)])
+    assert r.code == 2
+    assert "cannot be written" in r.err
+    assert not out.exists()
+
+
+def test_restore_undecodable_input_exit_2(cli: Any, tmp_path: Path) -> None:
+    reply = tmp_path / "reply.txt"
+    reply.write_bytes(b"\xff\xfe" + b"a\x00b")
+    mp = write(tmp_path / "m.json", json.dumps({"piigex_map": 1, "tokens": {}}))
+    r = cli(["restore", str(reply), "--map", str(mp)])
+    assert r.code == 2 and "multiple of 2" in r.err
+
+
+def test_map_with_utf8_bom_is_accepted(cli: Any, tmp_path: Path) -> None:
+    mp = tmp_path / "m.json"
+    body = json.dumps({"piigex_map": 1, "tokens": {"{{PERSON_1}}": {"value": "Jo Park"}}})
+    mp.write_bytes(b"\xef\xbb\xbf" + body.encode())
+    r = cli(["restore", "-", "--map", str(mp)], b"hi {{PERSON_1}}")
+    assert (r.code, r.text) == (0, "hi Jo Park")

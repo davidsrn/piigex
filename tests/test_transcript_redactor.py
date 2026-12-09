@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import codecs
 import json
 import subprocess
 import sys
@@ -387,10 +388,44 @@ def test_redact_file_and_bytes_encodings(tmp_path: Path) -> None:
     res = TranscriptRedactor().redact_file(p)
     assert res.encoding == "utf-16-le"
     assert res.text == "\ufeffmy name is {{PERSON_1}}\n"
-    latin = TranscriptRedactor().redact_bytes("my name is Marta Núñez\n".encode("latin-1"))
-    assert latin.encoding == "latin-1"
-    assert latin.text == "my name is {{PERSON_1}}\n"
-    assert "Latin-1" in latin.report["notes"][-1]
+    assert res.to_bytes() == b"\xff\xfe" + "my name is {{PERSON_1}}\n".encode("utf-16-le")
+
+
+def test_mixed_encoding_keeps_stray_byte_and_redacts_utf8_names() -> None:
+    data = "Núñez approved it. Marta too.".encode() + b"\xe9\n"
+    res = TranscriptRedactor(names=["Marta Núñez"]).redact_bytes(data)
+    assert res.encoding == "utf-8"
+    assert res.to_bytes() == b"{{PERSON_1}} approved it. {{PERSON_1}} too.\xe9\n"
+    assert res.report["notes"][-1].startswith("1 byte(s) are not valid UTF-8")
+    assert res.report["audit"]["failures"] == 0
+
+
+def test_utf32_bom_checked_before_utf16() -> None:
+    data = "IBAN GB29NWBK60161331926819\n".encode("utf-32-le")
+    res = TranscriptRedactor().redact_bytes(codecs.BOM_UTF32_LE + data)
+    assert res.encoding == "utf-32-le"
+    assert res.text == "\ufeffIBAN {{IBAN_1}}\n"
+    assert res.to_bytes() == codecs.BOM_UTF32_LE + "IBAN {{IBAN_1}}\n".encode("utf-32-le")
+
+
+@pytest.mark.parametrize(
+    ("data", "message"),
+    [
+        (codecs.BOM_UTF16_LE + b"a\x00b", "multiple of 2"),
+        (codecs.BOM_UTF32_BE + b"\x00\x00\x00", "multiple of 4"),
+        (codecs.BOM_UTF16_LE + b"\x00\xd8a\x00", "not valid UTF-16-LE"),
+        (f"IBAN {IBAN}".encode("utf-16-le"), "NUL characters"),
+        (f"IBAN {IBAN}".encode("utf-16-be"), "NUL characters"),
+    ],
+)
+def test_undecodable_input_is_refused(data: bytes, message: str) -> None:
+    with pytest.raises(TranscriptFormatError, match=message):
+        TranscriptRedactor().redact_bytes(data)
+
+
+def test_nul_in_text_is_refused() -> None:
+    with pytest.raises(TranscriptFormatError, match="NUL"):
+        red("a\x00b")
 
 
 def test_decode_bytes() -> None:
@@ -747,3 +782,49 @@ def test_opacity_is_by_shape_not_key_inside_tool_results() -> None:
         "data": "DNI {{ES_DNI_1}} on file",
         "signature": "x1",
     }
+
+
+def test_structural_values_still_run_detectors() -> None:
+    res = red(json.dumps({"type": "ES9121000418450200051332", "role": "user"}))
+    assert json.loads(res.text) == {"type": "{{IBAN_1}}", "role": "user"}
+    assert res.report["audit"]["failures"] == 0
+
+
+def test_structural_values_skip_alias_propagation() -> None:
+    doc = [
+        {"role": "user", "content": "my name is Ana Ruiz"},
+        {"type": "ana_report", "role": "user"},
+        {"type": "Ana", "role": "assistant"},
+    ]
+    res = red(json.dumps(doc))
+    out = json.loads(res.text)
+    assert out[1] == {"type": "ana_report", "role": "user"}
+    assert out[2] == {"type": "{{PERSON_1}}", "role": "assistant"}
+
+
+def test_structural_audit_counts_scrubber_hits(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(redactor.formats, "write", lambda text, fmt, segs, new: text)
+    res = red(json.dumps({"type": "ES9121000418450200051332"}))
+    assert res.report["audit"]["failure_kinds"] == {"intl_iban": 1}
+
+
+def test_identifiers_in_keys_are_warnings() -> None:
+    res = red(json.dumps({"marta.nunez@example.com": 1, "ES9121000418450200051332": 2}))
+    kinds = res.report["audit"]["warning_kinds"]
+    assert kinds["match_in_key:intl_email"] == 1
+    assert kinds["match_in_key:intl_iban"] == 1
+    assert res.report["audit"]["failures"] == 0
+    assert "example.com" not in json.dumps(res.report)
+
+
+def test_reservation_reads_json_escaped_tokens() -> None:
+    raw = (
+        '[{"role": "user", "content": "\\u007b\\u007bPERSON_1\\u007d\\u007d said: '
+        'my name is Ana Ruiz"}, {"\\u007B\\u007BIBAN_3\\u007D\\u007D": "x", '
+        f'"v": "{IBAN}"}}]'
+    )
+    res = red(raw)
+    out = json.loads(res.text)
+    assert out[0]["content"] == "{{PERSON_1}} said: my name is {{PERSON_2}}"
+    assert out[1]["v"] == "{{IBAN_4}}"
+    assert res.report["reserved"] == {"IBAN": 3, "PERSON": 1}

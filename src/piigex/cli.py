@@ -108,8 +108,7 @@ def _atomic_write(path: str, data: bytes, *, private: bool = False) -> None:
         raise
 
 
-def _emit(path: str | None, text: str, encoding: str) -> None:
-    data = text.encode(encoding)
+def _emit(path: str | None, text: str, data: bytes) -> None:
     if path and path != "-":
         _atomic_write(path, data)
         return
@@ -123,7 +122,7 @@ def _emit(path: str | None, text: str, encoding: str) -> None:
 
 
 def _cmd_transcript(args: argparse.Namespace) -> int:
-    from piigex.transcript.redactor import TranscriptRedactor, dump_map
+    from piigex.transcript.redactor import TranscriptRedactor, dump_map, encode_text
     from piigex.transcript.segments import TranscriptFormatError
 
     if args.map_path == "-":
@@ -162,6 +161,9 @@ def _cmd_transcript(args: argparse.Namespace) -> int:
     report: dict[str, Any] = result.report
     if args.report:
         sys.stderr.write(json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True) + "\n")
+    else:
+        for note in report["notes"]:
+            _err(f"note: {note}")
     failures = report["audit"]["failures"]
     if failures and not args.no_strict:
         _err(
@@ -170,9 +172,14 @@ def _cmd_transcript(args: argparse.Namespace) -> int:
         )
         return 1
     try:
+        out = encode_text(result.text, result.encoding)
         if args.map_path:
-            _atomic_write(args.map_path, dump_map(result.token_map).encode("utf-8"), private=True)
-        _emit(args.output, result.text, result.encoding)
+            data = encode_text(dump_map(result.token_map), "utf-8")
+            _atomic_write(args.map_path, data, private=True)
+        _emit(args.output, result.text, out)
+    except UnicodeEncodeError:
+        _err(f"the output cannot be written as {result.encoding}")
+        return 2
     except OSError as exc:
         _err(f"cannot write: {exc.strerror or exc}")
         return 2
@@ -187,7 +194,8 @@ def _cmd_transcript(args: argparse.Namespace) -> int:
 
 
 def _cmd_restore(args: argparse.Namespace) -> int:
-    from piigex.transcript.redactor import decode_bytes, restore
+    from piigex.transcript.redactor import decode_bytes, encode_text, restore
+    from piigex.transcript.segments import TranscriptFormatError
 
     if args.map_path == "-":
         _err("--map needs a file path, not '-'")
@@ -199,7 +207,8 @@ def _cmd_restore(args: argparse.Namespace) -> int:
         _err("refusing to write the output over the map")
         return 2
     try:
-        token_map = json.loads(Path(args.map_path).read_text(encoding="utf-8"))
+        raw_map = Path(args.map_path).read_bytes().decode("utf-8-sig", errors="surrogateescape")
+        token_map = json.loads(raw_map)
         data = _read_input(args.input)
     except OSError as exc:
         _err(f"cannot read: {exc.strerror or exc}")
@@ -207,14 +216,20 @@ def _cmd_restore(args: argparse.Namespace) -> int:
     except ValueError as exc:
         _err(f"the map is not valid JSON: {exc}")
         return 2
-    text, encoding = decode_bytes(data)
     try:
+        text, encoding = decode_bytes(data)
         restored = restore(text, token_map)
+    except TranscriptFormatError as exc:
+        _err(f"{exc}; nothing written")
+        return 2
     except ValueError as exc:
         _err(str(exc))
         return 2
     try:
-        _emit(args.output, str(restored), encoding)
+        _emit(args.output, str(restored), encode_text(restored, encoding))
+    except UnicodeEncodeError:
+        _err(f"a restored value cannot be written as {encoding}; nothing written")
+        return 2
     except OSError as exc:
         _err(f"cannot write: {exc.strerror or exc}")
         return 2
