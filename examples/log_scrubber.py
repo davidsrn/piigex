@@ -9,7 +9,7 @@
 import sys
 
 from piigex import Scrubber
-from piigex.tokens import TokenMap
+from piigex import TokenMap
 
 _tm = TokenMap()
 _scrubber = Scrubber(stable_tokens=True, token_map=_tm)
