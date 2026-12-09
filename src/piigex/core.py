@@ -7,14 +7,12 @@ from typing import Any
 
 from piigex.detectors import get_detectors
 from piigex.detectors.base import Detector
+from piigex.detectors.secrets._keys import is_secret_key
 from piigex.tokens import TokenMap
 from piigex.types import Match
 
 _SAFE_FLAGS = re.ASCII
-
-# (detector, span end, value, valid, span start, full match end). The span is the
-# detector's value_group when it has one, else the whole match.
-_Candidate = tuple[Detector, int, str, bool, int, int]
+_ASSIGNMENT = "secrets_assignment"
 
 
 def _format_key(k: object) -> str:
@@ -56,34 +54,81 @@ class Scrubber:
                 ranks = [i for i, entry in enumerate(prefer) if entry in (d.name, d.region)]
                 self._prefer_rank[d.name] = ranks[0] if ranks else len(prefer)
 
-        if self._detectors:
-            parts = [f"(?P<{d.name}>{d.pattern.pattern})" for d in self._detectors]
+        # Detectors with a value_group report part of their match, so they run in
+        # a second pass over the whole text instead of the combined main scan.
+        self._main: list[Detector] = [d for d in self._detectors if d.value_group is None]
+        self._grouped: list[Detector] = [d for d in self._detectors if d.value_group]
+        for d in self._detectors:
+            g = d.value_group
+            if g is not None and g not in d.pattern.groupindex:
+                raise ValueError(
+                    f"Detector {d.name!r} value_group {g!r} is not a named group in its pattern"
+                )
+            extra = d.pattern.flags & ~(re.UNICODE | _SAFE_FLAGS)
+            if extra:
+                # int() forces a stable numeric format across Python versions;
+                # IntFlag.__format__ changed between 3.10 and 3.13.
+                raise ValueError(
+                    f"Detector {d.name!r} uses regex flags "
+                    f"({int(extra):#x}) not allowed in the combined engine"
+                )
+
+        if self._main:
+            parts = [f"(?P<{d.name}>{d.pattern.pattern})" for d in self._main]
             combined_flags = _SAFE_FLAGS
-            for d in self._detectors:
-                g = d.value_group
-                if g is not None and (
-                    g not in d.pattern.groupindex or not g.startswith(f"{d.name}_")
-                ):
-                    # Group names share one namespace in the combined regex.
-                    raise ValueError(
-                        f"Detector {d.name!r} value_group {g!r} must be a named group "
-                        f"in its pattern, prefixed with {d.name + '_'!r}"
-                    )
-                extra = d.pattern.flags & ~(re.UNICODE | _SAFE_FLAGS)
-                if extra:
-                    # int() forces a stable numeric format across Python versions;
-                    # IntFlag.__format__ changed between 3.10 and 3.13.
-                    raise ValueError(
-                        f"Detector {d.name!r} uses regex flags "
-                        f"({int(extra):#x}) not allowed in the combined engine"
-                    )
             self._pattern: re.Pattern[str] = re.compile("|".join(parts), combined_flags)
         else:
             self._pattern = re.compile(r"(?!)")  # never matches
 
     def scan(self, text: str) -> list[Match]:
+        results = self._scan_main(text)
+        if self._grouped:
+            results = self._merge_grouped(text, results)
+        return results
+
+    def _strong(self, m: Match) -> bool:
+        # A match that clean() would redact.
+        return m.valid or not self._validate
+
+    def _merge_grouped(self, text: str, main: list[Match]) -> list[Match]:
+        # Main-scan matches keep their label on overlap. A redactable value_group
+        # match still wins when it covers every redactable match it overlaps with
+        # room to spare (so no part of the value is left visible), or on an
+        # identical span when prefer ranks it higher. Overlapping matches that
+        # clean() would skip anyway never block it.
+        kept = list(main)
+        for det in self._grouped:
+            g = str(det.value_group)
+            for dm in det.pattern.finditer(text):
+                value = dm.group(g)
+                if value is None:
+                    continue
+                s, e = dm.span(g)
+                cand = Match(det.name, det.token, s, e, value, det.validate(value))
+                overlap = [m for m in kept if m.start < e and s < m.end]
+                if not self._grouped_wins(cand, overlap):
+                    continue
+                kept = [m for m in kept if not any(m is o for o in overlap)]
+                kept.append(cand)
+        return sorted(kept, key=lambda m: m.start)
+
+    def _grouped_wins(self, cand: Match, overlap: list[Match]) -> bool:
+        if not overlap:
+            return True
+        if not self._strong(cand):
+            return False
+        blockers = [m for m in overlap if self._strong(m)]
+        if any(b.start < cand.start or b.end > cand.end for b in blockers):
+            return False
+        same = [b for b in blockers if (b.start, b.end) == (cand.start, cand.end)]
+        if not same:
+            return True
+        rank = self._prefer_rank
+        return bool(rank) and rank[cand.name] < rank[same[0].name]
+
+    def _scan_main(self, text: str) -> list[Match]:
         results: list[Match] = []
-        if not self._detectors:
+        if not self._main:
             return results
         pos = 0
         text_len = len(text)
@@ -92,15 +137,14 @@ class Scrubber:
             if m is None:
                 break
             start = m.start()
-            candidates: list[_Candidate] = []
-            for det in self._detectors:
+            candidates: list[tuple[Detector, int, str, bool]] = []
+            for det in self._main:
                 dm = det.pattern.match(text, start)
                 if dm is None:
                     continue
-                g = det.value_group or 0
-                value = dm.group(g)
+                value = dm.group(0)
                 valid = det.validate(value)
-                candidates.append((det, dm.end(g), value, valid, dm.start(g), dm.end()))
+                candidates.append((det, dm.end(), value, valid))
             if not candidates:  # pragma: no cover
                 # Defensive: the combined regex matched here, so at least one
                 # detector pattern must also match. Guard against infinite loop.
@@ -113,21 +157,23 @@ class Scrubber:
             best = max(candidates, key=lambda c: c[1])
             if self._prefer_rank:
                 best = self._pick_preferred(candidates, best[1])
-            det, end, value, valid, span_start, match_end = best
+            det, end, value, valid = best
             results.append(
                 Match(
                     name=det.name,
                     token=det.token,
-                    start=span_start,
+                    start=start,
                     end=end,
                     value=value,
                     valid=valid,
                 )
             )
-            pos = match_end if match_end > start else start + 1
+            pos = end if end > start else start + 1
         return results
 
-    def _pick_preferred(self, candidates: list[_Candidate], end: int) -> _Candidate:
+    def _pick_preferred(
+        self, candidates: list[tuple[Detector, int, str, bool]], end: int
+    ) -> tuple[Detector, int, str, bool]:
         # Only candidates tied on the longest end compete; min() keeps registry
         # order among equal ranks, so prefer never lets a shorter match win.
         longest = [c for c in candidates if c[1] == end]
@@ -149,28 +195,52 @@ class Scrubber:
         pos = 0
         for m in matches:
             parts.append(text[pos : m.start])
-            if tm is not None:
-                det = self._det_by_name[m.name]
-                normalized = det.normalize(m.value)
-                idx = tm.get(m.name, normalized)
-                effective = f"{m.token}_{idx}"
-            else:
-                effective = m.token
-            parts.append(self._token_format.replace("{name}", effective))
+            parts.append(self._render(m, tm))
             pos = m.end
         parts.append(text[pos:])
         return "".join(parts)
+
+    def _render(self, m: Match, tm: TokenMap | None) -> str:
+        if tm is not None:
+            det = self._det_by_name[m.name]
+            normalized = det.normalize(m.value)
+            idx = tm.get(m.name, normalized)
+            effective = f"{m.token}_{idx}"
+        else:
+            effective = m.token
+        return self._token_format.replace("{name}", effective)
+
+    def _json_secret(self, key: object, value: object) -> Match | None:
+        # Key-aware JSON: a string under a credential-named key is an assignment
+        # value as a whole, validated with the same placeholder rules.
+        det = self._det_by_name.get(_ASSIGNMENT)
+        if det is None or not isinstance(key, str) or not isinstance(value, str):
+            return None
+        if len(value) < 4 or not is_secret_key(key):
+            return None
+        m = Match(det.name, det.token, 0, len(value), value, det.validate(value))
+        return m if self._strong(m) else None
 
     def clean_json(self, obj: Any) -> Any:
         if isinstance(obj, str):
             return self.clean(obj)
         if isinstance(obj, dict):
-            return {k: self.clean_json(v) for k, v in obj.items()}
+            return {k: self._clean_json_item(k, v) for k, v in obj.items()}
         if isinstance(obj, list):
             return [self.clean_json(v) for v in obj]
         if isinstance(obj, tuple):
             return tuple(self.clean_json(v) for v in obj)
         return obj
+
+    def _clean_json_item(self, key: object, value: Any) -> Any:
+        m = self._json_secret(key, value)
+        if m is None:
+            return self.clean_json(value)
+        if self._stable_tokens:  # noqa: SIM108
+            tm = self._persistent_token_map or TokenMap()
+        else:
+            tm = None
+        return self._render(m, tm)
 
     def scan_json(self, obj: Any) -> list[Match]:
         results: list[Match] = []
@@ -186,6 +256,10 @@ class Scrubber:
             for k, v in obj.items():
                 sk = _format_key(k)
                 child = f"{path}.{sk}" if path and not sk.startswith("[") else f"{path}{sk}"
+                secret = self._json_secret(k, v)
+                if secret is not None:
+                    results.append(dataclasses.replace(secret, path=child))
+                    continue
                 self._scan_json_walk(v, child, results)
             return
         if isinstance(obj, (list, tuple)):
