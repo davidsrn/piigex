@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+from piigex.detectors.secrets._keys import is_secret_key
+
+__all__ = ["SECRET_DETECTORS", "is_secret_key"]
+
 SECRET_DETECTORS: tuple[str, ...] = (
     "secrets_anthropic_key",
     "secrets_assignment",

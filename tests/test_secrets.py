@@ -263,7 +263,7 @@ def test_assignment_span_is_value_only() -> None:
         "password = os.environ.get('DB')",
         "token = getenv('TOKEN')",
         "const apiKey = process.env.API_KEY",
-        "password = request.json(key)",
+        "password = request.json[key]",
         "password={password}",
         "PASSWORD=abc",
         "PWD=/home/user/project",
@@ -496,7 +496,7 @@ def test_url_credentials_query_at_sign_not_credentials() -> None:
             '{\\"password\\": \\"{{SECRETS_ASSIGNMENT}}\\"}',
         ),
         ('password: "ab", user: "x"', 'password: "ab", user: "x"'),
-        ('password = "unterminated\nnext"', 'password = "unterminated\nnext"'),
+        ('password = "unterminated\nnext"', 'password = "{{SECRETS_ASSIGNMENT}}\nnext"'),
     ],
 )
 def test_assignment_quoted_value_runs_to_closing_quote(text: str, expected: str) -> None:
@@ -543,7 +543,8 @@ def test_scan_json_key_aware() -> None:
     s = Scrubber(detectors=["secrets_assignment"])
     matches = s.scan_json({"db": {"password": "hunter 22", "apiKey": "abc"}})
     assert [(m.name, m.path, m.value, m.valid) for m in matches] == [
-        ("secrets_assignment", "db.password", "hunter 22", True)
+        ("secrets_assignment", "db.password", "hunter 22", True),
+        ("secrets_assignment", "db.apiKey", "abc", True),
     ]
 
 
@@ -585,3 +586,246 @@ def test_private_key_truncated_too_short_kept() -> None:
     s = Scrubber(detectors=["secrets_private_key"])
     text = "-----BEGIN RSA PRIVATE KEY-----\nMIIEow\nthat is all"
     assert s.clean(text) == text
+
+
+# ---------------------------------------------------------------------------
+# Fix round 2
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "value", ["Summer(2024)!", "Welcome(1)", "Xyz(k2!Lm9q", "Ab3[k2]Lm9q", "Welcome(1);"]
+)
+def test_assignment_passwords_with_parens_redacted(value: str) -> None:
+    s = Scrubber(detectors=["secrets_assignment"])
+    assert s.clean(f"DB_PASSWORD={value}") == "DB_PASSWORD={{SECRETS_ASSIGNMENT}}"
+    assert s.clean(f'DB_PASSWORD="{value}"') == 'DB_PASSWORD="{{SECRETS_ASSIGNMENT}}"'
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "password = get_password()",
+        "password = get_password();",
+        'password = os.getenv("X")',
+        'password = os.environ["X"]',
+        "password = request.json[key]",
+        "password = process.env.X",
+        "password = config.password",
+        "password = settings.DB_PASSWORD,",
+    ],
+)
+def test_assignment_code_shapes_skipped(text: str) -> None:
+    assert Scrubber(detectors=["secrets_assignment"]).clean(text) == text
+
+
+@pytest.mark.parametrize(
+    "value", ["Summer(2024)!", "get_password()", "os.environ['X']", "abc", "a b c", "12"]
+)
+def test_json_credential_key_redacts_any_real_value(value: str) -> None:
+    s = Scrubber(detectors=["secrets_assignment"])
+    assert s.clean_json({"password": value}) == {"password": "{{SECRETS_ASSIGNMENT}}"}
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "${DB_PASS}",
+        "{{SECRETS_ASSIGNMENT}}",
+        "<password>",
+        "%(password)s",
+        "$DB_PASS",
+        "",
+        "  ",
+        "***",
+        "xxxx",
+        "XXXX-XXXX",
+        "changeme",
+        "null",
+    ],
+)
+def test_json_credential_key_keeps_pure_placeholders(value: str) -> None:
+    s = Scrubber(detectors=["secrets_assignment"])
+    assert s.clean_json({"password": value}) == {"password": value}
+
+
+def test_partial_overlap_leaves_no_value_chars() -> None:
+    s = Scrubber(detectors=["secrets_assignment", "intl_credit_card"])
+    out = s.clean("password=Secr3t4242 4242 4242 4242")
+    assert out == "password={{SECRETS_ASSIGNMENT}}{{CREDIT_CARD}}"
+    assert "Secr3t" not in out
+
+
+def test_long_values_and_keys() -> None:
+    s = Scrubber(detectors=["secrets_assignment"])
+    v4096 = "a1" * 2048
+    assert s.clean(f"DB_PASSWORD={v4096}") == "DB_PASSWORD={{SECRETS_ASSIGNMENT}}"
+    assert s.clean(f'DB_PASSWORD="{v4096}"') == 'DB_PASSWORD="{{SECRETS_ASSIGNMENT}}"'
+    too_long = "a1" * 2049  # documented limit: values over 4096 characters are not matched
+    assert s.clean(f"DB_PASSWORD={too_long}") == f"DB_PASSWORD={too_long}"
+    key = "A" * 120 + "_PASSWORD"
+    assert s.clean(f"{key}=hunter22") == f"{key}={{{{SECRETS_ASSIGNMENT}}}}"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "secretary: Jane Smith",
+        "secretariat=abcdef12",
+        "token_count: 4096",
+        "tokenCount=12345",
+        "TOKEN_LIMIT=10000",
+        "password_max_length: 128",
+        "auth_type: basic123",
+        "token_ttl=3600000",
+        "TOKEN_EXPIRES=2026-01-01",
+        "SECRET_URL=https://example.com/a",
+        "spinner=loading1",
+        "pinned: always",
+    ],
+)
+def test_assignment_non_secret_keys_ignored(text: str) -> None:
+    assert Scrubber(detectors=["secrets_assignment"]).clean(text) == text
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "token_id",
+        "aws_secret_key_id",
+        "PIN",
+        "card_pin",
+        "pinCode",
+        "passwords",
+        "DBPass",
+        "password2",
+        "accessToken",
+        "Authorization",
+        "client_secrets",
+    ],
+)
+def test_assignment_secret_keys_still_matched(key: str) -> None:
+    s = Scrubber(detectors=["secrets_assignment"])
+    assert s.clean(f"{key}=hunter22") == f"{key}={{{{SECRETS_ASSIGNMENT}}}}"
+    assert is_secret_key(key)
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "secretary",
+        "secretariat",
+        "token_count",
+        "tokenCount",
+        "TOKEN_LIMIT",
+        "auth_type",
+        "token_ttl",
+        "SECRET_URL",
+        "spinner",
+        "max_tokens",
+        "passport",
+        "author",
+    ],
+)
+def test_is_secret_key_rejects_non_secret_keys(key: str) -> None:
+    assert not is_secret_key(key)
+
+
+def test_url_credentials_still_found_under_url_key() -> None:
+    s = Scrubber(detectors=list(SECRET_DETECTORS))
+    out = s.clean("SECRET_URL=postgres://app:hunter2@db/x")
+    assert out == "SECRET_URL=postgres://{{SECRETS_URL_CREDENTIALS}}@db/x"
+
+
+def test_json_lists_and_numbers_under_credential_key() -> None:
+    s = Scrubber(detectors=["secrets_assignment"])
+    obj = {
+        "passwords": ["hunter22", "abc12345", "${X}", {"note": "hi"}],
+        "pin": 1234,
+        "card_pin": -98765,
+        "short_pin": 123,
+        "pin_enabled": True,
+        "max_tokens": 4096,
+        "secret_ratio": 1.5,
+    }
+    assert s.clean_json(obj) == {
+        "passwords": ["{{SECRETS_ASSIGNMENT}}", "{{SECRETS_ASSIGNMENT}}", "${X}", {"note": "hi"}],
+        "pin": "{{SECRETS_ASSIGNMENT}}",
+        "card_pin": "{{SECRETS_ASSIGNMENT}}",
+        "short_pin": 123,
+        "pin_enabled": True,
+        "max_tokens": 4096,
+        "secret_ratio": 1.5,
+    }
+    assert s.clean_json({"tokens_list": ("a", "b")}) == {"tokens_list": ("a", "b")}
+    assert s.clean_json({"secrets": ("hunter22",)}) == {"secrets": ("{{SECRETS_ASSIGNMENT}}",)}
+
+
+def test_scan_json_lists_and_numbers() -> None:
+    s = Scrubber(detectors=["secrets_assignment"])
+    matches = s.scan_json({"passwords": ["hunter22", "${X}"], "pin": 4321})
+    assert [(m.path, m.value) for m in matches] == [("passwords[0]", "hunter22"), ("pin", "4321")]
+
+
+def test_numbers_untouched_without_assignment_detector() -> None:
+    assert Scrubber().clean_json({"pin": 1234}) == {"pin": 1234}
+
+
+def test_presets_exports_is_secret_key() -> None:
+    import piigex.presets as presets
+
+    assert presets.is_secret_key is is_secret_key
+    assert "is_secret_key" in presets.__all__
+
+
+def test_nested_assignment_in_rejected_value() -> None:
+    s = Scrubber(detectors=["secrets_assignment"])
+    text = 'TOKEN="{password=hunter22}"'
+    assert s.clean(text) == 'TOKEN="{password={{SECRETS_ASSIGNMENT}}"'
+    assert [(m.value, m.valid) for m in s.scan(text)] == [("hunter22}", True)]
+
+
+def test_trailing_backslash_kept_out_of_value() -> None:
+    s = Scrubber(detectors=["secrets_assignment"])
+    assert s.clean("password=hunter22\\") == "password={{SECRETS_ASSIGNMENT}}\\"
+
+
+def test_unterminated_quote_runs_to_end_of_line() -> None:
+    s = Scrubber(detectors=["secrets_assignment"])
+    assert s.clean('password = "hunter 22') == 'password = "{{SECRETS_ASSIGNMENT}}'
+    assert s.clean("password = 'hunter 22\r\nx") == "password = '{{SECRETS_ASSIGNMENT}}\r\nx"
+
+
+# ---------------------------------------------------------------------------
+# Engine performance regression (value_group merge must stay near-linear)
+# ---------------------------------------------------------------------------
+
+PERF_LOG = "".join(
+    f"user{i}@example.com 10.0.{i % 256}.{i // 256 % 256} DB_PASSWORD=hunter{i}\n"
+    for i in range(3700)
+)
+
+
+def _timed(s: Scrubber, text: str) -> float:
+    t0 = time.perf_counter()
+    s.clean(text)
+    return time.perf_counter() - t0
+
+
+def test_perf_log_with_many_assignments() -> None:
+    assert len(PERF_LOG) > 200_000
+    assert _timed(Scrubber(detectors=["secrets_assignment"]), PERF_LOG) < 3.0
+    names = [d.name for d in get_detectors()] + list(SECRET_DETECTORS)
+    base = _timed(Scrubber(), PERF_LOG)
+    full = _timed(Scrubber(detectors=names), PERF_LOG)
+    assert full < 3 * base + 1.0
+
+
+def test_perf_repeated_secret_keys() -> None:
+    s = Scrubber(detectors=list(SECRET_DETECTORS))
+    assert _timed(s, "secret: " * 20000) < 3.0
+
+
+def test_nested_value_inside_redacted_value_without_validation() -> None:
+    s = Scrubber(detectors=["secrets_assignment"], validate=False)
+    assert s.clean('TOKEN="{password=hunter22}"') == 'TOKEN="{{SECRETS_ASSIGNMENT}}"'
