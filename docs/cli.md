@@ -24,6 +24,7 @@ echo "DNI 12345678Z and IBAN GB29NWBK60161331926819" | piigex scrub
 | `--detectors NAME[,NAME...]` | run only the named detectors (overrides defaults) |
 | `--exclude NAME[,NAME...]` | drop named detectors from the active set |
 | `--regions CODE[,CODE...]` | restrict the default set to these ISO-2 region codes (e.g. `es,intl`) |
+| `--prefer CODE_OR_NAME[,...]` | break equal-length label ties in favour of these regions or detectors (e.g. `us,gb`) |
 | `--min-feasibility {high,medium,low}` | drop default detectors weaker than this tier (default: `medium`) |
 | `--no-validate` | skip checksum validation; redact every shape-level match |
 | `--stable-tokens` | replace repeated values with `{{TOKEN_1}}`, `{{TOKEN_2}}`, ... (per stdin) |
@@ -70,7 +71,7 @@ echo "Email: alice@example.com" | piigex scan
 ### Options
 
 `scan` accepts the same filtering flags as `scrub`: `--detectors`,
-`--exclude`, `--regions`, `--min-feasibility`, `--no-validate`, `--json`. The
+`--exclude`, `--regions`, `--prefer`, `--min-feasibility`, `--no-validate`, `--json`. The
 output is a JSON array of matches.
 
 With `--json`, the input is parsed as JSON, the structure is walked, and the

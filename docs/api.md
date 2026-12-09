@@ -37,6 +37,7 @@ Scrubber(
     stable_tokens: bool = False,
     token_format: str = "{{{name}}}",
     token_map: TokenMap | None = None,
+    prefer: list[str] | None = None,
 )
 ```
 
@@ -49,6 +50,35 @@ Scrubber(
 | `exclude=["intl_email", "intl_ipv4"]` | remove names from whichever set is selected |
 | `regions=["es", "intl"]` | restrict the default set to these ISO-2 region codes (no effect when `detectors=` is explicit) |
 | `min_feasibility="high"` | drop any default detector with feasibility weaker than `high` (no effect when `detectors=` is explicit) |
+
+### Label collisions
+
+Some identifiers share a shape and a checksum. A 10-digit US NPI such as
+`1234567893` also passes the Bulgarian `bg_pnf` check, and the RTN
+`011000015` also passes the French `fr_siren` check. The value is redacted
+either way. Only the token label can be wrong.
+
+When two valid candidates cover the same span, the engine picks the detector
+whose name sorts first. That is why a default `Scrubber()` labels the NPI
+above as `bg_pnf`. There are two fixes:
+
+- `regions=["us"]` drops the other regions from the active set, so they never
+  compete.
+- `prefer=["us"]` keeps every detector active and only changes who wins a tie.
+
+`prefer` takes region codes and detector names, in priority order. A detector
+ranks at the first entry that equals its name or its region. Lower ranks win,
+and equal ranks fall back to alphabetical order. Unknown entries are ignored.
+
+```python
+Scrubber(prefer=["us"]).scan("1234567893")[0].name            # "us_npi"
+Scrubber(prefer=["bg_pnf", "us"]).scan("1234567893")[0].name  # "bg_pnf"
+```
+
+`prefer` never enables or disables a detector, and it never lets a shorter
+match beat a longer one. It applies after the validity filter, so with
+`validate=True` a valid candidate still beats an invalid one. `prefer=None`
+and `prefer=[]` behave the same as leaving it out.
 
 ### Validation
 

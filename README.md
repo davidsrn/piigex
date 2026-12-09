@@ -152,6 +152,7 @@ s = Scrubber(
     detectors=None,            # None = default set; or ["es_dni", "intl_iban"]
     exclude=None,              # detector names to exclude from the default set
     regions=None,              # ["es", "intl"]: None = all regions
+    prefer=None,               # ["us", "gb"]: break same-length label ties
     min_feasibility="medium",  # "high" | "medium" | "low"
     validate=True,             # False = shape-only, skip checksum
     stable_tokens=False,       # True → same value → same numbered token per call

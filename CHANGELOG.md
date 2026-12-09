@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `Scrubber(prefer=[...])` and `--prefer` on the CLI. Each entry is a region
+  code or a detector name, in priority order. It only breaks ties between
+  candidates of the same length, so `Scrubber(prefer=["us"])` labels
+  `1234567893` as `us_npi` instead of `bg_pnf`. It never enables a detector
+  and never lets a shorter match win. Unknown entries are ignored, and the
+  default `None` keeps the alphabetical tie-break.
 - **UK region** with four Tier-1 detectors, all default-on with `feasibility="high"`:
   - `gb_nhs`: NHS Number. Uses `stdnum.gb.nhs`. Weighted mod-11 checksum:
     weights (10, 9, 8, 7, 6, 5, 4, 3, 2) over the first 9 digits; check digit
