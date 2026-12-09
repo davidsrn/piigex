@@ -67,23 +67,31 @@ counted in the report.
 - Input is read as UTF-8, with or without a byte order mark. UTF-16 and UTF-32 are read
   when the file starts with their byte order mark (Windows PowerShell 5 writes UTF-16
   this way). The output is written in the same encoding, with the same mark.
-- A file that is not valid UTF-8, has no UTF-8 multi-byte character anywhere and
-  decodes cleanly as Windows-1252 is read as Windows-1252 (common for older Windows
-  logs). The note "input read as Windows-1252" is printed and the output is written
-  as Windows-1252.
-- Otherwise, bytes that are not valid UTF-8 (a mostly UTF-8 file with a few stray
-  bytes) are kept unchanged in the output, and the rest of the file is still scanned.
-  A name or value that contains such a byte is not matched, so the report and stderr
-  carry a note with the number of bytes. Converting such a file to UTF-8 first gives
-  the best result.
+- A file that is not valid UTF-8 is scored. When it decodes cleanly as Windows-1252
+  and has more bytes that are invalid in UTF-8 than valid UTF-8 multi-byte characters
+  (a leading UTF-8 byte order mark does not count), it is read as Windows-1252, which
+  is common for older Windows logs. A few valid-looking pairs such as "É" before a
+  no-break space or a curly quote do not change that. The note "input read as
+  Windows-1252" is printed and the output is written as Windows-1252, after the byte
+  order mark if there was one.
+- Otherwise the file is treated as mixed: mostly UTF-8 with some stray bytes. The
+  stray bytes are kept unchanged in the output, the rest is scanned as UTF-8, and a
+  note gives the number of bytes. The audit then fails closed: it reads every value
+  and key that holds stray bytes as Windows-1252 and looks for names (including
+  `--name` values and names found in that reading), accounts, hosts and identifiers.
+  Any match that touches a stray byte is an audit failure of kind `stray_bytes`. The
+  CLI then exits 1, writes nothing and asks you to convert the file to UTF-8;
+  `--no-strict` writes the output anyway with a warning. Stray bytes that hold
+  nothing sensitive pass.
 - When the input was not plain UTF-8, the map records it in `source_encoding`
-  (`cp1252`, `utf-8+surrogateescape` for the stray-byte case, or `utf-16-le`,
-  `utf-16-be`, `utf-32-le`, `utf-32-be`). `piigex restore` then reads and writes the
+  (`cp1252`, `utf-8+surrogateescape` for the mixed case, or `utf-16-le`,
+  `utf-16-be`, `utf-32-le`, `utf-32-be`), and `report["encoding"]` has the same value. `piigex restore` then reads and writes the
   reply in exactly that encoding, so restoring the redacted file gives back the
   original bytes when every token stands for one written form. A reply that is
   clearly in another encoding (it does not decode in the recorded one, its byte order
-  mark differs, or it is UTF-8 with multi-byte characters while the map says
-  Windows-1252) is detected as usual, with a note. When a restored value has a
+  mark differs, or it is UTF-8 with characters such as "é" or "¿" that Windows-1252
+  text does not produce while the map says Windows-1252) is detected as usual, with a
+  note. When a restored value has a
   character that Windows-1252 lacks, the output is written as UTF-8 with a note. The
   Python `restore()` works on text and ignores this key.
 - Input that contains NUL characters is refused with exit status 2 and nothing is
@@ -203,8 +211,8 @@ Exit status: `0` on success, `1` when the strict audit fails, `2` for bad argume
 unreadable input, malformed JSON in forced `--format json` mode, or a refused path.
 `transcript` refuses when `OUT` or `MAP` is the same file as `IN`, or `MAP` is the same
 file as `OUT`. `restore` refuses when `OUT` is the same file as `IN` or `MAP`. Output
-and map files are written to a temporary file first and then moved into place, so a
-failed run never leaves half a file.
+and map are written to temporary files first and renamed into place only when both
+were written, so a failed run never leaves half a file, or a map without its output.
 
 ## Privacy notes
 

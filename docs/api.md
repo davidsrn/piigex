@@ -255,6 +255,7 @@ result.report      # counts, audit failures and warnings, notes
 result.data        # redact_json only: the redacted Python object
 result.encoding    # redact_file and redact_bytes: the input encoding, for writing back
 result.map_json()  # the map serialized as the CLI writes it
+result.to_bytes()  # the output encoded like the input (cp1252, UTF-16, stray bytes kept)
 
 text = restore("Thanks {{PERSON_1}}", result.token_map)
 text.restored, text.unknown  # how many tokens were replaced and left alone
