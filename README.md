@@ -65,13 +65,16 @@ cat payload.json | piigex scan  --json    # match list with "path" field
 
 ## Coverage
 
-91 detectors across 28 regions. 73 are on by default. The other 18
-(phone numbers and low-risk shape-only IDs) are off, since they produce more false
-positives. Turn them on by name with `detectors=[...]`.
+102 detectors across 33 regions. 81 are on by default. The other 21
+(phone numbers, low-risk shape-only IDs and bare digit IDs with a weak check digit)
+are off, since they produce more false positives. Turn them on by name with
+`detectors=[...]`.
 
 | Region | Default-on detectors |
 |--------|---------------------|
 | CA | `ca_sin` |
+| AU | `au_abn` |
+| NZ | `nz_ird` |
 | ES | `es_dni`, `es_nie`, `es_cif`, `es_nss`, `es_ccc`, `es_referencia_catastral` |
 | IT | `it_codice_fiscale`, `it_partita_iva` |
 | FR | `fr_nir`, `fr_nif`, `fr_siren`, `fr_siret`, `fr_tva` |
@@ -97,6 +100,9 @@ positives. Turn them on by name with `detectors=[...]`.
 | SK | `sk_rc` |
 | SI | `si_emso`, `si_maticna` |
 | SE | `se_personnummer`, `se_orgnr` |
+| CH | `ch_ahv`, `ch_uid`, `ch_vat` |
+| NO | `no_fodselsnummer`, `no_mva` |
+| IS | `is_kennitala` |
 | US | `us_ssn`, `us_ein`, `us_itin`, `us_atin`, `us_ptin`, `us_rtn`, `us_npi`, `us_dea`, `us_mbi` |
 | intl | `intl_iban`, `intl_eu_vat`, `intl_bic`, `intl_credit_card`, `intl_email`, `intl_ipv4`, `intl_ipv6`, `intl_mac` |
 
@@ -125,7 +131,7 @@ adds a further 560 MB.
 
 | Library | Approach | Net install size | Structured IDs | Requires ML |
 |---------|----------|------------------|----------------|-------------|
-| **piigex** | regex + checksum | **~6 MB** | 90 (72 default + 18 opt-in) | No |
+| **piigex** | regex + checksum | **~6 MB** | 102 (81 default + 21 opt-in) | No |
 | commonregex | regex only | ~6 KB | None | No |
 | piiregex | regex only | ~4 KB | None | No |
 | scrubadub | regex + optional NLP | ~335 MB | Limited (IBAN only) | Optional |

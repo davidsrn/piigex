@@ -1,6 +1,6 @@
 # Coverage
 
-piigex has 91 detectors across 28 regions. 73 of them are on by default. The other 18 are opt-in: phone numbers and shape-only identifiers, kept off because they produce more false positives.
+piigex has 102 detectors across 33 regions. 81 of them are on by default. The other 21 are opt-in: phone numbers, shape-only identifiers and bare digit IDs with a weak check digit, kept off because they produce more false positives.
 
 Each detector pairs a pre-compiled regex with a checksum validator. Validators delegate to `python-stdnum` where possible and are hand-rolled otherwise. With `validate=True` (the default), only checksum-valid matches are redacted.
 
@@ -15,9 +15,11 @@ Each detector pairs a pre-compiled regex with a checksum validator. Validators d
 | Region | Detectors | Default-on | Opt-in |
 |---|---|---|---|
 | Austria (`at`) | 1 | 1 | 0 |
+| Australia (`au`) | 3 | 1 | 2 |
 | Belgium (`be`) | 6 | 4 | 2 |
 | Bulgaria (`bg`) | 2 | 2 | 0 |
 | Canada (`ca`) | 3 | 1 | 2 |
+| Switzerland (`ch`) | 3 | 3 | 0 |
 | Czech Republic (`cz`) | 2 | 2 | 0 |
 | Germany (`de`) | 4 | 3 | 1 |
 | Denmark (`dk`) | 2 | 2 | 0 |
@@ -31,10 +33,13 @@ Each detector pairs a pre-compiled regex with a checksum validator. Validators d
 | Hungary (`hu`) | 1 | 1 | 0 |
 | Ireland (`ie`) | 1 | 1 | 0 |
 | International (`intl`) | 9 | 8 | 1 |
+| Iceland (`is`) | 1 | 1 | 0 |
 | Italy (`it`) | 3 | 2 | 1 |
 | Lithuania (`lt`) | 1 | 1 | 0 |
 | Latvia (`lv`) | 1 | 1 | 0 |
 | Netherlands (`nl`) | 4 | 2 | 2 |
+| Norway (`no`) | 3 | 2 | 1 |
+| New Zealand (`nz`) | 1 | 1 | 0 |
 | Poland (`pl`) | 3 | 3 | 0 |
 | Portugal (`pt`) | 5 | 3 | 2 |
 | Romania (`ro`) | 2 | 2 | 0 |
@@ -65,6 +70,14 @@ Each detector pairs a pre-compiled regex with a checksum validator. Validators d
 |---|---|---|---|
 | `at_vnr` | `{{AT_VNR}}` | high | on |
 
+### Australia (`au`)
+
+| Detector name | Token | Feasibility | Default |
+|---|---|---|---|
+| `au_abn` | `{{AU_ABN}}` | high | on |
+| `au_acn` | `{{AU_ACN}}` | medium | off |
+| `au_tfn` | `{{AU_TFN}}` | medium | off |
+
 ### Belgium (`be`)
 
 | Detector name | Token | Feasibility | Default |
@@ -90,6 +103,14 @@ Each detector pairs a pre-compiled regex with a checksum validator. Validators d
 | `ca_bc_phn` | `{{CA_BC_PHN}}` | medium | off |
 | `ca_bn` | `{{CA_BN}}` | medium | off |
 | `ca_sin` | `{{CA_SIN}}` | high | on |
+
+### Switzerland (`ch`)
+
+| Detector name | Token | Feasibility | Default |
+|---|---|---|---|
+| `ch_ahv` | `{{CH_AHV}}` | high | on |
+| `ch_uid` | `{{CH_UID}}` | high | on |
+| `ch_vat` | `{{CH_VAT}}` | high | on |
 
 ### Czech Republic (`cz`)
 
@@ -186,6 +207,12 @@ Each detector pairs a pre-compiled regex with a checksum validator. Validators d
 |---|---|---|---|
 | `ie_pps` | `{{IE_PPS}}` | high | on |
 
+### Iceland (`is`)
+
+| Detector name | Token | Feasibility | Default |
+|---|---|---|---|
+| `is_kennitala` | `{{IS_KENNITALA}}` | high | on |
+
 ### Italy (`it`)
 
 | Detector name | Token | Feasibility | Default |
@@ -214,6 +241,20 @@ Each detector pairs a pre-compiled regex with a checksum validator. Validators d
 | `nl_btw` | `{{NL_BTW}}` | high | on |
 | `nl_passport` | `{{NL_PASSPORT}}` | medium | off |
 | `nl_phone` | `{{NL_PHONE}}` | medium | off |
+
+### Norway (`no`)
+
+| Detector name | Token | Feasibility | Default |
+|---|---|---|---|
+| `no_fodselsnummer` | `{{NO_FODSELSNUMMER}}` | high | on |
+| `no_mva` | `{{NO_MVA}}` | high | on |
+| `no_orgnr` | `{{NO_ORGNR}}` | medium | off |
+
+### New Zealand (`nz`)
+
+| Detector name | Token | Feasibility | Default |
+|---|---|---|---|
+| `nz_ird` | `{{NZ_IRD}}` | high | on |
 
 ### Poland (`pl`)
 
@@ -287,6 +328,10 @@ Each detector pairs a pre-compiled regex with a checksum validator. Validators d
 ## Region notes
 
 **Austria (`at`)**: Austrian VAT ID (UID) and Firmenbuchnummer are not currently implemented; contributions welcome.
+
+**Australia (`au`)**: `au_tfn` and `au_acn` are opt-in. Both are bare 9-digit numbers with a weak check digit, and that shape is shared with `us_ssn`, `fr_siren`, `nl_bsn` and others. `au_abn` matches only the spaced `NN NNN NNN NNN` form.
+
+**Iceland (`is`)**: The detector package lives in `piigex/detectors/is_` because `is` is a Python keyword. Individual kennitalas share the `DDMMYY-NNNN` shape with Danish CPR numbers, and `dk_cpr` wins the alphabetical tie-break. The value is still redacted. Pass `prefer=["is"]` to get the `IS_KENNITALA` label.
 
 ## Notes on opt-in detectors
 

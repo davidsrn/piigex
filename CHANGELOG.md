@@ -63,6 +63,63 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     tie-break relabel Polish PESELs as `lv_pk`, so it is left out. Numbers that
     start above 3 belong to legal entities and stay with `intl_eu_vat`.
 - `scripts/gen_coverage.py` now recognizes `lv` as Latvia.
+- **Switzerland region** (`ch`) with three default-on detectors, all
+  `feasibility="high"`:
+  - `ch_ahv`: AHV/AVS social security number. Uses `stdnum.ch.ssn`. Thirteen
+    digits starting with `756` and an EAN-13 check digit, in the dotted
+    `756.NNNN.NNNN.NN` or compact form. The fixed prefix keeps the compact form
+    apart from `ro_cnp` and `si_emso`.
+  - `ch_uid`: business identifier (UID). Uses `stdnum.ch.uid`. Requires the `CHE`
+    prefix, as in `CHE-123.456.789`, with a mod-11 check digit. The bare 9-digit
+    form is not matched because it would compete with `fr_siren` and `us_ssn`.
+  - `ch_vat`: VAT number. Uses `stdnum.ch.vat`. The UID followed by `MWST`, `TVA`,
+    `IVA` or `TPV`. It is a separate detector so the suffixed form gets its own
+    label; being longer, it wins over `ch_uid` on the same text.
+- **Norway region** (`no`) with three detectors:
+  - `no_fodselsnummer`: national identity number. Uses `stdnum.no.fodselsnummer`.
+    Eleven digits with two mod-11 check digits and a birth date, including D- and
+    H-numbers. Matches compact, `DDMMYY NNNNN` and `DDMMYY-NNNNN` forms.
+    Default-on, `feasibility="high"`. `no` sorts before `pl` and `pt`, so the
+    rare PESEL or NISS that also passes both checks is now labelled
+    `no_fodselsnummer`. That was about 0.1% of random valid samples of each,
+    and the value is still redacted.
+  - `no_mva`: VAT number. Uses `stdnum.no.mva`. An organisation number starting
+    with 8 or 9 plus the mandatory `MVA` suffix, with an optional `NO` prefix.
+    Default-on, `feasibility="high"`.
+  - `no_orgnr`: organisation number. Uses `stdnum.no.orgnr`. Nine digits starting
+    with 8 or 9, compact or spaced as `NNN NNN NNN`. A mod-11 check on a bare
+    9-digit number is too weak to share the default set with `us_ssn`,
+    `fr_siren` and `nl_bsn`, so it is opt-in with `feasibility="medium"`.
+- **Iceland region** (`is`) with one default-on detector:
+  - `is_kennitala`: personal and organisation identity code. Uses
+    `stdnum.is_.kennitala`. Only the hyphenated `DDMMYY-NNNN` form is matched;
+    the validator checks the date (day plus 40 for organisations), the mod-11
+    check digit and the century digit (9 or 0). The bare 10-digit form would
+    compete with `pl_nip` and `us_npi`. Individual kennitalas also pass
+    `dk_cpr`, which wins the tie-break; pass `prefer=["is"]` for the Icelandic
+    label. About 0.1% of random valid Swedish numbers in the same shape move
+    from `se_orgnr` to `is_kennitala`. The package directory is `is_` because
+    `is` is a Python keyword; the region code stays `is`. `feasibility="high"`.
+- **Australia region** (`au`) with three detectors:
+  - `au_abn`: Australian Business Number. Uses `stdnum.au.abn`. Matches only the
+    spaced `NN NNN NNN NNN` form, with a mod-89 check. The compact 11-digit form
+    is left out: `au` sorts first, so matching it would relabel Belgian, Croatian
+    and Polish numbers that happen to pass. Default-on, `feasibility="high"`.
+  - `au_tfn`: Tax File Number. Uses `stdnum.au.tfn`. Eight or nine digits with a
+    weighted mod-11 check. Opt-in, `feasibility="medium"`: about half of all
+    valid TFNs also pass an existing default detector such as `us_ssn`.
+  - `au_acn`: Australian Company Number. Uses `stdnum.au.acn`. Nine digits with a
+    mod-10 check. Opt-in, `feasibility="medium"`, for the same reason as
+    `au_tfn`.
+- **New Zealand region** (`nz`) with one default-on detector:
+  - `nz_ird`: IRD number. Uses `stdnum.nz.ird`. Eight or nine digits with a
+    two-pass mod-11 check, in the range 10,000,001 to 149,999,999. Only the
+    hyphenated `NN-NNN-NNN` and `NNN-NNN-NNN` forms are matched. The bare form
+    would compete with `dk_cvr`, `fr_siren` and `us_ssn`. `feasibility="high"`.
+- Liechtenstein (`li`) is not covered. `stdnum.li.peid` accepts any 4 to 12
+  digits with no check digit, which cannot be told apart from other numbers.
+  Iceland's VAT number (`stdnum.is_.vsk`) is skipped for the same reason.
+- `scripts/gen_coverage.py` now recognizes `au`, `ch`, `is`, `no` and `nz`.
 - `TokenMap` is now exported from the top-level `piigex` package.
 
 ### Fixed
