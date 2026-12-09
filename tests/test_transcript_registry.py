@@ -1291,3 +1291,23 @@ def test_strong_intro_run_on_keeps_surname_alias() -> None:
     run = Run(reg)
     assert run("Ana Ruiz said, Ruiz agreed") == "{{PERSON_1}} said, {{PERSON_1}} agreed"
     assert run("Bob said") == "Bob said"
+
+
+@pytest.mark.parametrize(
+    ("intro", "full", "prose"),
+    [
+        ("my name is Julio Ruiz", "Julio Ruiz", "en julio y en Julio"),
+        ("me llamo Domingo Gil", "Domingo Gil", "el domingo y el Domingo"),
+        ("me llamo Germán Ruiz", "Germán Ruiz", "in german and German"),
+    ],
+)
+def test_calendar_first_word_registers_without_single_alias(
+    intro: str, full: str, prose: str
+) -> None:
+    reg = build([intro])
+    assert person_names(reg) == [full]
+    run = Run(reg)
+    assert run(f"{full} said") == "{{PERSON_1}} said"
+    assert run(f"{full.split()[-1]} said") == "{{PERSON_1}} said"
+    assert run(prose) == prose
+    assert run(intro).endswith("{{PERSON_1}}")

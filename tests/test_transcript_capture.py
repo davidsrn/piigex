@@ -944,7 +944,7 @@ def test_contractions_are_not_name_words(text: str, expected: list[str]) -> None
         ("my name is Ana Pro", ["Ana Pro"]),
         ("my name is Ana Ruiz Status", ["Ana Ruiz"]),
         ("my name is Ana Ruiz Notes", ["Ana Ruiz"]),
-        ("my name is Monday Ruiz", []),
+        ("my name is Monday Ruiz", ["Monday Ruiz"]),
     ],
 )
 def test_label_words_and_trailing_hard_stops_cut_an_intro(text: str, expected: list[str]) -> None:
@@ -1059,4 +1059,31 @@ def test_coloured_and_title_prompts_are_captured(line: str) -> None:
     ],
 )
 def test_name_starter_after_two_name_words_ends_intro(text: str, expected: list[str]) -> None:
+    assert names(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("my name is Julio Ruiz", ["Julio Ruiz"]),
+        ("me llamo Domingo Gil", ["Domingo Gil"]),
+        ("me llamo Germán Ruiz", ["Germán Ruiz"]),
+        ("je m'appelle Julio Ruiz.", ["Julio Ruiz"]),
+        ("ich heiße Domingo Gil", ["Domingo Gil"]),
+        ("mi chiamo Domingo Gil", ["Domingo Gil"]),
+        ("meu nome é Julio Ruiz", ["Julio Ruiz"]),
+        ("mijn naam is Julio Ruiz", ["Julio Ruiz"]),
+        ("call me Julio Ruiz", ["Julio Ruiz"]),
+        ("my name is Julio Ruiz Can Bob join", ["Julio Ruiz"]),
+        ("my name is Julio Ruiz Monday", ["Julio Ruiz"]),
+        ("my name is Domingo", []),
+        ("my name is Monday Morning", []),
+        ("my name is Julio Can Park", []),
+        ("my name is Claude Ruiz", []),
+        ("I'm Julio Ruiz", []),
+        ("Soy Domingo Gil", []),
+        ("Hi Julio Ruiz,", []),
+    ],
+)
+def test_calendar_first_word_in_strong_intro(text: str, expected: list[str]) -> None:
     assert names(text) == expected

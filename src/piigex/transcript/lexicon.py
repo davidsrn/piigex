@@ -601,6 +601,7 @@ _STOP_KEYS = frozenset(key(w) for w in STOPLIST)
 _HARD_STOP_KEYS = frozenset(
     key(w) for w in ROLE_WORDS | ADDRESSEES | WEEKDAYS | MONTHS | NATIONALITIES
 )
+_CALENDAR_KEYS = frozenset(key(w) for w in WEEKDAYS | MONTHS | NATIONALITIES)
 _LABEL_STOP_KEYS = frozenset(key(w) for w in LABEL_STOPLIST)
 _MAILBOX_STOP_KEYS = frozenset(key(w) for w in MAILBOX_STOPLIST)
 
@@ -642,6 +643,10 @@ def is_stop(word: str) -> bool:
 
 def is_hard_stop(word: str) -> bool:
     return key(word) in _HARD_STOP_KEYS
+
+
+def is_calendar(word: str) -> bool:
+    return key(word) in _CALENDAR_KEYS
 
 
 def is_label_stop(word: str) -> bool:

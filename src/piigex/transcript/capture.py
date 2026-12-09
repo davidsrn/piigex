@@ -309,14 +309,35 @@ def parse_name(
     return ParsedName(tuple(used), tuple(words), end, tuple(cuts), tuple(ends))
 
 
+def _uncommon_name(word: str) -> bool:
+    return not (
+        lx.is_common_like(word)
+        or lx.is_stop(word)
+        or lx.is_hard_stop(word)
+        or lx.key(word) in _SENTENCE_STARTERS
+    )
+
+
+def _calendar_first(words: Sequence[str]) -> bool:
+    return len(words) >= 2 and lx.is_calendar(words[0]) and _uncommon_name(words[1])
+
+
 def acceptable(
-    words: Sequence[str], *, lexicon: bool, plurals: bool = False, max_words: int = 4
+    words: Sequence[str],
+    *,
+    lexicon: bool,
+    plurals: bool = False,
+    max_words: int = 4,
+    hard_first: bool = False,
 ) -> bool:
     if not 1 <= len(words) <= max_words:
         return False
-    if lx.is_stop(words[0]) or lx.is_stop(" ".join(words)):
+    skip_first = hard_first and _calendar_first(words)
+    if (not skip_first and lx.is_stop(words[0])) or lx.is_stop(" ".join(words)):
         return False
-    if any(lx.is_hard_stop(w) for w in (words if lexicon else words[:1])):
+    if not skip_first and lx.is_hard_stop(words[0]):
+        return False
+    if lexicon and any(lx.is_hard_stop(w) for w in words[1:]):
         return False
     common = lx.is_common_like if plurals else lx.is_common
     return not (lexicon and any(common(w) for w in words))
@@ -681,10 +702,11 @@ def _add_name(
     lexicon: bool,
     min_words: int = 1,
     max_words: int = 4,
+    hard_first: bool = False,
 ) -> bool:
     if parsed is None or not min_words <= len(parsed.words) <= max_words:
         return False
-    if not acceptable(parsed.words, lexicon=lexicon, max_words=max_words):
+    if not acceptable(parsed.words, lexicon=lexicon, max_words=max_words, hard_first=hard_first):
         return False
     out.append(NameCandidate(parsed.tokens, parsed.words, strength, order, rule))
     return True
@@ -700,6 +722,7 @@ def _add_longest(
     lexicon: bool,
     min_words: int,
     max_words: int,
+    hard_first: bool = False,
 ) -> None:
     if parsed is None:
         return
@@ -711,7 +734,15 @@ def _add_longest(
         if _particle_phrase(cand):
             continue
         if _add_name(
-            out, cand, strength, order, rule, lexicon=lexicon, min_words=1, max_words=max_words
+            out,
+            cand,
+            strength,
+            order,
+            rule,
+            lexicon=lexicon,
+            min_words=1,
+            max_words=max_words,
+            hard_first=hard_first,
         ):
             return
 
@@ -738,7 +769,17 @@ def _cue_names(seg: Segment, out: list[NameCandidate]) -> None:
             particles=_INTRO_PARTICLES,
         )
         order = _order(seg, m.end())
-        _add_longest(out, parsed, "strong", order, "intro", lexicon=False, min_words=1, max_words=6)
+        _add_longest(
+            out,
+            parsed,
+            "strong",
+            order,
+            "intro",
+            lexicon=False,
+            min_words=1,
+            max_words=6,
+            hard_first=True,
+        )
     for m in WEAK_INTRO.finditer(text):
         parsed = parse_name(read_tokens(text, m.end()), strict=True, stop_starters=True)
         order = _order(seg, m.end())
