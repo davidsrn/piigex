@@ -6,6 +6,9 @@ regex plus checksum validation. No ML, no NLP, no large dependencies.
 - [Quickstart](#quickstart): three-line examples for the common cases.
 - [Coverage](coverage.md): every detector grouped by region, with default and opt-in status.
 - [Python API](api.md): `Scrubber`, `clean`, `scan`, `clean_json`, `scan_json`, `Match`.
+- [Transcripts](transcript.md): redact an AI chat transcript (Claude Code, Codex, ChatGPT,
+  Claude.ai, plain text) with stable tokens for people, accounts and hosts, then restore
+  replies from a local map.
 - [Command-line interface](cli.md): `piigex scrub` and `piigex scan` with stdin and JSON modes.
 - [Extending](extending.md): how to add a detector for a new identifier or region.
 
@@ -21,8 +24,9 @@ identifiers in free text or JSON payloads:
 
 piigex detects values whose shape is fully specified: tax IDs, social security
 numbers, IBANs, BICs, credit cards, email addresses, IP addresses, MAC addresses.
-It does not detect names, organisations, addresses, or other free-form sensitive
-content. For that, use a NER-based tool such as
+The core detectors do not detect names, organisations, addresses, or other free-form
+sensitive content. [Transcript mode](transcript.md) adds names, but only those with an
+anchor such as "my name is" or a git author line. For that, use a NER-based tool such as
 [Microsoft Presidio](https://microsoft.github.io/presidio/).
 
 ## Quickstart

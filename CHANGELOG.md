@@ -9,6 +9,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Transcript redaction.** `TranscriptRedactor`, `TranscriptResult` and `restore`
+  in the top-level package, and the `piigex transcript` and `piigex restore` CLI
+  subcommands. They redact Claude Code and Codex JSONL sessions, ChatGPT and
+  Claude.ai exports, generic message lists and plain-text or markdown chat logs on
+  the local machine, and keep roles and file structure unchanged. A person keeps one
+  `{{PERSON_n}}` token across the whole file in every written form. OS accounts and
+  host names in paths, prompts and Claude Code folder names become `{{USER_n}}` and
+  `{{HOST_n}}`. The default detectors and the `secrets` detectors (on by default
+  here) use numbered tokens from one shared map. Names come from anchors
+  (self-introductions in seven languages, greetings, sign-offs, honorifics, speaker
+  labels, git author lines, name fields, `--name`, `--self`), not from a model.
+  - JSON is spliced in place: only changed string values are rewritten, and the
+    output is parsed and compared with the input before it is written. UUIDs,
+    timestamps and base64 blobs are left byte-identical. A value under a
+    credential key (`password`, `api_key`) is replaced as a whole, and 6+ digit
+    JSON integers are scanned like strings.
+  - Token-shaped strings already in the input reserve their numbers, so new tokens
+    never collide with them and `restore` leaves them alone.
+  - The map file (`--map`) records the first raw form of each value and the
+    canonical name and aliases of each person. `restore` works on any text, such as
+    an AI reply, and counts tokens it does not know.
+  - A leak audit re-runs every matcher on the output. The CLI is strict by default:
+    an audit failure exits 1 and writes nothing. Warnings (names in JSON keys or in
+    blobs, common-word names left in place) are counted in the report, which holds
+    counts and kinds but never values.
+  - `--self` reads the git user name, OS account and host name. It never reads the
+    git email address.
+  - Output and map files are written atomically. BOM, UTF-16 input and CRLF line
+    endings are kept. The transcript code loads on first use, so `import piigex` is
+    not slower.
+  - See `docs/transcript.md` and `examples/transcript_redact.py`.
 - `Scrubber(prefer=[...])` and `--prefer` on the CLI. Each entry is a region
   code or a detector name, in priority order. It only breaks ties between
   candidates of the same length, so `Scrubber(prefer=["us"])` labels
