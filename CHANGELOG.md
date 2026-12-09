@@ -193,9 +193,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Iceland's VAT number (`stdnum.is_.vsk`) is skipped for the same reason.
 - `scripts/gen_coverage.py` now recognizes `au`, `ch`, `is`, `no` and `nz`.
 - `TokenMap` is now exported from the top-level `piigex` package.
+- `scripts/bench_engine.py` measures `Scrubber.clean()` throughput per config on a
+  deterministic fictional corpus, plus an adversarial run of repeated `AB12 ` groups.
+
+### Changed
+
+- The scan engine is 10 to 25 times faster on default settings. Measured with
+  `scripts/bench_engine.py` on a busy machine, `Scrubber().clean()` on a 2 MB mixed
+  transcript corpus went from about 0.1 MB/s to 1.5 MB/s, and on 10 MB from 0.08
+  to 1.2 MB/s. With every detector enabled it went from 0.05 to 0.8 MB/s,
+  `regions=["us"]` went from 1.4 to 10 MB/s, and repeated `AB12 ` groups went from
+  0.02 to 0.2 MB/s. The old engine ran one alternation of all detector patterns.
+  Most patterns start with a lookbehind, which turns off the regex engine's
+  first-character skip, so every pattern was tried at almost every character. The
+  engine now reads each pattern's parse tree to find a cheap condition that every
+  match must meet: its first character, the character before it, or a rare
+  character at a fixed offset. Short lane regexes that begin with a plain character
+  class find the candidate starts, and the full patterns only run there. Validators
+  run lazily in resolution order, and each distinct value is checked at most once
+  per scan. Results are the same as before. A test compares them with a frozen copy
+  of the old engine over a corpus built from every detector's test samples. The
+  first `Scrubber` built in a process takes 0.1 to 0.2 s to compile its lanes, and
+  later ones with the same detectors reuse them.
 
 ### Fixed
 
+- A validator that raised an exception crashed `scan()` and `clean()`.
+  `stdnum.cn.ric` raises `KeyError` on some province codes, and fuzzing found
+  `ValueError` and `IndexError` in two secrets validators on input they do not
+  expect. Such a value now counts as invalid in the main scan, the value-group pass
+  and the key-aware JSON path. If `normalize` raises, stable tokens use the raw
+  value. `KeyboardInterrupt` and `SystemExit` still propagate.
 - A value right after a lookalike that failed its checksum was not redacted. With
   `validate=True`, the scanner jumped to the end of the invalid candidate, so
   `1234 5678 9012 3456 4111111111111111` kept the real card number and
