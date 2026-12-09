@@ -15,6 +15,73 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `1234567893` as `us_npi` instead of `bg_pnf`. It never enables a detector
   and never lets a shorter match win. Unknown entries are ignored, and the
   default `None` keeps the alphabetical tie-break.
+- **Secrets region** (`secrets`) with twelve opt-in detectors, all hand-rolled,
+  `feasibility="high"` and `default_enabled=False`. The default `Scrubber()` is
+  unchanged. They target credentials pasted into AI chat transcripts, logs and
+  env dumps:
+  - Prefix-shaped keys: `secrets_aws_access_key`, `secrets_github_token`,
+    `secrets_gitlab_token`, `secrets_slack_token` (including Slack webhook
+    URLs), `secrets_stripe_key` (secret and restricted keys only; publishable
+    `pk_` keys are public), `secrets_anthropic_key`, `secrets_openai_key` and
+    `secrets_google_api_key`. OpenAI keys exclude `sk-ant-` and must contain a
+    digit, which keeps kebab-case words like `sk-some-long-name` out.
+  - `secrets_jwt`: three base64url segments. The header must decode to a JSON
+    object with an `alg` key.
+  - `secrets_private_key`: a PEM `PRIVATE KEY` block or a PGP `PRIVATE KEY
+    BLOCK` whose BEGIN and END labels match. Literal `\n` escapes from undecoded
+    JSON are accepted. The body stops at a nested BEGIN line so a truncated
+    block cannot swallow the next one. A block cut off before its END line
+    still matches: the BEGIN line plus the base64 lines after it, when they hold
+    at least 64 base64 characters.
+  - `secrets_url_credentials`: replaces only `user:password` in
+    `scheme://user:password@host`, so the scheme and host stay readable. The
+    user may be empty (`redis://:pw@host`), and the password runs to the last
+    `@` before the path, so an unencoded `@` in it is still covered.
+  - `secrets_assignment`: `KEY=value`, `KEY: value`, `"key": "value"`,
+    `'key' => 'value'` and `key := "value"` where a word of the key is
+    password, passwd, pwd, pass, secret, token, api key, access key, private
+    key, auth, authorization, credential or pin. Words are split on `_`, `-`,
+    `.` and camelCase, so `DB_PASS`, `redisPass` and `card_pin` match while
+    `passport`, `secretary`, `spinner` and `max_tokens` do not. A key whose
+    last word is a qualifier (count, limit, length, size, max, min, type,
+    kind, usage, used, expiry, expires, ttl, url) is skipped, so
+    `token_count: 4096` stays. Only the value is replaced, so
+    `DB_PASSWORD=hunter22` becomes `DB_PASSWORD={{SECRETS_ASSIGNMENT}}`. A
+    quoted value runs to its closing quote, spaces included, or to the end of
+    the line when the quote is never closed. Values need 4 to 4096
+    characters; keys may be up to about 256 characters.
+  - URL credentials and assignments reject placeholders (`***`, `xxxx`,
+    `<password>`, `${VAR}`, `$VAR`, `%VAR%`, `null`, `changeme`, an existing
+    `{{TOKEN}}`, a single repeated character). Assignments in text also skip
+    values that are plainly code: a call such as `get_password()` or
+    `os.getenv("X")`, an index such as `os.environ["X"]` or
+    `request.json[key]`, or a config path such as `process.env.X` or
+    `config.password`. Anything else is redacted, so `Summer(2024)!` and
+    `Ab3[k2]Lm9q` count as passwords.
+  - With `secrets_assignment` on, `clean_json` and `scan_json` treat a value
+    under a credential-named dict key as a secret as a whole. Every string is
+    redacted except pure placeholders (`${...}`, `{{...}}`, `<...>`,
+    `%(...)s`, `$VAR`, empty strings, `***` or `xxx` masks and words such as
+    `changeme`); the code rule above does not apply there. Lists and tuples
+    under such a key are redacted element by element, and an integer with 4
+    or more digits becomes the token string, so `{"pin": 1234}` turns into
+    `{"pin": "{{SECRETS_ASSIGNMENT}}"}`.
+  - `piigex.presets.SECRET_DETECTORS` lists every secrets detector:
+    `Scrubber(detectors=list(SECRET_DETECTORS))`. `piigex.presets.is_secret_key()`
+    is the key rule used for JSON, for callers that need the same test.
+- `Detector.value_group`: an optional named group in the detector pattern. When
+  set, the match span, value and validator input come from that group, so a
+  detector can redact part of what it matches. These detectors run in a second
+  pass after the main scan, so PII inside the key text or inside a rejected
+  value is still found, and a rejected value is searched again for a nested
+  assignment. The main-scan match keeps its label on an overlap unless the
+  value covers it with room to spare or `prefer` breaks an identical-span tie.
+  When the main match keeps its label, the rest of the value is still replaced,
+  so no character of it stays visible. `Scrubber` raises `ValueError` if the
+  group is missing.
+- `Detector.key_aware`, `Detector.match_key()` and `Detector.validate_keyed()`:
+  hooks that let a detector claim JSON values by their dict key. The engine
+  finds the key-aware detector through the class variable, not by name.
 - **UK region** with four Tier-1 detectors, all default-on with `feasibility="high"`:
   - `gb_nhs`: NHS Number. Uses `stdnum.gb.nhs`. Weighted mod-11 checksum:
     weights (10, 9, 8, 7, 6, 5, 4, 3, 2) over the first 9 digits; check digit
@@ -67,6 +134,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A value right after a lookalike that failed its checksum was not redacted. With
+  `validate=True`, the scanner jumped to the end of the invalid candidate, so
+  `1234 5678 9012 3456 4111111111111111` kept the real card number and
+  `DE00 0000 0000 192.168.1.20` kept the IP address. The scanner now tries again from the
+  next character. `scan()` no longer reports an invalid candidate that overlaps a valid
+  match. Text full of IBAN-like groups that fail the checksum scans slower than before.
 - `piigex.__version__` reported 0.1.0 after the 0.2.0 release. It is now read from the
   installed package metadata, and a test checks it against `pyproject.toml`.
 - The README said `regions=[...]` could turn on opt-in detectors. It cannot; only

@@ -83,8 +83,11 @@ and `prefer=[]` behave the same as leaving it out.
 ### Validation
 
 - `validate=True` (default): the regex finds candidates, the validator confirms
-  the checksum, and `clean()` only redacts when both pass. The scanner still
-  returns invalid matches with `valid=False` so callers can inspect them.
+  the checksum, and `clean()` only redacts when both pass. A candidate that fails
+  its checksum never hides a valid one: the scanner tries again from the next
+  character, so `1234 5678 9012 3456 4111111111111111` still finds the card.
+  Invalid matches are returned with `valid=False` where they overlap no valid
+  match, so callers can inspect them.
 - `validate=False`: every candidate is treated as valid for redaction purposes
   by `clean()`. `Match.valid` still reflects the real checksum result, so
   callers can tell shape-only matches apart from checksum-valid ones.
@@ -149,8 +152,9 @@ Scrubber.scan(text: str) -> list[Match]
 Scrubber.clean(text: str, *, token_map: TokenMap | None = None) -> str
 ```
 
-`scan()` returns every candidate, validated or not, in left-to-right order
-without overlap. `clean()` only redacts the validated ones, unless the scrubber
+`scan()` returns matches in left-to-right order without overlap. With
+`validate=True`, an invalid candidate is left out when it overlaps a valid match
+or an earlier invalid one. `clean()` only redacts the validated ones, unless the scrubber
 was created with `validate=False`.
 
 The per-call `token_map=` on `clean()` overrides the scrubber's persistent
@@ -180,6 +184,48 @@ for m in piigex.scan_json(payload):
 
 Keys that contain `.`, `[`, or `]` are bracket-quoted in the path
 (`segment["weird.key"]`) so the segments stay unambiguous.
+
+When `secrets_assignment` is enabled, a value whose dict key names a
+credential (`password`, `DB_PASS`, `apiKey`, `client_secret`, `pin` and so on)
+is treated as a secret as a whole. `clean_json` replaces a string with
+`{{SECRETS_ASSIGNMENT}}` and `scan_json` reports one match covering it. Only
+pure placeholders are left alone and scanned as usual: `${...}`, `{{...}}`,
+`<...>`, `%(...)s`, `$VAR`, empty strings, `***` or `xxx` masks and words such
+as `changeme`. Lists and tuples under such a key are handled element by
+element. An integer with 4 or more digits is replaced too, and since the
+token is a string, `{"pin": 1234}` becomes `{"pin": "{{SECRETS_ASSIGNMENT}}"}`.
+
+## Secrets preset
+
+The `secrets` region (API keys, tokens, private keys, credentials in URLs and
+assignments) is off by default. `piigex.presets.SECRET_DETECTORS` is a tuple
+of every secrets detector name and is the supported way to turn the region on:
+
+```python
+from piigex import Scrubber
+from piigex.presets import SECRET_DETECTORS
+
+s = Scrubber(detectors=list(SECRET_DETECTORS))
+```
+
+`piigex.presets.is_secret_key(name)` returns whether a key name counts as a
+credential. It is the same rule `secrets_assignment` applies to keys in text
+and to dict keys in `clean_json`.
+
+### Known limits of `secrets_assignment`
+
+- Values must be 4 to 4096 characters. A longer value is not matched at all.
+- The key text before and after the keyword is capped at 128 characters each.
+- A quoted value stays on one line. When the closing quote is missing, the
+  value runs to the end of the line.
+- An unquoted value ends at whitespace or a quote, so `password=correct horse`
+  redacts only `correct`.
+- Short keywords (`pass`, `pwd`, `auth`, `pin`, access and private keys) count only
+  at the start of a key word, so `DB_PASS` and `redisPass` match but `bypass` does
+  not. Long keywords (password, passwd, secret, token, api key, credentials) also match
+  when glued to letters in front, as in `PGPASSWORD` or `clientsecret`.
+- Keys whose last word is a setting such as `timeout`, `port`, `count`, `type` or
+  `endpoint` are not credentials (`auth_timeout`, `token_endpoint`).
 
 ## `TokenMap`
 
