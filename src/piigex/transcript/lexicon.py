@@ -579,6 +579,7 @@ TOPIC_WORDS = _words(
     """
     software hardware serie series série séries musique música musica musik muziek cine cinéma
     película deporte fútbol tecnología technologie informática informatique datos données
+    ingeniero ingeniera ingénieur chef fan fans cocina cuisine
     """
 )
 

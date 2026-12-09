@@ -636,6 +636,15 @@ _ADVERSARIAL = [
     "Soy Ana " + "de la Cruz " * 4_545,
     "my name is Ali " + "Can " * 12_500,
     "my name is Ana " + "Status " * 7_142,
+    "\x1b[" * 25_000,
+    "\x1b[?" + "1" * 50_000,
+    "\x1b]" + "a" * 50_000,
+    "\\u001b[" * 8_333 + "a@b:~$",
+    ("\x1b[?2004h" * 4 + "a") * 5_000,
+    "my name is Jo " + "Can " * 12_500,
+    "Hi " + "I'm " * 12_500,
+    "C:\\Users\\Qz" + "\u00a0Lee" * 12_500,
+    "C:\\Users\\Qz Leeman" + ":" * 50_000,
 ]
 
 
@@ -819,7 +828,7 @@ def test_starter_in_second_position_after_common_word(text: str, expected: list[
         ("my name is Ana Ruiz Status", ["Ana Ruiz"]),
         ("my name is Ana Ruiz Note", ["Ana Ruiz"]),
         ("my name is Ana Ruiz Error", ["Ana Ruiz"]),
-        ("my name is Ana Ruiz Monday", ["Ana Ruiz"]),
+        ("my name is Ana Ruiz Monday", ["Ana Ruiz Monday"]),
         ("I'm Ana Ruiz Status", ["Ana Ruiz"]),
         ("my name is Ana Con", ["Ana Con"]),
     ],
@@ -840,7 +849,13 @@ def _capture_time(text: str) -> float:
 
 @pytest.mark.parametrize(
     "unit",
-    ["my name is Ana De La Cruz. ", "Soy Ana de la Cruz Gil. ", "C:\\Users\\Qz Leeman \\x "],
+    [
+        "my name is Ana De La Cruz. ",
+        "Soy Ana de la Cruz Gil. ",
+        "C:\\Users\\Qz Leeman \\x ",
+        "\x1b[?2004hjo@box:~/r$ ls\n",
+        "my name is Jo Can Park. ",
+    ],
 )
 def test_particle_and_profile_capture_scales_linearly(unit: str) -> None:
     def ratio() -> float:
@@ -852,3 +867,100 @@ def test_particle_and_profile_capture_scales_linearly(unit: str) -> None:
         return _capture_time(unit * (4 * n)) / small
 
     assert any(ratio() < 6 for _ in range(3))
+
+
+# --- M3.8 review round 1 -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("my name is Ana De La Rosa", ["Ana De La Rosa"]),
+        ("me llamo Ana De La Paz", ["Ana De La Paz"]),
+        ("my name is Mia De La Paz", ["Mia De La Paz"]),
+        ("my name is Ana Del Sol", ["Ana Del Sol"]),
+        ("me llamo Ana De Las Mercedes", ["Ana De Las Mercedes"]),
+        ("my name is Ana De La Luz", ["Ana De La Luz"]),
+        ("mi nombre es Ana Del Campo", ["Ana Del Campo"]),
+        ("my name is Ana Van Der Berg", ["Ana Van Der Berg"]),
+        ("my name is Jo De Wit", ["Jo De Wit"]),
+        ("my name is Ana Le Blanc", ["Ana Le Blanc"]),
+        ("Soy Ingeniero De Software.", []),
+        ("Soy Fan De La Serie.", []),
+        ("Je suis Fan De La Musique.", []),
+        ("Soy Chef De Cocina.", []),
+    ],
+)
+def test_title_cased_particle_names(text: str, expected: list[str]) -> None:
+    assert names(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Hi, I'm Ana Ruiz.", ["Ana Ruiz"]),
+        ("Hello I've got it", []),
+        ("Hi I'd say,", []),
+        ("Hi It's me,", []),
+        ("Hey That's it,", []),
+        ("Hi Don't,", []),
+        ("Hi I’ll,", []),
+        ("my name is Seán O'Brien", ["Seán O'Brien"]),
+        ("Hi D'Angelo,", ["D'Angelo"]),
+        ("Hi N'Diaye,", ["N'Diaye"]),
+    ],
+)
+def test_contractions_are_not_name_words(text: str, expected: list[str]) -> None:
+    assert names(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("me llamo Marta Domingo Núñez", ["Marta Domingo Núñez"]),
+        ("my name is Ana Mayo", ["Ana Mayo"]),
+        ("me llamo Ana Abril Gil", ["Ana Abril Gil"]),
+        ("my name is Jo English", ["Jo English"]),
+        ("my name is Bob French", ["Bob French"]),
+        ("my name is Ana March", ["Ana March"]),
+        ("my name is Ana Pro", ["Ana Pro"]),
+        ("my name is Ana Ruiz Status", ["Ana Ruiz"]),
+        ("my name is Ana Ruiz Notes", ["Ana Ruiz"]),
+        ("my name is Monday Ruiz", []),
+    ],
+)
+def test_only_label_words_cut_an_intro(text: str, expected: list[str]) -> None:
+    assert names(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("my name is Jo Can Park", ["Jo Can Park"]),
+        ("my name is Ana Will Smith", ["Ana Will Smith"]),
+        ("my name is Ana And Bob", ["Ana"]),
+        ("my name is Ana Ruiz Can you help", ["Ana Ruiz"]),
+        ("my name is Ana Ruiz Can You help", ["Ana Ruiz"]),
+        ("my name is Ana Ruiz This Is it", ["Ana Ruiz"]),
+        ("my name is Ana Ruiz Thanks", ["Ana Ruiz"]),
+    ],
+)
+def test_starter_kept_before_another_name_word(text: str, expected: list[str]) -> None:
+    assert names(text) == expected
+
+
+@pytest.mark.parametrize(
+    "prefix",
+    [
+        "\x1b[?2004h",
+        "\\u001b[?2004h",
+        "\x1b[0m\x1b[?2004h",
+        "\x1b]0;title\x07",
+        "\\x1b[1m",
+        "\\e[0m",
+    ],
+)
+def test_prompt_after_terminal_escapes(prefix: str) -> None:
+    caps = capture.capture([seg(f"{prefix}mnunez@workbox:~/repo$ ls", zone="machine")])
+    assert [a.value for a in caps.accounts] == ["mnunez"]
+    assert [h.value for h in caps.hosts] == ["workbox"]

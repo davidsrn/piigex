@@ -143,8 +143,11 @@ def _is_camel(word: str) -> bool:
     return False
 
 
+_CONTRACTION = re.compile(r"['’](?:m|d|s|t|ll|ve|re)\Z")
+
+
 def is_name_word(word: str, *, strict: bool) -> bool:
-    if len(word) < 2 or not word[0].isupper():
+    if len(word) < 2 or not word[0].isupper() or _CONTRACTION.search(word):
         return False
     return not (strict and (word.isupper() or _is_camel(word)))
 
@@ -198,10 +201,32 @@ _STARTER_WORDS = (
     "ik en maar hoi dank bedankt vandaag"
 )
 _SENTENCE_STARTERS = frozenset(lx.key(w) for w in _STARTER_WORDS.split())
+_CLAUSE_TEXT = (
+    "i is am are and but or the this that these those we you it my our your "
+    "soy es estoy pero je et mais ich und aber sono sou mas ik en maar"
+)
+_CLAUSE_WORDS = frozenset(lx.key(w) for w in _CLAUSE_TEXT.split())
+_LABEL_SURNAMES = frozenset({"pro", "con"})
+
+
+def _label_stop(word: str) -> bool:
+    return lx.is_label_stop(word) and lx.key(word) not in _LABEL_SURNAMES
 
 
 def _weak_single(word: str) -> bool:
     return lx.is_common(word) and lx.key(word) not in lx.AMBIGUOUS_NAMES
+
+
+def _name_follows(toks: Sequence[tuple[str, int, int]], i: int, *, strict: bool) -> bool:
+    if lx.key(toks[i][0]) in _CLAUSE_WORDS or i + 1 >= len(toks):
+        return False
+    nxt = toks[i + 1][0]
+    return (
+        is_name_word(nxt, strict=strict)
+        and lx.key(nxt) not in _SENTENCE_STARTERS
+        and not _label_stop(nxt)
+        and not lx.is_function_word(nxt)
+    )
 
 
 def parse_name(
@@ -217,7 +242,7 @@ def parse_name(
     words: list[str] = []
     pending: list[str] = []
     end = -1
-    for word, _start, wend in toks:
+    for i, (word, _start, wend) in enumerate(toks):
         folded = word.casefold()
         if words and folded in particles and len(pending) < 3:
             pending.append(word)
@@ -228,9 +253,10 @@ def parse_name(
             if stop_function and not words and (folded in _INTRO_STOP or lx.is_function_word(word)):
                 break
             if stop_starters and words and lx.key(word) in _SENTENCE_STARTERS:
-                if len(words) != 1 or not _weak_single(words[0]):
+                second = len(words) == 1 and _weak_single(words[0])
+                if not second and not _name_follows(toks, i, strict=strict):
                     break
-            elif stop_starters and words and lx.is_stop(word) and not lx.is_function_word(word):
+            elif stop_starters and words and _label_stop(word):
                 break
             used.extend(pending)
             pending = []
@@ -251,7 +277,7 @@ def acceptable(
         return False
     if lx.is_stop(words[0]) or lx.is_stop(" ".join(words)):
         return False
-    if any(lx.is_hard_stop(w) for w in words):
+    if any(lx.is_hard_stop(w) for w in (words if lexicon else words[:1])):
         return False
     common = lx.is_common_like if plurals else lx.is_common
     return not (lexicon and any(common(w) for w in words))
@@ -408,7 +434,9 @@ _ANY_WORD = re.compile(r"(?<![^\W_])[^\W\d_]{2,64}(?![^\W_])")
 # --- account and host patterns --------------------------------------------------------------
 
 _UCHARS = r"[^\s\\/:*?\"<>|%,;'`(){}\[\]]"
-_PFX = r"^(?:\([^()\n]{1,38}\)[ \t]?)?"
+_ESC = r"(?:\x1b|\\u001[bB]|\\x1[bB]|\\e|\\033)"
+_CSI = r"(?:" + _ESC + r"(?:\[[0-9;?]{0,16}[@-~]|\][^\x07\n]{0,200}\x07|[()][AB0-2]|[0-9=>]))"
+_PFX = r"^" + _CSI + r"{0,4}(?:\([^()\n]{1,38}\)[ \t]?)?" + _CSI + r"{0,4}"
 _TOKEN = r"\{\{[A-Z][A-Z0-9_]*_\d+\}\}"
 _PU = r"(?P<u>[a-z_][a-z0-9_-]{0,31}|" + _TOKEN + ")"
 _PH = r"(?P<h>[A-Za-z0-9][A-Za-z0-9-]{0,62}|" + _TOKEN + ")"
@@ -417,9 +445,9 @@ USER_CONTEXTS: tuple[re.Pattern[str], ...] = (
     re.compile(
         r"(?<![A-Za-z])[A-Za-z]:(?:\\{1,2}|/)(?i:users)(?:\\{1,2}|/)(?P<u>"
         + _UCHARS
-        + r"{1,64}(?:(?:[ ]{1,2}"
+        + r"{1,64}(?:(?:[ \u00a0]{1,3}"
         + _UCHARS
-        + r"{1,64}){1,5}(?=[ \t]{0,2}(?:[\\/>\"'\r\n]|\Z)))?)"
+        + r"{1,64}){1,5}(?=[ \t]{0,2}(?:[\\/>\"'`)\]:,\r\n]|\Z)))?)"
     ),
     re.compile(
         r"%(?:5[Cc]|2[Ff])(?i:users)%(?:5[Cc]|2[Ff])(?P<u>[A-Za-z0-9_][A-Za-z0-9._-]{0,63})"
@@ -514,7 +542,8 @@ _USER_GUARDS: tuple[tuple[str, ...], ...] = (
 )
 
 
-_EXTRA_WORD = re.compile(r"[ ]{1,2}(\S+)")
+_EXTRA_WORD = re.compile(r"[ \u00a0]{1,3}(\S+)")
+_MULTI = re.compile(r"[ \u00a0]")
 
 
 def _trim_prose(value: str) -> str:
@@ -534,7 +563,9 @@ def iter_contexts(text: str) -> Iterator[ContextHit]:
             value = m.group("u").rstrip(".")
             start = m.start("u")
             after = start + len(value)
-            soft = " " in value and text[after : after + 3].lstrip(" \t")[:1] in ("", "\r", "\n")
+            soft = _MULTI.search(value) is not None and text[after : after + 3].lstrip(" \t")[
+                :1
+            ] in ("", "\r", "\n", ",", ":")
             if soft:
                 value = _trim_prose(value)
             if value:
@@ -600,10 +631,11 @@ def _add_name(
 def _particle_phrase(parsed: ParsedName | None) -> bool:
     if parsed is None or len(parsed.tokens) == len(parsed.words) or len(parsed.words) < 2:
         return False
-    if not all(lx.is_common_like(w) for w in parsed.words[1:]):
-        return False
-    titled = any(t[:1].isupper() for t in parsed.tokens[1:] if t.casefold() in _INTRO_PARTICLES)
-    return titled or lx.is_common_like(parsed.words[0])
+    return all(_plain_common(w) for w in parsed.words)
+
+
+def _plain_common(word: str) -> bool:
+    return lx.is_common_like(word) and lx.key(word) not in lx.AMBIGUOUS_NAMES
 
 
 def _cue_names(seg: Segment, out: list[NameCandidate]) -> None:
