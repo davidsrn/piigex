@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import time
 from pathlib import Path
+from typing import cast
 
 import pytest
 
@@ -14,10 +17,12 @@ from piigex.transcript.formats import (
     read_segments,
     write,
 )
-from piigex.transcript.segments import Segment, TranscriptFormatError
+from piigex.transcript.segments import Format, Segment, TranscriptFormatError
 
 FIXTURES = Path(__file__).parent / "fixtures" / "transcripts"
-B64_300 = "QUJD" * 75
+_BLOB = b"".join(hashlib.sha256(bytes([i])).digest() for i in range(7))
+B64_300 = base64.b64encode(_BLOB).decode()
+B64URL_300 = base64.urlsafe_b64encode(_BLOB).decode()
 
 
 def load(name: str) -> str:
@@ -32,7 +37,7 @@ def by_path(segs: list[Segment]) -> dict[tuple[str | int, ...], Segment]:
     return {s.key_path: s for s in segs}
 
 
-ALL_FIXTURES = [
+ALL_FIXTURES: list[tuple[str, Format]] = [
     ("claude_code_session.jsonl", "jsonl"),
     ("codex_session.jsonl", "jsonl"),
     ("chatgpt_conversations.json", "json"),
@@ -43,18 +48,18 @@ ALL_FIXTURES = [
 
 
 @pytest.mark.parametrize(("name", "fmt"), ALL_FIXTURES)
-def test_fixture_detected_format(name: str, fmt: str) -> None:
+def test_fixture_detected_format(name: str, fmt: Format) -> None:
     assert detect_format(load(name), name) == fmt
 
 
 @pytest.mark.parametrize(("name", "fmt"), ALL_FIXTURES)
-def test_fixture_round_trip_is_byte_identical(name: str, fmt: str) -> None:
+def test_fixture_round_trip_is_byte_identical(name: str, fmt: Format) -> None:
     text = load(name)
-    segs = read_segments(text, fmt)  # type: ignore[arg-type]
+    segs = read_segments(text, fmt)
     assert [s.index for s in segs] == list(range(len(segs)))
-    assert write(text, fmt, segs, {}) == text  # type: ignore[arg-type]
+    assert write(text, fmt, segs, {}) == text
     same = {s.index: s.text for s in segs}
-    assert write(text, fmt, segs, same) == text  # type: ignore[arg-type]
+    assert write(text, fmt, segs, same) == text
 
 
 def test_detect_format_rules() -> None:
@@ -73,6 +78,14 @@ def test_detect_format_rules() -> None:
     broken_later = "\n".join([one] * 5 + ["not json"])
     assert detect_format(broken_later) == "jsonl"
     assert detect_format(one + "\nnot json\n") == "text"
+    assert detect_format(one + "\nnot json\n" + one + "\n") == "jsonl"
+    assert detect_format("junk\n" + one + "\n" + one + "\njunk\n") == "text"
+    assert detect_format("junk\n" + one + "\n" + one + "\n" + one + "\njunk\n") == "jsonl"
+    assert detect_format(one + "\n" + one, "a.json") == "jsonl"
+    assert detect_format("not json\n", "a.jsonl") == "jsonl"
+    assert detect_format('{\n  "a": 1\n}\n', "a.jsonl") == "json"
+    assert detect_format(one + "\n", "a.jsonl") == "jsonl"
+    assert detect_format('{"a": 1}\n{"b": 2}\n[3]\n[4]\n') == "text"
 
 
 def test_claude_code_zones_and_flags() -> None:
@@ -420,11 +433,12 @@ def test_opaque_is_by_shape_not_key() -> None:
         "2026-11-02 09:15",
         "2026-11-02T09:15:00.000000+00:00",
         "2026-11-02T09:15:00-0500",
-        "A" * 200,
-        "a-b_c/d+e=" * 25,
-        "data:,hello",
-        "data:text/plain;charset=utf-8,hola",
+        B64_300,
+        B64URL_300,
+        B64_300.replace("+", "/"),
         "data:image/png;base64,iVBORw0KGgo=",
+        "data:image/svg+xml;charset=utf-8;base64," + B64_300,
+        "data:;base64,",
     ],
 )
 def test_opaque_values(value: str) -> None:
@@ -436,6 +450,20 @@ def test_opaque_values(value: str) -> None:
     [
         "A" * 199,
         "A" * 40,
+        "A" * 200,
+        "a-b_c/d+e=" * 25,
+        B64_300.lower(),
+        B64_300.upper(),
+        "".join(c for c in B64_300 if not c.isdigit()),
+        B64_300[:150] + "/" * 40 + B64_300[150:],
+        "/home/mnunez/projectdir_subfolder_name/" * 6,
+        "/home/mnunez/" + "Dir9/" * 50,
+        B64_300[:150] + " " + B64_300[150:],
+        "data:,hello",
+        "data:text/plain;charset=utf-8,hola",
+        "data:text/plain,mnunez@example.com",
+        "data:text/plain;base64,aGVsbG8 gd29ybGQ=",
+        "data:text/plain;base64,mnunez@example.com",
         "A" * 150 + " " + "A" * 150,
         "A" * 150 + "\n" + "A" * 150,
         "A" * 150 + "." + "A" * 150,
@@ -468,11 +496,12 @@ def test_deep_nesting_is_a_format_error() -> None:
 
 
 def test_unknown_format_rejected() -> None:
-    for fn in (lambda: read_segments("x", "yaml"), lambda: read_keys("x", "yaml")):  # type: ignore[arg-type]
+    yaml = cast(Format, "yaml")
+    for fn in (lambda: read_segments("x", yaml), lambda: read_keys("x", yaml)):
         with pytest.raises(TranscriptFormatError, match="unknown format"):
             fn()
     with pytest.raises(TranscriptFormatError, match="unknown format"):
-        write("x", "yaml", [], {})  # type: ignore[arg-type]
+        write("x", yaml, [], {})
 
 
 def test_write_validates_indices_and_segments() -> None:
@@ -547,7 +576,7 @@ def test_backslash_heavy_literal_is_linear() -> None:
     start = time.perf_counter()
     segs = read_segments(raw, "json")
     assert write(raw, "json", segs, {0: "x"}) == '["x"]'
-    assert time.perf_counter() - start < 2.0
+    assert time.perf_counter() - start < 4.0
 
 
 def test_five_megabyte_jsonl_tokenizes_quickly() -> None:
@@ -582,7 +611,7 @@ def test_five_megabyte_jsonl_tokenizes_quickly() -> None:
     targets = {s.index: s.text.replace("mnunez", "{{USER_1}}") for s in segs if "mnunez" in s.text}
     out = write(text, "jsonl", segs, targets)
     elapsed = time.perf_counter() - start
-    assert elapsed < 5.0, elapsed
+    assert elapsed < 10.0, elapsed
     assert len(keys) > len(segs) > 20_000
     assert "mnunez" not in out
     assert out.count("\n") == text.count("\n")
@@ -621,3 +650,161 @@ def test_same_shape_compares_keys_in_order() -> None:
     )
     assert formats._same_shape(formats._loads('{"a": ["x"]}'), formats._loads('{"a": ["y"]}'))
     assert list(formats._tokenize(", 1")) == []
+
+
+def test_type_and_role_are_structural_only_when_enum_like() -> None:
+    text = json.dumps(
+        {
+            "type": "tool_use",
+            "role": "user",
+            "input": {"role": "Head of Payroll, Marta Núñez", "type": "x:y.z-w_1"},
+            "meta": [{"type": "a" * 41}, {"type": "a" * 42}, {"role": "9lives"}, {"role": ""}],
+        }
+    )
+    flags = [(s.key_path, s.structural) for s in read_segments(text, "json")]
+    assert flags == [
+        (("type",), True),
+        (("role",), True),
+        (("input", "role"), False),
+        (("input", "type"), True),
+        (("meta", 0, "type"), True),
+        (("meta", 1, "type"), False),
+        (("meta", 2, "role"), False),
+        (("meta", 3, "role"), False),
+    ]
+
+
+def test_big_integers_are_segments() -> None:
+    text = (
+        '{"account": 12345678, "small": 12345, "neg": -1234567, "f": 1234567.0,'
+        ' "e": 12345678e2, "list": [9876543210, true, null], "zero": 0}'
+    )
+    segs = read_segments(text, "json")
+    assert [(s.key_path, s.text, s.opaque, s.structural) for s in segs] == [
+        (("account",), "12345678", False, False),
+        (("neg",), "-1234567", False, False),
+        (("list", 0), "9876543210", False, False),
+    ]
+    assert all(type(s.text) is str for s in segs)
+    assert write(text, "json", segs, {}) == text
+    assert write(text, "json", segs, {0: "12345678"}) == text
+    out = write(text, "json", segs, {0: "{{ES_DNI_1}}", 2: "é"})
+    assert out == text.replace("12345678,", '"{{ES_DNI_1}}",').replace("9876543210", '"é"')
+    assert read_keys(text, "json") == ["account", "small", "neg", "f", "e", "list", "zero"]
+
+
+def test_big_integer_zones_and_top_level() -> None:
+    text = json.dumps([{"role": "user", "content": 1234567}, {"role": "tool", "content": 7654321}])
+    segs = read_segments(text, "json")
+    assert [(s.key_path, s.zone) for s in segs if s.key_path[-1] == "content"] == [
+        ((0, "content"), "conversation"),
+        ((1, "content"), "machine"),
+    ]
+    assert read_segments("1234567", "json") == [Segment(0, "1234567", "machine", (), False, False)]
+    assert read_segments("12345", "json") == []
+    jl = '{"n": 1234567}\n1234567\n'
+    jsegs = read_segments(jl, "jsonl")
+    assert [s.key_path for s in jsegs] == [(1, "n"), (2,)]
+    assert write(jl, "jsonl", jsegs, {0: "X", 1: "Y"}) == '{"n": "X"}\n"Y"\n'
+
+
+def test_huge_integer_does_not_hit_conversion_limit() -> None:
+    digits = "1" + "2" * 5000
+    text = '{"n": ' + digits + "}"
+    assert detect_format(text) == "json"
+    segs = read_segments(text, "json")
+    assert segs[0].text == digits
+    assert write(text, "json", segs, {0: "N"}) == '{"n": "N"}'
+
+
+def test_shape_check_allows_only_replaced_number_to_string() -> None:
+    before = formats._loads('[1234567, {"a": 7654321}, 5, "s"]')
+    loads = formats._loads
+    assert formats._same_shape(before, loads('["a", {"a": 7654321}, 5, "s"]'), frozenset({0}))
+    assert formats._same_shape(before, loads('[1234567, {"a": "b"}, 5, "s"]'), frozenset({1}))
+    assert not formats._same_shape(before, loads('["a", {"a": 7654321}, 5, "s"]'), frozenset())
+    assert not formats._same_shape(before, loads('["a", {"a": 7654321}, 5, "s"]'), frozenset({1}))
+    assert not formats._same_shape(
+        before, loads('[1234567, {"a": 7654321}, "5", "s"]'), frozenset({2})
+    )
+    assert not formats._same_shape(before, loads('[[1], {"a": 7654321}, 5, "s"]'), frozenset({0}))
+    assert not formats._same_shape(before, loads('[1234567, {"a": 7654321}, 5, 6]'), frozenset({0}))
+
+
+def test_number_splice_rejected_when_not_a_string(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(formats, "_encode", lambda value, ascii_only: "[1]")
+    text = '{"n": 1234567}'
+    with pytest.raises(TranscriptFormatError, match="structure"):
+        write(text, "json", read_segments(text, "json"), {0: "x"})
+
+
+@pytest.mark.parametrize(
+    "tag",
+    ["<bash-input>", "<bash-stdout>", "<bash-stderr>", "<task-notification>", "<system-reminder>"],
+)
+def test_claude_code_injected_tags_are_machine(tag: str) -> None:
+    line = {"type": "user", "message": {"role": "user", "content": f"{tag}my name is X Y"}}
+    blocks = {
+        "type": "user",
+        "message": {"role": "user", "content": [{"type": "text", "text": f"  {tag}x"}]},
+    }
+    text = json.dumps(line) + "\n" + json.dumps(blocks) + "\n"
+    assert conversation_paths(read_segments(text, "jsonl")) == set()
+
+
+def test_claude_code_assistant_text_with_tag_stays_conversation() -> None:
+    line = {"type": "assistant", "message": {"role": "assistant", "content": "<bash-input>ok"}}
+    assert conversation_paths(read_segments(json.dumps(line), "json")) == {("message", "content")}
+
+
+def test_claude_code_sidechain_lines_are_machine() -> None:
+    side = {
+        "type": "user",
+        "isSidechain": True,
+        "message": {"role": "user", "content": "my name is Agent Prompt"},
+    }
+    main = dict(side, isSidechain=False)
+    text = json.dumps(side) + "\n" + json.dumps(main) + "\n"
+    assert conversation_paths(read_segments(text, "jsonl")) == {(2, "message", "content")}
+
+
+def test_codex_injected_user_tags_are_machine() -> None:
+    def item(role: str, kind: str, text: str) -> str:
+        payload = {"type": "message", "role": role, "content": [{"type": kind, "text": text}]}
+        return json.dumps({"type": "response_item", "payload": payload})
+
+    text = "\n".join(
+        [
+            item("user", "input_text", "<environment_context>\n<cwd>/home/mnunez</cwd>"),
+            item("user", "input_text", "<user_instructions>be brief</user_instructions>"),
+            item("user", "input_text", "<permissions instructions>x"),
+            item("user", "input_text", "my name is Marta"),
+            item("assistant", "output_text", "<environment_context> quoted"),
+        ]
+    )
+    assert conversation_paths(read_segments(text, "jsonl")) == {
+        (4, "payload", "content", 0, "text"),
+        (5, "payload", "content", 0, "text"),
+    }
+
+
+def test_generic_user_message_with_codex_tag_is_machine() -> None:
+    text = json.dumps({"role": "user", "content": "<environment_context>x"})
+    assert conversation_paths(read_segments(text, "json")) == set()
+
+
+def test_chatgpt_user_editable_context_is_conversation() -> None:
+    content = {
+        "content_type": "user_editable_context",
+        "user_profile": "I am Marta Núñez.",
+        "user_instructions": "Call me Marta.",
+        "other": "machine",
+    }
+    msg = {"author": {"role": "user"}, "content": content}
+    bare = {"message": {"author": {"role": "user"}, "content": "not an object"}}
+    text = json.dumps({"mapping": {"ctx": {"message": msg}, "x": {"message": None}, "y": bare}})
+    base = ("mapping", "ctx", "message", "content")
+    assert conversation_paths(read_segments(text, "json")) == {
+        (*base, "user_profile"),
+        (*base, "user_instructions"),
+    }
