@@ -87,6 +87,7 @@ def test_strong_intro_negative(text: str) -> None:
 
 
 def test_strong_intro_trims_following_sentence_word() -> None:
+    assert names("my name is Ana Ruiz This is my question") == ["Ana Ruiz"]
     assert names("my name is Ana Ruiz and this is my question") == ["Ana Ruiz"]
     assert names("my name is Will Gil") == ["Will Gil"]
 
@@ -664,7 +665,7 @@ def test_capture_whole_pass_is_fast_on_adversarial_input() -> None:
         ("call me Tomorrow", []),
         ("call me Mark", ["Mark"]),
         ("my name is Ben Lane and I", ["Ben Lane"]),
-        ("my name is Ana Ruiz Just checking", ["Ana Ruiz Just"]),
+        ("my name is Ana Ruiz Just checking", ["Ana Ruiz"]),
         ("My name is Ana Para.", ["Ana Para"]),
         ("my name is Ana An", ["Ana An"]),
         ("my name is Ana He", ["Ana He"]),
@@ -712,3 +713,55 @@ def test_signatures_scale_linearly() -> None:
     small = min(_signature_time(10_000) for _ in range(2))
     large = min(_signature_time(40_000) for _ in range(2))
     assert large < 8 * small + 0.05
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("my name is Ana Ruiz Thanks for the help", ["Ana Ruiz"]),
+        ("my name is Ana Ruiz Today I tried", ["Ana Ruiz"]),
+        ("my name is Ana Ruiz Can you help", ["Ana Ruiz"]),
+        ("my name is Ana Ruiz We use Linux", ["Ana Ruiz"]),
+        ("my name is Ana Ruiz Please read", ["Ana Ruiz"]),
+        ("my name is Ana Ruiz How do I", ["Ana Ruiz"]),
+        ("me llamo Ana Ruiz Gracias", ["Ana Ruiz"]),
+        ("me llamo Ana Ruiz Hola a todos", ["Ana Ruiz"]),
+        ("me llamo Ana Ruiz Pero no", ["Ana Ruiz"]),
+        ("me llamo Ana Ruiz Y", ["Ana Ruiz"]),
+        ("je m'appelle Ana Ruiz Merci", ["Ana Ruiz"]),
+        ("je m'appelle Ana Ruiz Je voudrais", ["Ana Ruiz"]),
+        ("ich heiße Ana Ruiz Danke", ["Ana Ruiz"]),
+        ("ich heiße Ana Ruiz Ich habe", ["Ana Ruiz"]),
+        ("mi chiamo Ana Rossi Grazie", ["Ana Rossi"]),
+        ("mi chiamo Ana Rossi Ciao", ["Ana Rossi"]),
+        ("meu nome é Ana Silva Obrigado", ["Ana Silva"]),
+        ("meu nome é Ana Silva Olá", ["Ana Silva"]),
+        ("meu nome é Ana Silva e Costa", ["Ana Silva e Costa"]),
+        ("mijn naam is Ana de Vries Dank", ["Ana de Vries"]),
+        ("mijn naam is Ana de Vries Ik heb", ["Ana de Vries"]),
+        ("my name is Will Smith", ["Will Smith"]),
+        ("my name is Ana Para", ["Ana Para"]),
+        ("my name is Ana An He", ["Ana An He"]),
+        ("Soy Ana De La Cruz Gracias", ["Ana De La Cruz"]),
+    ],
+)
+def test_strong_intro_sentence_starter_stop(text: str, expected: list[str]) -> None:
+    assert names(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "I'm Ana Ruiz Thanks",
+        "I'm Ana Ruiz This is it",
+        "soy Ana Ruiz Gracias",
+        "ich bin Ana Ruiz Danke",
+        "ik ben Ana Ruiz Dank",
+    ],
+)
+def test_weak_intro_sentence_starter_stop(text: str) -> None:
+    assert names(text) == ["Ana Ruiz"]
+
+
+def test_weak_intro_starter_cannot_shrink_below_two_words() -> None:
+    assert names("I'm Ana Thanks") == []

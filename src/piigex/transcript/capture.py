@@ -182,8 +182,21 @@ class ParsedName:
     end: int
 
 
-_INTRO_PARTICLES = lx.PARTICLES | {"y"}
+_INTRO_PARTICLES = lx.PARTICLES | {"y", "e"}
 _INTRO_STOP = frozenset({"i", "is", "am", "and", "but", "or", "the"})
+_STARTER_WORDS = (
+    "i is am are and but or the this that these those just not only really very so then "
+    "also thanks thank hi hello hey today tomorrow yesterday here there now please yes no "
+    "ok okay well we you it my our your let can could will would should what when where "
+    "why how "
+    "soy es estoy pero hola gracias hoy aquí ahora "
+    "je et mais bonjour merci salut ici oui non "
+    "ich und aber hallo danke heute hier ja nein bitte "
+    "sono ciao grazie oggi qui "
+    "sou mas olá oi obrigado obrigada hoje aqui "
+    "ik en maar hoi dank bedankt vandaag"
+)
+_SENTENCE_STARTERS = frozenset(lx.key(w) for w in _STARTER_WORDS.split())
 
 
 def parse_name(
@@ -191,6 +204,7 @@ def parse_name(
     *,
     strict: bool,
     stop_function: bool = False,
+    stop_starters: bool = False,
     max_words: int | None = None,
     particles: frozenset[str] = lx.PARTICLES,
 ) -> ParsedName | None:
@@ -206,9 +220,9 @@ def parse_name(
         if max_words is not None and len(words) >= max_words:
             break
         if is_name_word(word, strict=strict):
-            if stop_function and (
-                folded in _INTRO_STOP or (not words and lx.is_function_word(word))
-            ):
+            if stop_function and not words and (folded in _INTRO_STOP or lx.is_function_word(word)):
+                break
+            if stop_starters and words and lx.key(word) in _SENTENCE_STARTERS:
                 break
             used.extend(pending)
             pending = []
@@ -567,6 +581,7 @@ def _cue_names(seg: Segment, out: list[NameCandidate]) -> None:
             read_tokens(text, m.end(), limit=16),
             strict=False,
             stop_function=True,
+            stop_starters=True,
             max_words=6,
             particles=_INTRO_PARTICLES,
         )
@@ -576,7 +591,7 @@ def _cue_names(seg: Segment, out: list[NameCandidate]) -> None:
                 continue
         _add_name(out, parsed, "strong", _order(seg, m.end()), "intro", lexicon=False, max_words=6)
     for m in WEAK_INTRO.finditer(text):
-        parsed = parse_name(read_tokens(text, m.end()), strict=True)
+        parsed = parse_name(read_tokens(text, m.end()), strict=True, stop_starters=True)
         _add_name(
             out, parsed, "weak", _order(seg, m.end()), "weak_intro", lexicon=True, min_words=2
         )
