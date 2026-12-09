@@ -65,9 +65,10 @@ cat payload.json | piigex scan  --json    # match list with "path" field
 
 ## Coverage
 
-103 detectors across 29 regions. 73 are on by default. The other 30
-(phone numbers, low-risk shape-only IDs and secrets) are off, since they produce more
-false positives. Turn them on by name with `detectors=[...]`.
+114 detectors across 34 regions. 81 are on by default. The other 33
+(phone numbers, low-risk shape-only IDs, bare digit IDs with a weak check digit
+and secrets) are off, since they produce more false positives. Turn them on by name
+with `detectors=[...]`.
 
 | Region | Default-on detectors |
 |--------|---------------------|
@@ -79,6 +80,7 @@ false positives. Turn them on by name with `detectors=[...]`.
 | PT | `pt_nif`, `pt_cc`, `pt_niss` |
 | NL | `nl_bsn`, `nl_btw` |
 | BE | `be_nn`, `be_bis`, `be_vat`, `be_eid` |
+| AU | `au_abn` |
 | AT | `at_vnr` |
 | BG | `bg_egn`, `bg_pnf` |
 | HR | `hr_oib` |
@@ -89,14 +91,18 @@ false positives. Turn them on by name with `detectors=[...]`.
 | GB | `gb_nhs`, `gb_nino`, `gb_utr`, `gb_vat` |
 | GR | `gr_amka` |
 | HU | `hu_anum` |
+| IS | `is_kennitala` |
 | IE | `ie_pps` |
 | LT | `lt_asmens` |
 | LV | `lv_pk` |
+| NZ | `nz_ird` |
+| NO | `no_fodselsnummer`, `no_mva` |
 | PL | `pl_pesel`, `pl_nip`, `pl_regon` |
 | RO | `ro_cnp`, `ro_cf` |
 | SK | `sk_rc` |
 | SI | `si_emso`, `si_maticna` |
 | SE | `se_personnummer`, `se_orgnr` |
+| CH | `ch_ahv`, `ch_uid`, `ch_vat` |
 | US | `us_ssn`, `us_ein`, `us_itin`, `us_atin`, `us_ptin`, `us_rtn`, `us_npi`, `us_dea`, `us_mbi` |
 | intl | `intl_iban`, `intl_eu_vat`, `intl_bic`, `intl_credit_card`, `intl_email`, `intl_ipv4`, `intl_ipv6`, `intl_mac` |
 
@@ -106,6 +112,7 @@ Opt-in detectors (default disabled, `feasibility="medium"`):
 - Phone: `intl_phone_e164`, `es_phone`, `it_phone`, `fr_phone`, `de_phone`, `pt_phone`, `nl_phone`, `be_phone`, `us_phone`
 - Shape-only IDs: `es_passport`, `es_matricula`, `fr_cni`, `pt_passport`, `nl_passport`, `be_ogm_vcs_delimited`, `us_passport`
 - Canada: `ca_bn`, `ca_bc_phn`
+- Bare digit IDs with a weak check digit: `au_tfn`, `au_acn`, `no_orgnr`
 - Secrets (`feasibility="high"`): `secrets_aws_access_key`, `secrets_github_token`,
   `secrets_gitlab_token`, `secrets_slack_token`, `secrets_stripe_key`,
   `secrets_anthropic_key`, `secrets_openai_key`, `secrets_google_api_key`, `secrets_jwt`,
@@ -121,7 +128,9 @@ Opt-in detectors (default disabled, `feasibility="medium"`):
   `Scrubber(detectors=list(SECRET_DETECTORS))`.
 
 Enable them by name: `Scrubber(detectors=["us_phone", "us_passport", ...])`. They
-stay off by default because phone numbers and shape-only IDs are noisier. The
+stay off by default because phone numbers and shape-only IDs are noisier, and a
+bare 8- or 9-digit number with a mod-10 or mod-11 check passes by chance far too
+often: about 45% of valid TFNs and ACNs also pass `us_ssn`. The
 `regions` and `min_feasibility` parameters only narrow the default set, so they
 cannot enable a `default_enabled=False` detector on their own.
 
@@ -138,7 +147,7 @@ adds a further 560 MB.
 
 | Library | Approach | Net install size | Structured IDs | Requires ML |
 |---------|----------|------------------|----------------|-------------|
-| **piigex** | regex + checksum | **~6 MB** | 103 (73 default + 30 opt-in) | No |
+| **piigex** | regex + checksum | **~6 MB** | 114 (81 default + 33 opt-in) | No |
 | commonregex | regex only | ~6 KB | None | No |
 | piiregex | regex only | ~4 KB | None | No |
 | scrubadub | regex + optional NLP | ~335 MB | Limited (IBAN only) | Optional |
