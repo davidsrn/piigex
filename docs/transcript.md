@@ -69,15 +69,23 @@ counted in the report.
   this way). The output is written in the same encoding, with the same mark.
 - A file that is not valid UTF-8, has no UTF-8 multi-byte character anywhere and
   decodes cleanly as Windows-1252 is read as Windows-1252 (common for older Windows
-  logs). The note "input read as Windows-1252" is printed, the output is written as
-  Windows-1252, and the map records `"source_encoding": "cp1252"` so `restore` writes
-  the values back in that encoding. When a restored value has a character that
-  Windows-1252 lacks, the output is written as UTF-8 and a note says so.
+  logs). The note "input read as Windows-1252" is printed and the output is written
+  as Windows-1252.
 - Otherwise, bytes that are not valid UTF-8 (a mostly UTF-8 file with a few stray
   bytes) are kept unchanged in the output, and the rest of the file is still scanned.
   A name or value that contains such a byte is not matched, so the report and stderr
   carry a note with the number of bytes. Converting such a file to UTF-8 first gives
   the best result.
+- When the input was not plain UTF-8, the map records it in `source_encoding`
+  (`cp1252`, `utf-8+surrogateescape` for the stray-byte case, or `utf-16-le`,
+  `utf-16-be`, `utf-32-le`, `utf-32-be`). `piigex restore` then reads and writes the
+  reply in exactly that encoding, so restoring the redacted file gives back the
+  original bytes when every token stands for one written form. A reply that is
+  clearly in another encoding (it does not decode in the recorded one, its byte order
+  mark differs, or it is UTF-8 with multi-byte characters while the map says
+  Windows-1252) is detected as usual, with a note. When a restored value has a
+  character that Windows-1252 lacks, the output is written as UTF-8 with a note. The
+  Python `restore()` works on text and ignores this key.
 - Input that contains NUL characters is refused with exit status 2 and nothing is
   written. This is usually UTF-16 or UTF-32 without a byte order mark, or a binary
   file. A UTF-16 or UTF-32 file whose length does not fit the encoding is refused
@@ -147,6 +155,9 @@ If the input already contains strings shaped like tokens (for example a transcri
 was redacted before), their numbers are reserved: the first new person is
 `{{PERSON_2}}` when `{{PERSON_1}}` is already in the text, and `restore` leaves the old
 literal alone.
+
+When the input was not plain UTF-8 the map also has a `source_encoding` key (see
+[Encodings](#encodings)).
 
 Without `--map`, no map is written and piigex says on stderr that the output cannot be
 restored.

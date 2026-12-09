@@ -199,7 +199,7 @@ def _cmd_transcript(args: argparse.Namespace) -> int:
 
 
 def _cmd_restore(args: argparse.Namespace) -> int:
-    from piigex.transcript.redactor import decode_bytes, encode_output, restore
+    from piigex.transcript.redactor import decode_as, encode_output, restore
     from piigex.transcript.segments import TranscriptFormatError
 
     if args.map_path == "-":
@@ -222,10 +222,10 @@ def _cmd_restore(args: argparse.Namespace) -> int:
         _err(f"the map is not valid JSON: {exc}")
         return 2
     try:
-        text, encoding = decode_bytes(data)
         source = token_map.get("source_encoding") if isinstance(token_map, dict) else None
-        if encoding == "utf-8" and source == "cp1252" and data.isascii():
-            encoding = "cp1252"
+        text, encoding, decode_note = decode_as(data, source)
+        if decode_note:
+            _err(f"note: {decode_note}")
         restored = restore(text, token_map)
     except TranscriptFormatError as exc:
         _err(f"{exc}; nothing written")

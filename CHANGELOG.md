@@ -40,8 +40,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     order mark are kept. UTF-16 and UTF-32 are read when they start with a byte
     order mark; a legacy file is read and written back as Windows-1252; stray
     non-UTF-8 bytes are kept unchanged and noted; input with NUL
-    characters is refused. The transcript code loads on first use, so
-    `import piigex` is not slower.
+    characters is refused. For any input that is not plain UTF-8 the map records
+    `source_encoding`, and `piigex restore` writes the reply back in that encoding.
+    The transcript code loads on first use, so `import piigex` is not slower.
   - See `docs/transcript.md` and `examples/transcript_redact.py`.
 - `Scrubber(prefer=[...])` and `--prefer` on the CLI. Each entry is a region
   code or a detector name, in priority order. It only breaks ties between

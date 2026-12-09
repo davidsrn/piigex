@@ -34,6 +34,10 @@ _UTF8_MULTIBYTE = re.compile(
     rb"|[\xf1-\xf3][\x80-\xbf]{3}|\xf4[\x80-\x8f][\x80-\xbf]{2}"
 )
 _CP1252_NOTE = "input read as Windows-1252"
+MIXED_UTF8 = "utf-8+surrogateescape"
+_SOURCE_ENCODINGS = frozenset(
+    {"cp1252", MIXED_UTF8, "utf-16-le", "utf-16-be", "utf-32-le", "utf-32-be"}
+)
 _CP1252_FALLBACK_NOTE = (
     "output has characters that do not exist in Windows-1252, so it was written as UTF-8"
 )
@@ -81,7 +85,50 @@ def decode_bytes(data: bytes) -> tuple[str, str]:
 
 
 def encode_text(text: str, encoding: str) -> bytes:
-    return text.encode(encoding, errors="surrogateescape" if encoding == "utf-8" else "strict")
+    if encoding in ("utf-8", MIXED_UTF8):
+        return text.encode("utf-8", errors="surrogateescape")
+    return text.encode(encoding)
+
+
+def decode_as(data: bytes, source: object) -> tuple[str, str, str | None]:
+    # Decode a reply with the encoding the map recorded for the redacted input, so
+    # restore writes the values back the way the original file had them. A reply
+    # that is clearly in another encoding falls back to detection, with a note.
+    if isinstance(source, str) and source in _SOURCE_ENCODINGS:
+        bom = next((b for b, enc, _ in _BOMS if data.startswith(b)), None)
+        if source == MIXED_UTF8:
+            if bom is None:
+                return data.decode("utf-8", errors="surrogateescape"), source, None
+        elif source == "cp1252":
+            utf8 = _strict_utf8(data)
+            if bom is None and not (utf8 and _UTF8_MULTIBYTE.search(data)):
+                try:
+                    return data.decode("cp1252"), source, None
+                except UnicodeDecodeError:
+                    pass
+        else:
+            expected = next(b for b, enc, _ in _BOMS if enc == source)
+            if bom == expected:
+                try:
+                    return data.decode(source), source, None
+                except UnicodeDecodeError:
+                    pass
+        text, encoding = decode_bytes(data)
+        return (
+            text,
+            encoding,
+            f"the input is not {source} like the redacted file; its encoding was detected",
+        )
+    text, encoding = decode_bytes(data)
+    return text, encoding, None
+
+
+def _strict_utf8(data: bytes) -> bool:
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    return True
 
 
 def encode_output(text: str, encoding: str) -> tuple[bytes, str | None]:
@@ -330,10 +377,11 @@ class TranscriptRedactor:
                 encoding = "utf-8"
         result.report["encoding"] = encoding
         token_map = result.token_map
-        if encoding == "cp1252":
-            # An all-ASCII redacted copy carries no hint of its encoding, so the
-            # map remembers it for restore.
-            token_map = {**token_map, "source_encoding": "cp1252"}
+        source = MIXED_UTF8 if stray else encoding
+        if source != "utf-8":
+            # The redacted copy is often plain ASCII and carries no hint of its
+            # encoding, so the map remembers it for restore.
+            token_map = {**token_map, "source_encoding": source}
         return TranscriptResult(result.text, token_map, result.report, None, encoding)
 
     def redact_text(
@@ -601,6 +649,8 @@ __all__ = [
     "TranscriptFormatError",
     "TranscriptRedactor",
     "TranscriptResult",
+    "MIXED_UTF8",
+    "decode_as",
     "decode_bytes",
     "dump_map",
     "encode_output",
