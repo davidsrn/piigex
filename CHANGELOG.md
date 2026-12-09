@@ -36,9 +36,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     counts and kinds but never values.
   - `--self` reads the git user name, OS account and host name. It never reads the
     git email address.
-  - Output and map files are written atomically. BOM, UTF-16 input and CRLF line
-    endings are kept. The transcript code loads on first use, so `import piigex` is
-    not slower.
+  - Output and map files are written atomically. CRLF line endings and the byte
+    order mark are kept. UTF-16 and UTF-32 are read when they start with a byte
+    order mark; stray non-UTF-8 bytes are kept unchanged and noted; input with NUL
+    characters is refused. The transcript code loads on first use, so
+    `import piigex` is not slower.
   - See `docs/transcript.md` and `examples/transcript_redact.py`.
 - `Scrubber(prefer=[...])` and `--prefer` on the CLI. Each entry is a region
   code or a detector name, in priority order. It only breaks ties between

@@ -26,9 +26,10 @@ identifiers in free text or JSON payloads:
 piigex detects values whose shape is fully specified: tax IDs, social security
 numbers, IBANs, BICs, credit cards, email addresses, IP addresses, MAC addresses.
 The core detectors do not detect names, organisations, addresses, or other free-form
-sensitive content. [Transcript mode](transcript.md) adds names, but only those with an
-anchor such as "my name is" or a git author line. For that, use a NER-based tool such as
+sensitive content. For that, use a NER-based tool such as
 [Microsoft Presidio](https://microsoft.github.io/presidio/).
+[Transcript mode](transcript.md) does find names, but only those with an anchor such
+as "my name is" or a git author line.
 
 ## Quickstart
 

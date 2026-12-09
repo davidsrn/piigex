@@ -18,7 +18,7 @@ session = [
         "message": {
             "role": "user",
             "content": "Hi, my name is Marta Núñez. Ana Ruiz asked me to fix the export. "
-            "Her IBAN GB29NWBK60161331926819 shows up twice.",
+            "Her IBAN GB29NWBK60161331926819 is in the export.",
         },
     },
     {
@@ -66,6 +66,9 @@ if __name__ == "__main__":
     print("audit failures:", result.report["audit"]["failures"])
 
     # The map holds the original values. Keep it on this machine.
-    reply = "{{PERSON_3}} wrote it on {{HOST_1}}; ask {{PERSON_2}} to rotate {{SECRETS_ANTHROPIC_KEY_1}}"
+    reply = (
+        "{{PERSON_3}} wrote it on {{HOST_1}}; "
+        "ask {{PERSON_2}} to rotate {{SECRETS_ANTHROPIC_KEY_1}}"
+    )
     print("--- AI reply, restored locally ---")
     print(restore(reply, result.token_map))

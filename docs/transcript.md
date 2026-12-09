@@ -58,10 +58,23 @@ objects and returns them in `result.data`. See
 
 JSON is edited in place: only string values that change are rewritten, so key order,
 spacing, numbers and the rest of the file stay byte for byte the same. The output is
-parsed again and compared with the input before anything is written. A UTF-8 byte
-order mark, UTF-16 input (as written by Windows PowerShell) and CRLF line endings are
-kept. A JSONL line that is not valid JSON is redacted as plain text and counted in the
-report.
+parsed again and compared with the input before anything is written. CRLF line
+endings are kept. A JSONL line that is not valid JSON is redacted as plain text and
+counted in the report.
+
+### Encodings
+
+- Input is read as UTF-8, with or without a byte order mark. UTF-16 and UTF-32 are read
+  when the file starts with their byte order mark (Windows PowerShell 5 writes UTF-16
+  this way). The output is written in the same encoding, with the same mark.
+- Bytes that are not valid UTF-8 are kept unchanged in the output, and the rest of the
+  file is still scanned. A name or value that contains such a byte is not matched, so
+  the report and stderr carry a note with the number of bytes. Convert legacy
+  encodings such as Windows-1252 to UTF-8 first.
+- Input that contains NUL characters is refused with exit status 2 and nothing is
+  written. This is usually UTF-16 or UTF-32 without a byte order mark, or a binary
+  file. A UTF-16 or UTF-32 file whose length does not fit the encoding is refused
+  the same way.
 
 ## What is redacted
 
@@ -92,13 +105,14 @@ report.
   but a git `Author:` line there does.
 - A first or last name that is also a common word (Will, Mark, Rosa) is not redacted on
   its own unless you pass the name with `--name`. The full name is still redacted.
-- JSON keys. They are schema, not content. The audit warns when a known name appears in
-  a key.
+- JSON keys. They are schema, not content. The audit warns when a known name or a
+  valid identifier appears in a key.
 - Opaque values: UUIDs, timestamps, long base64 blobs such as thinking signatures and
   images, and base64 `data:` URIs. They stay byte for byte the same. The audit warns
   when a known name or a valid identifier appears inside a blob.
-- Values of `type` and `role` keys that look like schema words, unless the whole value
-  is a known name, account or host.
+- Names inside `type` and `role` values that look like schema words (`"type": "ana_report"`),
+  unless the whole value is a known name, account or host. Identifiers in them are
+  still redacted.
 
 ## The map and restore
 
@@ -164,7 +178,8 @@ piigex restore IN --map MAP [-o OUT]
   match a known person or account are redacted.
 - `--no-secrets` turns the `secrets` detectors off.
 - `--regions`, `--detectors`, `--exclude` and `--prefer` choose detectors as for
-  `piigex scrub`.
+  `piigex scrub`. The `secrets` detectors are still added on top of `--regions` or
+  `--detectors` unless you pass `--no-secrets`; use `--exclude` to drop single ones.
 
 Exit status: `0` on success, `1` when the strict audit fails, `2` for bad arguments,
 unreadable input, malformed JSON in forced `--format json` mode, or a refused path.
