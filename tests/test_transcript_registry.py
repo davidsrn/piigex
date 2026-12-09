@@ -578,6 +578,11 @@ def test_alias_patterns_are_linear() -> None:
             "%u00" * 12_500,
             "1m" * 25_000,
             "\x1b[0mMarta" * 5_000,
+            "\x1b(" * 25_000,
+            "?1" * 25_000,
+            "\\U0001F60" * 5_000,
+            "\\u001b7" * 7_142,
+            "\x1b7Marta" * 5_000,
         ]:
             start = time.perf_counter()
             for _ in pattern.finditer(text):
@@ -1087,3 +1092,104 @@ def test_never_register_proper_prefix_of_profile(texts: list[str]) -> None:
 def test_ansi_and_particle_redaction_scales_linearly(unit: str) -> None:
     reg = build(["/home/mnunez/x"], names=["Marta Núñez", "Ana De La Cruz"])
     assert _scales_linearly(lambda t: _redact_time(reg, t), unit)
+
+
+# --- M3.8 review round 1 -----------------------------------------------------------------
+
+_SEQUENCES = ["[?25h", "[?25l", "[?2004h", "[1E", "[3L", "[6n", "(B", "7", "[1P", "[2X", "[1M"]
+
+
+@pytest.mark.parametrize("seq", _SEQUENCES)
+@pytest.mark.parametrize("esc", ["\x1b", "\\u001b"], ids=["raw", "literal"])
+def test_names_after_terminal_sequences(esc: str, seq: str) -> None:
+    reg = build([], names=["Marta Núñez"])
+    text = f"{esc}{seq}Marta"
+    out = Run(reg)(text)
+    assert out == f"{esc}{seq}{{{{PERSON_1}}}}"
+    assert reg.audit(text) == 1
+    assert reg.audit(out) == 0
+
+
+@pytest.mark.parametrize("text", ["\\U0001F600Marta", "\\x1b7Marta", "\\e7Marta", "\\0337Marta"])
+def test_names_after_long_and_short_escapes(text: str) -> None:
+    reg = build([], names=["Marta Núñez"])
+    assert Run(reg)(text) == text.replace("Marta", "{{PERSON_1}}")
+    assert reg.audit(text) == 1
+
+
+@pytest.mark.parametrize("esc", ["\x1b", "\\u001b"], ids=["raw", "literal"])
+def test_bracketed_paste_prompt_registers_account(esc: str) -> None:
+    line = f"{esc}[?2004hmnunez@workbox:~/repo$ ls"
+    reg = build([line], zone="machine")
+    assert [a.value for a in reg.accounts] == ["mnunez"]
+    out = Run(reg)(line)
+    assert out == f"{esc}[?2004h{{{{USER_1}}}}@{{{{HOST_1}}}}:~/repo$ ls"
+    assert reg.audit(out, scrubber=Scrubber(detectors=[])) == 0
+
+
+def test_salutation_does_not_register_contraction() -> None:
+    reg = build(["Hi, I'm Ana Ruiz."])
+    assert person_names(reg) == ["Ana Ruiz"]
+    assert Run(reg)("I'm here, I'm Ana") == "I'm here, I'm {{PERSON_1}}"
+
+
+def test_particle_alias_with_common_core_has_caps_and_title_forms() -> None:
+    run = Run(build(["me llamo Ana del Campo"]))
+    assert run("DEL CAMPO said, del Campo, Del Campo") == (
+        "{{PERSON_1}} said, {{PERSON_1}}, {{PERSON_1}}"
+    )
+    assert run("centro del campo") == "centro del campo"
+
+
+@pytest.mark.parametrize(
+    ("intro", "prose"),
+    [
+        ("me llamo Marta Domingo Núñez", "el domingo y el Domingo"),
+        ("my name is Jo English", "in english and English"),
+        ("my name is Ana March", "in march and March"),
+        ("my name is Bob French", "french fries and French"),
+    ],
+)
+def test_calendar_and_nationality_surnames_get_no_alias(intro: str, prose: str) -> None:
+    run = Run(build([intro]))
+    assert run(prose) == prose
+    full = intro.split(" is ")[-1].split(" llamo ")[-1]
+    assert run(f"{full} said") == "{{PERSON_1}} said"
+
+
+def test_seeded_month_surname_is_capitalized_only() -> None:
+    run = Run(build([], names=["Ana March"]))
+    assert run("March said, in march") == "{{PERSON_1}} said, in march"
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("`C:\\Users\\Qz Leeman`", "`C:\\Users\\{{USER_1}}`"),
+        ("(C:\\Users\\Qz Leeman)", "(C:\\Users\\{{USER_1}})"),
+        ("C:\\Users\\Qz Leeman:", "C:\\Users\\{{USER_1}}:"),
+        ("[C:\\Users\\Qz Leeman]", "[C:\\Users\\{{USER_1}}]"),
+        ("C:\\Users\\Qz Leeman, then", "C:\\Users\\{{USER_1}}, then"),
+        ("C:\\Users\\Qz\u00a0Leeman\\x", "C:\\Users\\{{USER_1}}\\x"),
+        ("C:\\Users\\Qz   Leeman\\x", "C:\\Users\\{{USER_1}}\\x"),
+    ],
+)
+def test_profile_terminators_and_separators(line: str, expected: str) -> None:
+    reg = build([line], zone="machine")
+    assert [a.value.split() for a in reg.accounts] == [["Qz", "Leeman"]]
+    assert Run(reg)(line) == expected
+
+
+@pytest.mark.parametrize(
+    ("line", "account"),
+    [("C:\\Users\\jo park", "jo"), ("C:\\Users\\bob is here, ok", "bob")],
+)
+def test_lowercase_prose_after_profile_is_trimmed(line: str, account: str) -> None:
+    assert [a.value for a in build([line], zone="machine").accounts] == [account]
+
+
+def test_confirmed_profile_absorbs_soft_and_respaced_forms() -> None:
+    texts = ["C:\\Users\\Qz Leeman, then", "C:\\Users\\Qz  Leeman\\x", "C:\\Users\\Qz Leeman\\y"]
+    reg = build(texts, zone="machine")
+    assert [a.value for a in reg.accounts] == ["Qz  Leeman"]
+    assert Run(reg)("C:\\Users\\Qz Leeman\\y") == "C:\\Users\\{{USER_1}}\\y"
