@@ -27,6 +27,8 @@ _FORMATS: frozenset[str] = frozenset({"auto", "text", "json", "jsonl"})
 _TOKEN_PARTS = re.compile(r"\{\{([A-Z][A-Z0-9_]*)_(\d+)\}\}")
 _MEMO_CHARS = 32_000_000
 _ESCAPED = re.compile("[\udc80-\udcff]")
+# Characters a valid multi-byte UTF-8 sequence decodes to (not a BOM, not a kept byte).
+_UTF8_CHARS = re.compile("[^\x00-\x7f\udc80-\udcff\ufeff]")
 _ESCAPED_BRACE = re.compile(r"\\u007[bB]")
 _UTF8_MULTIBYTE = re.compile(
     rb"[\xc2-\xdf][\x80-\xbf]|\xe0[\xa0-\xbf][\x80-\xbf]|[\xe1-\xec\xee\xef][\x80-\xbf]{2}"
@@ -382,7 +384,12 @@ class TranscriptRedactor:
         self, data: bytes, *, format: FormatOption = "auto", filename: str | None = None
     ) -> TranscriptResult:
         text, encoding = decode_bytes(data)
-        result = self.redact_text(text, format=format, filename=filename)
+        alt = None
+        if encoding == "cp1252" and _UTF8_MULTIBYTE.search(data):
+            # The file also holds valid UTF-8 sequences; the audit checks them read
+            # as UTF-8, so a UTF-8 name in a mostly Windows-1252 file fails closed.
+            alt = data.decode("utf-8", errors="surrogateescape")
+        result, _, _ = self._run(text, format, filename, alt)
         if encoding == MIXED_UTF8:
             stray = len(_ESCAPED.findall(text))
             result.report["notes"].append(
@@ -416,6 +423,25 @@ class TranscriptRedactor:
 
     # --- pipeline -------------------------------------------------------------------------
 
+    def _utf8_hits(
+        self, alt: str, output: str, fmt: Format, reg: Registry, scrubber: Scrubber
+    ) -> int:
+        # Read the redacted Windows-1252 output back as UTF-8 and count what the
+        # registries, watchers and detectors find there that touches a character
+        # from a valid multi-byte UTF-8 sequence.
+        try:
+            out_alt = encode_text(output, "cp1252").decode("utf-8", errors="surrogateescape")
+            alt_segments = formats.read_segments(alt, fmt)
+            out_segments = formats.read_segments(out_alt, fmt)
+            keys = formats.read_keys(out_alt, fmt) if fmt != "text" else []
+        except (UnicodeError, TranscriptFormatError, ValueError):
+            return 1
+        alt_reg = Registry.build(alt_segments, names=self.names, redact_remotes=self.redact_remotes)
+        check = _StrayCheck([reg, alt_reg], scrubber)
+        return sum(check.count_utf8(s.text) for s in out_segments) + sum(
+            check.count_utf8(k) for k in keys
+        )
+
     def _detectors(self) -> list[Detector]:
         if self.detectors is not None:
             names = list(self.detectors)
@@ -426,7 +452,7 @@ class TranscriptRedactor:
         return get_detectors(names=names, exclude=self.exclude)
 
     def _run(
-        self, text: str, fmt_opt: str, filename: str | None
+        self, text: str, fmt_opt: str, filename: str | None, alt: str | None = None
     ) -> tuple[TranscriptResult, list[Segment], dict[int, str]]:
         if fmt_opt not in _FORMATS:
             raise ValueError(f"unknown format {fmt_opt!r}: use auto, text, json or jsonl")
@@ -465,6 +491,8 @@ class TranscriptRedactor:
         output = formats.write(text, fmt, segments, new_texts)
         stray = _StrayCheck([reg] if shadow_reg is None else [reg, shadow_reg], scrubber)
         audit = _audit(output, fmt, segments, reg, scrubber, keyed, stray)
+        if alt is not None:
+            audit.failures["stray_bytes"] += self._utf8_hits(alt, output, fmt, reg, scrubber)
         report = _report(fmt, text, output, segments, new_texts, values, reserved, reg.notes, audit)
         token_map = values.to_map()
         return TranscriptResult(output, token_map, report), segments, new_texts
@@ -636,7 +664,15 @@ class _StrayCheck:
         if not text or _ESCAPED.search(text) is None:
             return 0
         marks = [m.span() for m in _ESCAPED.finditer(text)]
-        shadow = _shadow(text)
+        return self._groups(text, _shadow(text), marks)
+
+    def count_utf8(self, text: str) -> int:
+        # The same check on a UTF-8 reading, where the marked characters are the
+        # ones decoded from valid multi-byte sequences.
+        marks = [m.span() for m in _UTF8_CHARS.finditer(text)]
+        return self._groups(text, text, marks) if marks else 0
+
+    def _groups(self, text: str, shadow: str, marks: list[tuple[int, int]]) -> int:
         tokens = [m.span() for m in TOKEN_RE.finditer(shadow)]
         spans: list[tuple[int, int]] = []
         for reg in self.regs:

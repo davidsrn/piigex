@@ -890,6 +890,43 @@ def test_utf8_bom_with_cp1252_body() -> None:
     assert res.to_bytes() == codecs.BOM_UTF8 + b"Je suis {{PERSON_1}}.\n"
 
 
+CP1252_TAIL = "Jo Park: \u201chola\u201d \u00bfqu\u00e9 tal? se\u00f1or\n".encode("cp1252")
+
+
+@pytest.mark.parametrize(
+    ("utf8", "names"),
+    [
+        ("Ana Ruiz: Je suis Marta Núñez.\n", ()),
+        ("I spoke with Marta Núñez.\n", ("Marta Núñez",)),
+        ("mail marta.núñez@example.com\n", ()),
+    ],
+)
+def test_utf8_name_in_cp1252_file_fails_closed(utf8: str, names: tuple[str, ...]) -> None:
+    # More Windows-1252 bytes than UTF-8 sequences: the file is read as
+    # Windows-1252, and the UTF-8 parts are audited read as UTF-8.
+    data = utf8.encode() + CP1252_TAIL
+    res = TranscriptRedactor(names=names).redact_bytes(data)
+    assert res.encoding == "cp1252"
+    assert res.report["audit"]["failure_kinds"]["stray_bytes"] >= 1
+
+
+def test_utf8_check_passes_harmless_sequences_in_cp1252_file() -> None:
+    data = "CAFÉ\u00a0: oui. ".encode("cp1252") + "Je suis Marta Núñez.\n".encode("cp1252")
+    res = TranscriptRedactor().redact_bytes(data + CP1252_TAIL)
+    assert res.encoding == "cp1252"
+    assert res.report["audit"]["failures"] == 0
+
+
+def test_utf8_check_fails_closed_when_output_is_unreadable(monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(text: str, fmt: object) -> list[object]:
+        raise ValueError("unreadable")
+
+    data = "Je suis Marta Núñez. ".encode("cp1252") + "CAFÉ\u00a0: oui\n".encode("cp1252")
+    red = TranscriptRedactor()
+    monkeypatch.setattr(redactor.formats, "read_segments", broken)
+    assert red._utf8_hits(data.decode("utf-8", "surrogateescape"), "x", "text", None, None) == 1  # type: ignore[arg-type]
+
+
 MIXED_PREFIX = "café über naïve: ".encode()
 
 
