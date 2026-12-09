@@ -829,3 +829,71 @@ def test_perf_repeated_secret_keys() -> None:
 def test_nested_value_inside_redacted_value_without_validation() -> None:
     s = Scrubber(detectors=["secrets_assignment"], validate=False)
     assert s.clean('TOKEN="{password=hunter22}"') == 'TOKEN="{{SECRETS_ASSIGNMENT}}"'
+
+
+GLUED_KEYS = [
+    "PGPASSWORD",
+    "DBPASSWORD",
+    "MYSQLPASSWORD",
+    "REDISPASSWORD",
+    "mypassword",
+    "userpassword",
+    "dbpassword",
+    "sslpassword",
+    "userpasswd",
+    "htpasswd",
+    "APITOKEN",
+    "GITHUBTOKEN",
+    "mytoken",
+    "accesstoken",
+    "authtoken",
+    "refreshtoken",
+    "sessiontoken",
+    "bearertoken",
+    "clientsecret",
+    "SECRETKEY",
+    "xapikey",
+]
+
+
+@pytest.mark.parametrize("key", GLUED_KEYS)
+def test_glued_long_keyword_is_a_key(key: str) -> None:
+    s = Scrubber(detectors=["secrets_assignment"])
+    assert s.clean(f"{key}=hunter22 psql") == f"{key}={{{{SECRETS_ASSIGNMENT}}}} psql"
+    assert is_secret_key(key)
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "secretary",
+        "tokenizer",
+        "passport",
+        "bypass",
+        "spin",
+        "pinned",
+        "max_tokens",
+        "token_count",
+        "auth_timeout",
+        "token_refresh_interval",
+        "auth_port",
+        "secret_rotation_days",
+        "token_budget",
+        "password_policy",
+        "auth_method",
+        "auth_provider",
+        "token_endpoint",
+        "pinMode",
+    ],
+)
+def test_non_credential_keys_stay_plain(key: str) -> None:
+    assert not is_secret_key(key)
+
+
+def test_json_descriptor_numbers_stay_numbers() -> None:
+    s_json = Scrubber(detectors=["secrets_assignment"]).clean_json(
+        {"auth_timeout": 30000, "auth_port": 443123, "pin": 1234}
+    )
+    assert s_json["auth_timeout"] == 30000
+    assert s_json["auth_port"] == 443123
+    assert s_json["pin"] == "{{SECRETS_ASSIGNMENT}}"

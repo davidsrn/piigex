@@ -216,8 +216,12 @@ and to dict keys in `clean_json`.
   value runs to the end of the line.
 - An unquoted value ends at whitespace or a quote, so `password=correct horse`
   redacts only `correct`.
-- Keys are matched on words. A keyword glued to other letters in an all-caps
-  key, such as `DBPASSWORD`, is not recognised.
+- Short keywords (`pass`, `pwd`, `auth`, `pin`, access and private keys) count only
+  at the start of a key word, so `DB_PASS` and `redisPass` match but `bypass` does
+  not. Long keywords (password, passwd, secret, token, api key, credentials) also match
+  when glued to letters in front, as in `PGPASSWORD` or `clientsecret`.
+- Keys whose last word is a setting such as `timeout`, `port`, `count`, `type` or
+  `endpoint` are not credentials (`auth_timeout`, `token_endpoint`).
 
 ## `TokenMap`
 
