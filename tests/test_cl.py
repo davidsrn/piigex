@@ -68,6 +68,11 @@ def test_rut_not_inside_word_or_number(rut_scrubber: Scrubber) -> None:
     assert rut_scrubber.scan("112345678-5") == []
 
 
+@pytest.mark.parametrize("text", ["ref 20-12345678-5", "acct 2024-12345678-5", "9-12.345.678-5"])
+def test_rut_not_after_digit_dash(rut_scrubber: Scrubber, text: str) -> None:
+    assert rut_scrubber.scan(text) == []
+
+
 def test_rut_normalize() -> None:
     s = Scrubber(detectors=["cl_rut"], stable_tokens=True)
     assert s.clean("12.345.670-k / 12345670-K") == "{{CL_RUT_1}} / {{CL_RUT_1}}"
