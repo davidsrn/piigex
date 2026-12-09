@@ -12,6 +12,7 @@ class Detector(ABC):
     region: ClassVar[str]
     feasibility: ClassVar[str]
     default_enabled: ClassVar[bool]
+    value_group: ClassVar[str | None] = None
 
     @abstractmethod
     def validate(self, candidate: str) -> bool: ...

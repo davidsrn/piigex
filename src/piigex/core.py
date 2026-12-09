@@ -12,6 +12,10 @@ from piigex.types import Match
 
 _SAFE_FLAGS = re.ASCII
 
+# (detector, span end, value, valid, span start, full match end). The span is the
+# detector's value_group when it has one, else the whole match.
+_Candidate = tuple[Detector, int, str, bool, int, int]
+
 
 def _format_key(k: object) -> str:
     sk = str(k)
@@ -56,6 +60,15 @@ class Scrubber:
             parts = [f"(?P<{d.name}>{d.pattern.pattern})" for d in self._detectors]
             combined_flags = _SAFE_FLAGS
             for d in self._detectors:
+                g = d.value_group
+                if g is not None and (
+                    g not in d.pattern.groupindex or not g.startswith(f"{d.name}_")
+                ):
+                    # Group names share one namespace in the combined regex.
+                    raise ValueError(
+                        f"Detector {d.name!r} value_group {g!r} must be a named group "
+                        f"in its pattern, prefixed with {d.name + '_'!r}"
+                    )
                 extra = d.pattern.flags & ~(re.UNICODE | _SAFE_FLAGS)
                 if extra:
                     # int() forces a stable numeric format across Python versions;
@@ -79,14 +92,15 @@ class Scrubber:
             if m is None:
                 break
             start = m.start()
-            candidates: list[tuple[Detector, int, str, bool]] = []
+            candidates: list[_Candidate] = []
             for det in self._detectors:
                 dm = det.pattern.match(text, start)
                 if dm is None:
                     continue
-                value = dm.group(0)
+                g = det.value_group or 0
+                value = dm.group(g)
                 valid = det.validate(value)
-                candidates.append((det, dm.end(), value, valid))
+                candidates.append((det, dm.end(g), value, valid, dm.start(g), dm.end()))
             if not candidates:  # pragma: no cover
                 # Defensive: the combined regex matched here, so at least one
                 # detector pattern must also match. Guard against infinite loop.
@@ -99,23 +113,21 @@ class Scrubber:
             best = max(candidates, key=lambda c: c[1])
             if self._prefer_rank:
                 best = self._pick_preferred(candidates, best[1])
-            det, end, value, valid = best
+            det, end, value, valid, span_start, match_end = best
             results.append(
                 Match(
                     name=det.name,
                     token=det.token,
-                    start=start,
+                    start=span_start,
                     end=end,
                     value=value,
                     valid=valid,
                 )
             )
-            pos = end if end > start else start + 1
+            pos = match_end if match_end > start else start + 1
         return results
 
-    def _pick_preferred(
-        self, candidates: list[tuple[Detector, int, str, bool]], end: int
-    ) -> tuple[Detector, int, str, bool]:
+    def _pick_preferred(self, candidates: list[_Candidate], end: int) -> _Candidate:
         # Only candidates tied on the longest end compete; min() keeps registry
         # order among equal ranks, so prefer never lets a shorter match win.
         longest = [c for c in candidates if c[1] == end]
