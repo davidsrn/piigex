@@ -220,7 +220,7 @@ def test_partial_overlap_keeps_main_match_even_with_prefer() -> None:
     register(_SpanDetector())
     try:
         s = Scrubber(detectors=["_test_kv", "_test_span"], prefer=["_test_kv"])
-        assert s.clean("SECRET=ab1234;x") == "SECRET=ab{{SPAN}}"
+        assert s.clean("SECRET=ab1234;x") == "SECRET={{TEST_KV}}{{SPAN}}"
     finally:
         _REGISTRY.pop("_test_kv", None)
         _REGISTRY.pop("_test_span", None)
@@ -250,3 +250,67 @@ def test_results_sorted_by_start() -> None:
     text = f"PASSWORD=hunter22 {IBAN} TOKEN=abcd1234 {AWS}"
     starts = [m.start for m in s.scan(text)]
     assert starts == sorted(starts) and len(starts) == 4
+
+
+class _KeyAwareDetector(Detector):
+    name = "_test_keyed"
+    token = "KEYED"
+    region = "intl"
+    feasibility = "high"
+    default_enabled = False
+    key_aware = True
+    pattern = re.compile(r"(?!)")
+
+    def validate(self, candidate: str) -> bool:
+        return True
+
+    def match_key(self, key: str) -> bool:
+        return key == "magic"
+
+    def validate_keyed(self, value: str) -> bool:
+        return value != "skip"
+
+
+def test_key_aware_found_by_classvar_not_name() -> None:
+    assert Detector.key_aware is False
+    register(_KeyAwareDetector())
+    try:
+        s = Scrubber(detectors=["_test_keyed"])
+        out = s.clean_json({"magic": "abc", "other": "abc", "nested": {"magic": "skip"}})
+        assert out == {"magic": "{{KEYED}}", "other": "abc", "nested": {"magic": "skip"}}
+    finally:
+        _REGISTRY.pop("_test_keyed", None)
+
+
+def test_base_detector_key_hooks_default() -> None:
+    register(_KeyValueDetector())
+    try:
+        det = Scrubber(detectors=["_test_kv"])._det_by_name["_test_kv"]
+        assert det.match_key("password") is False
+        assert det.validate_keyed("skip") is False
+        assert det.validate_keyed("abcd") is True
+    finally:
+        _REGISTRY.pop("_test_kv", None)
+
+
+class _EqDetector(Detector):
+    name = "_test_eq"
+    token = "EQ"
+    region = "intl"
+    feasibility = "high"
+    default_enabled = False
+    pattern = re.compile(r"=[a-z]{2}\d{2}", re.ASCII)
+
+    def validate(self, candidate: str) -> bool:
+        return True
+
+
+def test_main_match_from_key_into_value_leaves_no_value_chars() -> None:
+    register(_KeyValueDetector())
+    register(_EqDetector())
+    try:
+        s = Scrubber(detectors=["_test_kv", "_test_eq"])
+        assert s.clean("SECRET=ab1234;") == "SECRET{{EQ}}{{TEST_KV}};"
+    finally:
+        _REGISTRY.pop("_test_kv", None)
+        _REGISTRY.pop("_test_eq", None)
