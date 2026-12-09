@@ -1,6 +1,6 @@
 # Coverage
 
-piigex has 90 detectors across 27 regions. 72 of them are on by default. The other 18 are opt-in: phone numbers and shape-only identifiers, kept off because they produce more false positives.
+piigex has 91 detectors across 28 regions. 73 of them are on by default. The other 18 are opt-in: phone numbers and shape-only identifiers, kept off because they produce more false positives.
 
 Each detector pairs a pre-compiled regex with a checksum validator. Validators delegate to `python-stdnum` where possible and are hand-rolled otherwise. With `validate=True` (the default), only checksum-valid matches are redacted.
 
@@ -33,6 +33,7 @@ Each detector pairs a pre-compiled regex with a checksum validator. Validators d
 | International (`intl`) | 9 | 8 | 1 |
 | Italy (`it`) | 3 | 2 | 1 |
 | Lithuania (`lt`) | 1 | 1 | 0 |
+| Latvia (`lv`) | 1 | 1 | 0 |
 | Netherlands (`nl`) | 4 | 2 | 2 |
 | Poland (`pl`) | 3 | 3 | 0 |
 | Portugal (`pt`) | 5 | 3 | 2 |
@@ -198,6 +199,12 @@ Each detector pairs a pre-compiled regex with a checksum validator. Validators d
 | Detector name | Token | Feasibility | Default |
 |---|---|---|---|
 | `lt_asmens` | `{{LT_ASMENS}}` | high | on |
+
+### Latvia (`lv`)
+
+| Detector name | Token | Feasibility | Default |
+|---|---|---|---|
+| `lv_pk` | `{{LV_PK}}` | high | on |
 
 ### Netherlands (`nl`)
 

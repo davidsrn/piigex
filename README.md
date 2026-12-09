@@ -6,7 +6,7 @@ plus checksum validation. There is no ML model, no NLP pipeline, and no large de
 Use it to sanitize chatbot input before it hits an LLM, scrub logs, or redact customer
 support transcripts. Coverage spans 24 EU member states, the United Kingdom, the United States,
 Canada, and international identifiers including IBAN, BIC, credit cards, email, IP addresses, and
-MAC addresses, covering 27 regions in total.
+MAC addresses, covering 28 regions in total.
 
 ---
 
@@ -65,9 +65,9 @@ cat payload.json | piigex scan  --json    # match list with "path" field
 
 ## Coverage
 
-90 detectors across 27 regions. 72 are on by default. The other 18
+91 detectors across 28 regions. 73 are on by default. The other 18
 (phone numbers and low-risk shape-only IDs) are off, since they produce more false
-positives. Turn them on explicitly with `detectors=[...]` or `regions=[...]`.
+positives. Turn them on by name with `detectors=[...]`.
 
 | Region | Default-on detectors |
 |--------|---------------------|
@@ -91,6 +91,7 @@ positives. Turn them on explicitly with `detectors=[...]` or `regions=[...]`.
 | HU | `hu_anum` |
 | IE | `ie_pps` |
 | LT | `lt_asmens` |
+| LV | `lv_pk` |
 | PL | `pl_pesel`, `pl_nip`, `pl_regon` |
 | RO | `ro_cnp`, `ro_cf` |
 | SK | `sk_rc` |
@@ -99,7 +100,7 @@ positives. Turn them on explicitly with `detectors=[...]` or `regions=[...]`.
 | US | `us_ssn`, `us_ein`, `us_itin`, `us_atin`, `us_ptin`, `us_rtn`, `us_npi`, `us_dea`, `us_mbi` |
 | intl | `intl_iban`, `intl_eu_vat`, `intl_bic`, `intl_credit_card`, `intl_email`, `intl_ipv4`, `intl_ipv6`, `intl_mac` |
 
-Countries with VAT coverage only (via `intl_eu_vat`): CY, LV, LU, MT.
+Countries with VAT coverage only (via `intl_eu_vat`): CY, LU, MT.
 
 Opt-in detectors (default disabled, `feasibility="medium"`):
 - Phone: `intl_phone_e164`, `es_phone`, `it_phone`, `fr_phone`, `de_phone`, `pt_phone`, `nl_phone`, `be_phone`, `us_phone`

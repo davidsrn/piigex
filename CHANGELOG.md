@@ -48,12 +48,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     (`NNNN NNN NNN`) forms accepted. Province-specific; opt-in,
     `feasibility="medium"`.
 - `scripts/gen_coverage.py` now recognizes `ca` as Canada.
+- **Latvia region** (`lv`) with one default-on detector:
+  - `lv_pk`: personal code (personas kods). Uses `stdnum.lv.pvn`. Matches the
+    hyphenated `DDMMYY-CNNNN` form and the `32NNNN-NNNNN` form issued since July
+    2017. Both carry a mod-11 check digit, and the validator also rejects an
+    impossible birth date in the old form. The bare 11-digit form overlaps
+    `ee_ik`, `lt_asmens`, and `pl_pesel`; matching it would let the alphabetical
+    tie-break relabel Polish PESELs as `lv_pk`, so it is left out. Numbers that
+    start above 3 belong to legal entities and stay with `intl_eu_vat`.
+- `scripts/gen_coverage.py` now recognizes `lv` as Latvia.
 - `TokenMap` is now exported from the top-level `piigex` package.
 
 ### Fixed
 
 - `piigex.__version__` reported 0.1.0 after the 0.2.0 release. It is now read from the
   installed package metadata, and a test checks it against `pyproject.toml`.
+- The README said `regions=[...]` could turn on opt-in detectors. It cannot; only
+  `detectors=[...]` does, and the README now says so.
 
 ## [0.2.0] - 2026-05-18
 
