@@ -73,8 +73,6 @@ are off, since they produce more false positives. Turn them on by name with
 | Region | Default-on detectors |
 |--------|---------------------|
 | CA | `ca_sin` |
-| AU | `au_abn` |
-| NZ | `nz_ird` |
 | ES | `es_dni`, `es_nie`, `es_cif`, `es_nss`, `es_ccc`, `es_referencia_catastral` |
 | IT | `it_codice_fiscale`, `it_partita_iva` |
 | FR | `fr_nir`, `fr_nif`, `fr_siren`, `fr_siret`, `fr_tva` |
@@ -82,6 +80,7 @@ are off, since they produce more false positives. Turn them on by name with
 | PT | `pt_nif`, `pt_cc`, `pt_niss` |
 | NL | `nl_bsn`, `nl_btw` |
 | BE | `be_nn`, `be_bis`, `be_vat`, `be_eid` |
+| AU | `au_abn` |
 | AT | `at_vnr` |
 | BG | `bg_egn`, `bg_pnf` |
 | HR | `hr_oib` |
@@ -92,17 +91,18 @@ are off, since they produce more false positives. Turn them on by name with
 | GB | `gb_nhs`, `gb_nino`, `gb_utr`, `gb_vat` |
 | GR | `gr_amka` |
 | HU | `hu_anum` |
+| IS | `is_kennitala` |
 | IE | `ie_pps` |
 | LT | `lt_asmens` |
 | LV | `lv_pk` |
+| NZ | `nz_ird` |
+| NO | `no_fodselsnummer`, `no_mva` |
 | PL | `pl_pesel`, `pl_nip`, `pl_regon` |
 | RO | `ro_cnp`, `ro_cf` |
 | SK | `sk_rc` |
 | SI | `si_emso`, `si_maticna` |
 | SE | `se_personnummer`, `se_orgnr` |
 | CH | `ch_ahv`, `ch_uid`, `ch_vat` |
-| NO | `no_fodselsnummer`, `no_mva` |
-| IS | `is_kennitala` |
 | US | `us_ssn`, `us_ein`, `us_itin`, `us_atin`, `us_ptin`, `us_rtn`, `us_npi`, `us_dea`, `us_mbi` |
 | intl | `intl_iban`, `intl_eu_vat`, `intl_bic`, `intl_credit_card`, `intl_email`, `intl_ipv4`, `intl_ipv6`, `intl_mac` |
 
@@ -112,9 +112,12 @@ Opt-in detectors (default disabled, `feasibility="medium"`):
 - Phone: `intl_phone_e164`, `es_phone`, `it_phone`, `fr_phone`, `de_phone`, `pt_phone`, `nl_phone`, `be_phone`, `us_phone`
 - Shape-only IDs: `es_passport`, `es_matricula`, `fr_cni`, `pt_passport`, `nl_passport`, `be_ogm_vcs_delimited`, `us_passport`
 - Canada: `ca_bn`, `ca_bc_phn`
+- Bare digit IDs with a weak check digit: `au_tfn`, `au_acn`, `no_orgnr`
 
 Enable them by name: `Scrubber(detectors=["us_phone", "us_passport", ...])`. They
-stay off by default because phone numbers and shape-only IDs are noisier. The
+stay off by default because phone numbers and shape-only IDs are noisier, and a
+bare 8- or 9-digit number with a mod-10 or mod-11 check passes by chance far too
+often: about 45% of valid TFNs and ACNs also pass `us_ssn`. The
 `regions` and `min_feasibility` parameters only narrow the default set, so they
 cannot enable a `default_enabled=False` detector on their own.
 

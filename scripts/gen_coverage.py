@@ -132,7 +132,10 @@ def main() -> None:
         "## Notes on opt-in detectors\n\n"
         "Phone numbers and shape-only identifiers (passports, vehicle plates, French CNI, "
         "Belgian payment references) are off by default. They either lack a strong checksum "
-        "or share a shape with plenty of non-PII strings. Enable them by name:\n\n"
+        "or share a shape with plenty of non-PII strings. Bare digit IDs with a weak "
+        "check digit (`au_tfn`, `au_acn`, `no_orgnr`) are off too: a mod-10 or mod-11 "
+        "check on an 8- or 9-digit number passes by chance too often, and these shapes "
+        "overlap `us_ssn`, `fr_siren` and `nl_bsn`. Enable them by name:\n\n"
         "```python\n"
         "from piigex import Scrubber\n\n"
         's = Scrubber(detectors=["us_phone", "us_passport", "intl_phone_e164"])\n'

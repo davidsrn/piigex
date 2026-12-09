@@ -79,10 +79,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `no_fodselsnummer`: national identity number. Uses `stdnum.no.fodselsnummer`.
     Eleven digits with two mod-11 check digits and a birth date, including D- and
     H-numbers. Matches compact, `DDMMYY NNNNN` and `DDMMYY-NNNNN` forms.
-    Default-on, `feasibility="high"`. `no` sorts before `pl` and `pt`, so the
-    rare PESEL or NISS that also passes both checks is now labelled
-    `no_fodselsnummer`. That was about 0.1% of random valid samples of each,
-    and the value is still redacted.
+    Default-on, `feasibility="high"`. About 13% of random valid numbers also
+    pass an older 11-digit detector, and about 10% get the `lv_pk`, `gr_amka`
+    or `hr_oib` label instead because those sort first. The value is still
+    redacted, and `prefer=["no"]` gives the Norwegian label. In the other
+    direction, `no` sorts before `pl` and `pt`, so the rare PESEL or NISS that
+    also passes both checks is now labelled `no_fodselsnummer`. That was about
+    0.1% of random valid samples of each.
   - `no_mva`: VAT number. Uses `stdnum.no.mva`. An organisation number starting
     with 8 or 9 plus the mandatory `MVA` suffix, with an optional `NO` prefix.
     Default-on, `feasibility="high"`.
@@ -95,10 +98,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `stdnum.is_.kennitala`. Only the hyphenated `DDMMYY-NNNN` form is matched;
     the validator checks the date (day plus 40 for organisations), the mod-11
     check digit and the century digit (9 or 0). The bare 10-digit form would
-    compete with `pl_nip` and `us_npi`. Individual kennitalas also pass
-    `dk_cpr`, which wins the tie-break; pass `prefer=["is"]` for the Icelandic
-    label. About 0.1% of random valid Swedish numbers in the same shape move
-    from `se_orgnr` to `is_kennitala`. The package directory is `is_` because
+    compete with `pl_nip` and `us_npi`. About 89% of personal kennitalas are
+    also valid CPR numbers and get the `dk_cpr` label, since `dk` wins the
+    tie-break; pass `prefer=["is"]` for the Icelandic label. Organisation
+    kennitalas are not valid CPR dates and keep their own label. In the other
+    direction, about 0.1% of random valid `se_orgnr` values and about 0.65% of
+    random valid `se_personnummer` values now get the `is_kennitala` label. The package directory is `is_` because
     `is` is a Python keyword; the region code stays `is`. `feasibility="high"`.
 - **Australia region** (`au`) with three detectors:
   - `au_abn`: Australian Business Number. Uses `stdnum.au.abn`. Matches only the
