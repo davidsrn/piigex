@@ -198,7 +198,7 @@ Normalized equivalents (e.g. spaced vs. compact IBAN) map to the same token inde
 The counter resets each `clean()` call unless you pass a persistent `TokenMap`:
 
 ```python
-from piigex.tokens import TokenMap
+from piigex import TokenMap
 tm = TokenMap()
 s.clean(doc1, token_map=tm)
 s.clean(doc2, token_map=tm)  # same values → same indices across both docs
