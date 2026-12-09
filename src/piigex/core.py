@@ -4,8 +4,11 @@ import dataclasses
 import re
 import threading
 from bisect import bisect_left, bisect_right
-from typing import Any
+from collections.abc import Callable
+from functools import lru_cache
+from typing import Any, NamedTuple
 
+from piigex._prefilter import CATEGORIES, plan_lanes, searchable, shape, stands_alone
 from piigex.detectors import get_detectors
 from piigex.detectors.base import Detector
 from piigex.tokens import TokenMap
@@ -19,6 +22,17 @@ def _format_key(k: object) -> str:
     if any(c in sk for c in ".[]"):
         return f'["{sk}"]'
     return sk
+
+
+def _checked(check: Callable[[str], bool], value: str) -> bool:
+    # A validator that raises (stdnum modules have done so on odd input) counts
+    # as valid, so the value is redacted: a crashed check must never leave PII
+    # in the output, and one detector can never crash a scan. KeyboardInterrupt
+    # and SystemExit are not Exceptions and still propagate.
+    try:
+        return check(value)
+    except Exception:
+        return True
 
 
 def _merge_invalid(valid: list[Match], invalid: list[Match]) -> list[Match]:
@@ -95,12 +109,32 @@ class Scrubber:
                     f"({int(extra):#x}) not allowed in the combined engine"
                 )
 
-        if self._main:
-            parts = [f"(?P<{d.name}>{d.pattern.pattern})" for d in self._main]
-            combined_flags = _SAFE_FLAGS
-            self._pattern: re.Pattern[str] = re.compile("|".join(parts), combined_flags)
-        else:
-            self._pattern = re.compile(r"(?!)")  # never matches
+        self._lanes: tuple[_Lane, ...] = _lanes(
+            tuple((d.pattern.pattern, int(d.pattern.flags)) for d in self._main)
+        )
+        # For each ASCII character, and one entry for any non-ASCII one, the
+        # detectors that may start a match there, in registry order: those whose
+        # first character can fall in the same category (digit, upper, lower,
+        # other ASCII, non-ASCII). Derived from each detector's own pattern and
+        # flags; a detector whose start cannot be derived is in every entry.
+        shapes = [shape(d.pattern.pattern, int(d.pattern.flags)) for d in self._main]
+        per_category = [
+            _bucket(
+                tuple(
+                    d
+                    for d, sh in zip(self._main, shapes, strict=True)
+                    if sh is None or sh.first & cat or (sh.first_na and cat_na)
+                )
+            )
+            for cat, cat_na in CATEGORIES
+        ]
+        table = [
+            next(b for b, (cat, _na) in zip(per_category, CATEGORIES, strict=True) if cat >> c & 1)
+            for c in range(128)
+        ]
+        table.append(per_category[-1])
+        self._dispatch: tuple[_Bucket, ...] = tuple(table)
+        self._everyone: _Bucket = _bucket(tuple(self._main))
 
     def scan(self, text: str) -> list[Match]:
         results = self._scan_main(text)
@@ -127,7 +161,7 @@ class Scrubber:
                     pos = nxt
                     continue
                 s, e = dm.span(g)
-                valid = det.validate(value)
+                valid = _checked(det.validate, value)
                 out.append(Match(det.name, det.token, s, e, value, valid))
                 # A rejected value is searched again, so a credential nested in it
                 # (TOKEN="{password=...}") is still found.
@@ -198,47 +232,64 @@ class Scrubber:
         return bool(rank) and rank[cand.name] < rank[same[0].name]
 
     def _scan_main(self, text: str) -> list[Match]:
+        # Equivalent to: at each position where some detector pattern matches,
+        # earliest first, match every detector there, keep the valid candidates
+        # when validate=True and any is valid, then take the longest, then the
+        # best prefer rank, then the first in registry order. The lanes find
+        # those positions; the dispatch table skips detectors that cannot start
+        # at the character found and matches the rest in one regex call; the
+        # candidates are validated in preference order only until the winner is
+        # known, and each (detector, value) pair is validated once per scan.
         results: list[Match] = []
         invalid: list[Match] = []
         if not self._main:
             return results
-        pos = 0
         text_len = len(text)
+        none = text_len + 1
+        lanes = self._lanes
+        nxt = [_next_trigger(lane, text, 0, none) for lane in lanes]
+        lane_ids = range(len(lanes))
+        dispatch = self._dispatch
+        validate = self._validate
+        rank = self._prefer_rank
+        order = (lambda c: (-c[1], rank[c[0].name])) if rank else (lambda c: -c[1])
+        memo: dict[tuple[str, str], bool] = {}
+        pos = 0
         while pos <= text_len:
-            m = self._pattern.search(text, pos)
-            if m is None:
+            start = none
+            for i in lane_ids:
+                t = nxt[i]
+                if t < pos:
+                    t = nxt[i] = _next_trigger(lanes[i], text, pos, none)
+                if t < start:
+                    start = t
+            if start == none:
                 break
-            start = m.start()
-            candidates: list[tuple[Detector, int, str, bool]] = []
-            for det in self._main:
-                dm = det.pattern.match(text, start)
-                if dm is None:
-                    continue
-                value = dm.group(0)
-                valid = det.validate(value)
-                candidates.append((det, dm.end(), value, valid))
-            if not candidates:  # pragma: no cover
-                # Defensive: the combined regex matched here, so at least one
-                # detector pattern must also match. Guard against infinite loop.
+            bucket = dispatch[min(ord(text[start]), 128)] if start < text_len else self._everyone
+            cands = bucket.candidates(text, start)
+            if not cands:
+                # The lanes run with ASCII semantics and the detector patterns
+                # with their own flags, so a position can come up empty, as it
+                # could with the single combined regex before.
                 pos = start + 1
                 continue
-            if self._validate:
-                valid_candidates = [c for c in candidates if c[3]]
-                if valid_candidates:
-                    candidates = valid_candidates
-            best = max(candidates, key=lambda c: c[1])
-            if self._prefer_rank:
-                best = self._pick_preferred(candidates, best[1])
-            det, end, value, valid = best
-            match = Match(
-                name=det.name,
-                token=det.token,
-                start=start,
-                end=end,
-                value=value,
-                valid=valid,
-            )
-            if self._validate and not valid:
+            if len(cands) > 1:
+                cands.sort(key=order)
+            for det, end in cands:
+                value = text[start:end]
+                key = (det.name, value)
+                ok = memo.get(key)
+                if ok is None:
+                    ok = memo[key] = _checked(det.validate, value)
+                if ok or not validate:
+                    valid = ok
+                    break
+            else:
+                det, end = cands[0]
+                value = text[start:end]
+                valid = memo[(det.name, value)]
+            match = Match(det.name, det.token, start, end, value, valid)
+            if validate and not valid:
                 # An invalid candidate must not hide a valid one that starts
                 # inside it, so keep scanning from the next character.
                 invalid.append(match)
@@ -249,14 +300,6 @@ class Scrubber:
         if invalid:
             results = _merge_invalid(results, invalid)
         return results
-
-    def _pick_preferred(
-        self, candidates: list[tuple[Detector, int, str, bool]], end: int
-    ) -> tuple[Detector, int, str, bool]:
-        # Only candidates tied on the longest end compete; min() keeps registry
-        # order among equal ranks, so prefer never lets a shorter match win.
-        longest = [c for c in candidates if c[1] == end]
-        return min(longest, key=lambda c: self._prefer_rank[c[0].name])
 
     def clean(self, text: str, *, token_map: TokenMap | None = None) -> str:
         # Explicit if/else (not a ternary) because operator precedence makes the
@@ -282,7 +325,10 @@ class Scrubber:
     def _render(self, m: Match, tm: TokenMap | None) -> str:
         if tm is not None:
             det = self._det_by_name[m.name]
-            normalized = det.normalize(m.value)
+            try:
+                normalized = det.normalize(m.value)
+            except Exception:
+                normalized = m.value
             idx = tm.get(m.name, normalized)
             effective = f"{m.token}_{idx}"
         else:
@@ -311,7 +357,7 @@ class Scrubber:
             valid = True
         elif isinstance(value, str):
             raw = value
-            valid = det.validate_keyed(value)
+            valid = _checked(det.validate_keyed, value)
         else:
             return None
         if not det.match_key(key):
@@ -375,6 +421,128 @@ class Scrubber:
             results.append(dataclasses.replace(secret, path=path))
             return
         self._scan_json_walk(value, path, results)
+
+
+class _Bucket(NamedTuple):
+    dets: tuple[Detector, ...]
+    # Matches at any position and captures, in group groups[i], what
+    # dets[i].pattern.match would match there; group -1 marks a detector that
+    # stands alone and is matched with its own pattern. None when no combined
+    # matcher is used.
+    matcher: re.Pattern[str] | None
+    groups: tuple[int, ...]
+    alone: bool
+
+    def candidates(self, text: str, start: int) -> list[tuple[Detector, int]]:
+        m = self.matcher.match(text, start) if self.matcher is not None else None
+        if m is None:
+            out: list[tuple[Detector, int]] = []
+            for det in self.dets:
+                dm = det.pattern.match(text, start)
+                if dm is not None:
+                    out.append((det, dm.end()))
+            return out
+        regs = m.regs
+        if not self.alone:
+            return [
+                (det, regs[g][1])
+                for det, g in zip(self.dets, self.groups, strict=True)
+                if regs[g][0] >= 0
+            ]
+        out = []
+        for det, g in zip(self.dets, self.groups, strict=True):
+            if g < 0:
+                dm = det.pattern.match(text, start)
+                if dm is not None:
+                    out.append((det, dm.end()))
+            elif regs[g][0] >= 0:
+                out.append((det, regs[g][1]))
+        return out
+
+
+@lru_cache(maxsize=256)
+def _bucket(dets: tuple[Detector, ...]) -> _Bucket:
+    # Each detector pattern sits in an optional lookahead with a capture, so one
+    # match call tries every detector at a position with the regex engine's own
+    # backtracking, exactly as a separate match call would. Scoped flags keep
+    # each pattern's own ASCII or Unicode semantics. Patterns that must stand
+    # alone (group references, global inline flags) keep their own match call.
+    solo = [stands_alone(d.pattern.pattern, int(d.pattern.flags)) for d in dets]
+    if len(dets) - sum(solo) < 2:
+        return _Bucket(dets, None, (), False)
+    parts: list[str] = []
+    groups: list[int] = []
+    g = 1
+    for d, alone in zip(dets, solo, strict=True):
+        if alone:
+            groups.append(-1)
+            continue
+        src = d.pattern.pattern
+        if d.pattern.flags & re.ASCII:
+            src = f"(?a:{src})"
+        parts.append(f"(?:(?=({src}))|)")
+        groups.append(g)
+        g += 1 + d.pattern.groups
+    try:
+        matcher = re.compile("".join(parts))
+    except re.error:
+        return _Bucket(dets, None, (), False)
+    return _Bucket(dets, matcher, tuple(groups), any(solo))
+
+
+class _Lane(NamedTuple):
+    offset: int
+    pattern: re.Pattern[str]
+    at_start: re.Pattern[str] | None
+
+
+def _own_lane(source: str, flags: int) -> _Lane:
+    # A pattern searched on its own, with the lanes' ASCII semantics when its
+    # own inline flags allow them.
+    try:
+        return _Lane(0, re.compile(searchable(source), _SAFE_FLAGS), None)
+    except (re.error, ValueError):
+        # ValueError: a global (?u) clashes with the lanes' ASCII flag.
+        return _Lane(0, re.compile(searchable(source), flags), None)
+
+
+@lru_cache(maxsize=64)
+def _lanes(patterns: tuple[tuple[str, int], ...]) -> tuple[_Lane, ...]:
+    # Together the lanes match at exactly the positions where some detector
+    # pattern (compiled with ASCII semantics) matches. Patterns that must stand
+    # alone get a lane each. If the shared lanes cannot compile, for instance
+    # when two patterns use the same group name, every pattern gets its own
+    # lane, which finds the same positions, only more slowly.
+    shared = [src for src, flags in patterns if not stands_alone(src, flags)]
+    alone = [_own_lane(src, flags) for src, flags in patterns if stands_alone(src, flags)]
+    if not shared:
+        return tuple(alone)
+    try:
+        lanes = [
+            _Lane(
+                spec.offset,
+                re.compile(spec.source, _SAFE_FLAGS),
+                re.compile(spec.at_start, _SAFE_FLAGS) if spec.at_start else None,
+            )
+            for spec in plan_lanes(shared, _SAFE_FLAGS)
+        ]
+    except re.error:
+        return tuple(_own_lane(src, flags) for src, flags in patterns)
+    return (*lanes, *alone)
+
+
+def _next_trigger(lane: _Lane, text: str, pos: int, none: int) -> int:
+    # The first trigger position >= pos in this lane, or ``none``.
+    k = lane.offset
+    if k >= 0:
+        m = lane.pattern.search(text, pos + k)
+        return m.start() - k if m is not None else none
+    if pos == 0:
+        if lane.at_start is not None and lane.at_start.match(text, 0) is not None:
+            return 0
+        pos = 1
+    m = lane.pattern.search(text, pos + k)
+    return m.start() - k if m is not None else none
 
 
 _default: Scrubber | None = None
