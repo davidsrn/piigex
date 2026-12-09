@@ -8,6 +8,7 @@ Run from the repo root:
 
     python scripts/bench.py            # 10 MB corpus, 3 runs per case
     python scripts/bench.py --mb 2 --runs 1
+    python scripts/bench.py --profile  # cProfile top 10 of one Scrubber().scan
 
 1 MB here is 1,000,000 bytes. The corpus is ASCII, so bytes equal characters.
 """
@@ -15,7 +16,10 @@ Run from the repo root:
 from __future__ import annotations
 
 import argparse
+import cProfile
+import io
 import platform
+import pstats
 import random
 import statistics
 import sys
@@ -121,10 +125,27 @@ def _time_runs(fn: Callable[[str], object], text: str, runs: int) -> tuple[list[
     return times, result
 
 
+def _profile(scrubber: Scrubber, text: str, size_mb: float) -> None:
+    profiler = cProfile.Profile()
+    profiler.enable()
+    scrubber.scan(text)
+    profiler.disable()
+    out = io.StringIO()
+    stats = pstats.Stats(profiler, stream=out)
+    print(f"cProfile of Scrubber().scan on {size_mb:.2f} MB, sorted by own time:")
+    stats.sort_stats("tottime").print_stats(10)
+    print(out.getvalue())
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="piigex throughput benchmark")
     parser.add_argument("--mb", type=float, default=10.0, help="corpus size in MB")
     parser.add_argument("--runs", type=int, default=3, help="timed runs per case")
+    parser.add_argument(
+        "--profile",
+        action="store_true",
+        help="profile one Scrubber().scan and print the top 10 functions instead of timing",
+    )
     args = parser.parse_args(argv)
     if args.mb <= 0 or args.runs < 1:
         parser.error("--mb must be positive and --runs at least 1")
@@ -134,6 +155,9 @@ def main(argv: list[str] | None = None) -> int:
     size_mb = len(text.encode("utf-8")) / 1_000_000
 
     default = Scrubber()
+    if args.profile:
+        _profile(default, text, size_mb)
+        return 0
     stable = Scrubber(stable_tokens=True)
     everything = Scrubber(detectors=sorted(get_registry()))
     n_default = len(get_detectors())
@@ -145,7 +169,7 @@ def main(argv: list[str] | None = None) -> int:
         (f"`Scrubber(detectors=<all>).clean` ({n_all} detectors)", everything.clean),
         ("`Scrubber().scan`", default.scan),
     ]
-    matches = 0
+    valid_matches = 0
 
     print(
         f"Corpus: {size_mb:.2f} MB, {text.count(chr(10)) + 1} lines, "
@@ -158,13 +182,13 @@ def main(argv: list[str] | None = None) -> int:
     for label, fn in cases:
         times, result = _time_runs(fn, text, args.runs)
         if isinstance(result, list):
-            matches = len(result)
+            valid_matches = len([m for m in result if m.valid])
         best = min(times)
         median = statistics.median(times)
         print(f"| {label} | {size_mb / best:.2f} | {size_mb / median:.2f} | {best:.2f} |")
         sys.stdout.flush()
     print()
-    print(f"Default Scrubber matches in the corpus: {matches}.")
+    print(f"Valid default Scrubber matches in the corpus: {valid_matches}.")
     return 0
 
 
