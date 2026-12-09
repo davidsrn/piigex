@@ -1,6 +1,6 @@
 # Coverage
 
-piigex has 87 detectors across 26 regions. 71 of them are on by default. The other 16 are opt-in: phone numbers and shape-only identifiers, kept off because they produce more false positives.
+piigex has 90 detectors across 27 regions. 72 of them are on by default. The other 18 are opt-in: phone numbers and shape-only identifiers, kept off because they produce more false positives.
 
 Each detector pairs a pre-compiled regex with a checksum validator. Validators delegate to `python-stdnum` where possible and are hand-rolled otherwise. With `validate=True` (the default), only checksum-valid matches are redacted.
 
@@ -17,6 +17,7 @@ Each detector pairs a pre-compiled regex with a checksum validator. Validators d
 | Austria (`at`) | 1 | 1 | 0 |
 | Belgium (`be`) | 6 | 4 | 2 |
 | Bulgaria (`bg`) | 2 | 2 | 0 |
+| Canada (`ca`) | 3 | 1 | 2 |
 | Czech Republic (`cz`) | 2 | 2 | 0 |
 | Germany (`de`) | 4 | 3 | 1 |
 | Denmark (`dk`) | 2 | 2 | 0 |
@@ -80,6 +81,14 @@ Each detector pairs a pre-compiled regex with a checksum validator. Validators d
 |---|---|---|---|
 | `bg_egn` | `{{BG_EGN}}` | high | on |
 | `bg_pnf` | `{{BG_PNF}}` | high | on |
+
+### Canada (`ca`)
+
+| Detector name | Token | Feasibility | Default |
+|---|---|---|---|
+| `ca_bc_phn` | `{{CA_BC_PHN}}` | medium | off |
+| `ca_bn` | `{{CA_BN}}` | medium | off |
+| `ca_sin` | `{{CA_SIN}}` | high | on |
 
 ### Czech Republic (`cz`)
 
