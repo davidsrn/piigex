@@ -19,6 +19,8 @@ REGION_NAMES = {
     "it": "Italy", "lt": "Lithuania", "lv": "Latvia", "nl": "Netherlands", "no": "Norway",
     "nz": "New Zealand", "pl": "Poland", "pt": "Portugal", "ro": "Romania", "se": "Sweden",
     "si": "Slovenia", "sk": "Slovakia", "us": "United States", "intl": "International",
+    "ar": "Argentina", "br": "Brazil", "cl": "Chile", "cn": "China", "il": "Israel",
+    "in": "India", "kr": "South Korea", "mx": "Mexico", "tr": "Turkey", "za": "South Africa",
     "secrets": "Secrets (API keys, tokens)",
 }
 
@@ -54,6 +56,22 @@ REGION_NOTES: dict[str, str] = {
         "keyword. Individual kennitalas share the `DDMMYY-NNNN` shape with Danish CPR "
         "numbers, and `dk_cpr` wins the alphabetical tie-break. The value is still "
         'redacted. Pass `prefer=["is"]` to get the `IS_KENNITALA` label.'
+    ),
+    "in": (
+        "The detector package lives in `piigex/detectors/in_` because `in` is a Python "
+        "keyword. `in_aadhaar` matches only the grouped `NNNN NNNN NNNN` and "
+        "`NNNN-NNNN-NNNN` forms; the bare 12-digit form is shared with `be_eid` and "
+        "`es_nss`, and its single Verhoeff check digit is too weak on its own."
+    ),
+    "il": (
+        "`il_idnr` is opt-in. It is a bare 9-digit number with the same Luhn check as "
+        "`fr_siren`, so every valid compact number is also a valid SIREN."
+    ),
+    "tr": (
+        "About a fifth of valid T.C. Kimlik numbers also pass an older 11-digit "
+        "detector such as `hr_oib`, `pt_niss` or `pl_pesel`, which wins the "
+        'alphabetical tie-break. The value is still redacted. Pass `prefer=["tr"]` '
+        "to get the `TR_TCKIMLIK` label."
     ),
 }
 

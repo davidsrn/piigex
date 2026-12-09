@@ -9,6 +9,47 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Transcript redaction.** `TranscriptRedactor`, `TranscriptResult` and `restore`
+  in the top-level package, and the `piigex transcript` and `piigex restore` CLI
+  subcommands. They redact Claude Code and Codex JSONL sessions, ChatGPT and
+  Claude.ai exports, generic message lists and plain-text or markdown chat logs on
+  the local machine, and keep roles and file structure unchanged. A person keeps one
+  `{{PERSON_n}}` token across the whole file in every written form. OS accounts and
+  host names in paths, prompts and Claude Code folder names become `{{USER_n}}` and
+  `{{HOST_n}}`. The default detectors and the `secrets` detectors (on by default
+  here) use numbered tokens from one shared map. Names come from anchors
+  (self-introductions in seven languages, greetings, sign-offs, honorifics, speaker
+  labels, git author lines, name fields, `--name`, `--self`), not from a model.
+  - JSON is spliced in place: only changed string values are rewritten, and the
+    output is parsed and compared with the input before it is written. UUIDs,
+    timestamps and base64 blobs are left byte-identical. A value under a
+    credential key (`password`, `api_key`) is replaced as a whole, and 6+ digit
+    JSON integers are scanned like strings.
+  - Token-shaped strings already in the input reserve their numbers, so new tokens
+    never collide with them and `restore` leaves them alone.
+  - The map file (`--map`) records the first raw form of each value and the
+    canonical name and aliases of each person. `restore` works on any text, such as
+    an AI reply, and counts tokens it does not know.
+  - A leak audit re-runs every matcher on the output. The CLI is strict by default:
+    an audit failure exits 1 and writes nothing. Warnings (names in JSON keys or in
+    blobs, common-word names left in place) are counted in the report, which holds
+    counts and kinds but never values.
+  - `--self` reads the git user name, OS account and host name. It never reads the
+    git email address.
+  - Output and map files are written atomically, and only when both could be
+    written. If the second rename fails, the first file is put back as it was. CRLF line endings and the byte order mark are kept. UTF-16 and
+    UTF-32 are read when they start with a byte order mark. A file that is mostly
+    invalid UTF-8 and valid Windows-1252 is read and written back as Windows-1252.
+    In a mixed file the stray bytes are kept unchanged, and the audit fails closed
+    (`stray_bytes`) when a name or identifier touches them. A Windows-1252 file
+    that also holds valid UTF-8 characters fails the same way when a name or
+    identifier touches one of them in a UTF-8 reading. Input with NUL
+    characters is refused. For any input that is not plain UTF-8 the map records
+    `source_encoding`, and `piigex restore` writes the reply back in that encoding.
+    A reply that is clearly in another encoding is detected instead, with a note,
+    and a restored value that Windows-1252 cannot hold makes the output UTF-8.
+    The transcript code loads on first use, so `import piigex` is not slower.
+  - See `docs/transcript.md` and `examples/transcript_redact.py`.
 - `Scrubber(prefer=[...])` and `--prefer` on the CLI. Each entry is a region
   code or a detector name, in priority order. It only breaks ties between
   candidates of the same length, so `Scrubber(prefer=["us"])` labels
@@ -192,6 +233,141 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   digits with no check digit, which cannot be told apart from other numbers.
   Iceland's VAT number (`stdnum.is_.vsk`) is skipped for the same reason.
 - `scripts/gen_coverage.py` now recognizes `au`, `ch`, `is`, `no` and `nz`.
+- Ten regions from Latin America, Asia, Africa and the Middle East. Collision
+  figures below come from 20,000 random valid values per new detector checked
+  against the existing default detectors, and from random valid values of each
+  existing digit detector checked against the new ones. Unless a detector says
+  otherwise, no value in either direction was accepted by the other side and no
+  existing label changed.
+- **Brazil region** (`br`) with two default-on detectors, both
+  `feasibility="high"`:
+  - `br_cpf`: individual taxpayer number (CPF). Uses `stdnum.br.cpf`. Matches
+    `NNN.NNN.NNN-NN` and `NNNNNNNNN-NN`, with two mod-11 check digits. The bare
+    11-digit form is left out because it is shared with `pl_pesel`, `hr_oib`,
+    `tr_tckimlik` and others. A CPF right after a digit and a dash, as in
+    `99-123.456.789-09`, is not matched.
+  - `br_cnpj`: company number (CNPJ). Uses `stdnum.br.cnpj`. Matches
+    `NN.NNN.NNN/NNNN-NN` only, including the alphanumeric form with uppercase
+    letters in the first twelve positions. The bare 14-digit form would compete
+    with `fr_siret`.
+  - A CPF or CNPJ followed directly by `-digits` is redacted in full and the
+    trailing digits stay. Before, a `us_ssn`, `us_itin` or `us_ein` match
+    straddling the end of the ID could cover those digits and leave the start
+    of the ID visible. In a fuzz of 40,000 texts built around these shapes, 13
+    kept a few trailing digits that the previous default redacted.
+- **Mexico region** (`mx`) with two default-on detectors, both
+  `feasibility="high"`:
+  - `mx_curp`: population registry code (CURP). Uses `stdnum.mx.curp`. Eighteen
+    characters: four letters, birth date, sex (`H` or `M`), state code, three
+    consonants, a homonym character and a check digit. Blocked name prefixes
+    are rejected.
+  - `mx_rfc`: taxpayer registry code (RFC). Uses `stdnum.mx.rfc` with
+    `validate_check_digits=True`, so the homoclave and the mod-11 check
+    character are verified. Matches the 13-character personal and the
+    12-character company form, compact or split as `ABCD-YYMMDD-XXX` or
+    `ABCD YYMMDD XXX`. The 10-character form without a homoclave has no check
+    and is not matched. A CURP starts with an RFC-shaped prefix, but the
+    longer CURP wins. One of 20,000 random valid RFCs also passed `fr_tva` and
+    kept that label.
+  - Both detectors match uppercase letters only, like `es_dni` and `gb_nino`.
+- **Chile region** (`cl`) with one default-on detector:
+  - `cl_rut`: RUT/RUN. Uses `stdnum.cl.rut`. Matches the dotted
+    `NN.NNN.NNN-K` form, with one or two leading digits, and the undotted
+    `NNNNNNNN-K` form with an eight-digit body, neither starting with 0. The
+    mod-11 check character is a digit or `K` in either case. An undotted
+    seven-digit body has the `fi_ytunnus` shape and `cl` sorts first, so that
+    form is not matched. `feasibility="high"`. The check accepts about 9% of
+    random `NNNNNNNN-N` strings. That includes Israeli numbers written that way
+    when `il_idnr` is on; pass `prefer=["il"]` for the Israeli label. It stays
+    default-on because `fi_ytunnus` already accepts the similar `NNNNNNN-N`
+    shape. A RUT right after a digit and a dash, as in `ref 20-12345678-5` or
+    `2024-12345678-5`, is not matched. In a list joined only by dashes,
+    `12.345.678-5-12.345.678-5`, the second RUT is left as is; `br_cpf` behaves
+    the same way.
+- **Argentina region** (`ar`) with one default-on detector:
+  - `ar_cuit`: tax identification number (CUIT/CUIL). Uses `stdnum.ar.cuit`.
+    Matches only the hyphenated `NN-NNNNNNNN-N` form with a known type prefix
+    (20, 23, 24, 27, 30, 33, 34, 50, 51 or 55) and a mod-11 check digit. The
+    bare 11-digit form would compete with `pl_pesel` and `hr_oib`.
+    `feasibility="high"`. The DNI is not covered: it is seven or eight bare
+    digits with no check digit.
+- **India region** (`in`) with two default-on detectors, both
+  `feasibility="high"`. The package directory is `in_` because `in` is a
+  Python keyword; the region code stays `in`.
+  - `in_aadhaar`: Aadhaar number. Uses `stdnum.in_.aadhaar`. Twelve digits
+    starting with 2 to 9, a Verhoeff check digit, and no palindromes. Only the
+    grouped `NNNN NNNN NNNN` and `NNNN-NNNN-NNNN` forms are matched. The bare
+    form has the `be_eid` and `es_nss` shape, and a single check digit passes by
+    chance one time in ten. The number is not matched when another digit group
+    sits right next to it, joined by a space or a dash, so a 16-digit card
+    number written `2345-6789-0124-4567` or `2345 6789 0124 4567` is not
+    matched in part. Two Aadhaar numbers separated by a single space are not
+    matched either. A group right after `+` is a phone shape and is skipped.
+  - `in_pan`: Permanent Account Number. Uses `stdnum.in_.pan`. `AAAAA9999A` in
+    uppercase only, like `es_dni` and `gb_nino`. The fourth letter is a holder
+    type and the serial is not `0000`. There is no check digit, but the letter
+    and digit layout is distinctive, and no existing detector accepted any of
+    the 20,000 samples.
+- **South Africa region** (`za`) with one default-on detector:
+  - `za_idnr`: identity number. Uses `stdnum.za.idnr`. Thirteen digits with a
+    `YYMMDD` birth date, a citizenship digit of 0 or 1 and a Luhn check digit,
+    compact or spaced as `YYMMDD NNNN NNN` or `YYMMDD NNNN NN N`.
+    `feasibility="high"`. About 1.1% of random valid numbers also pass
+    `si_emso`, `ro_cnp` or `fr_nif` and keep that label because those sort
+    first; pass `prefer=["za"]` for `ZA_IDNR`. In the other direction, about
+    0.1% to 0.3% of random valid `ro_cnp` and `si_emso` values also pass
+    `za_idnr`, and their labels do not change.
+- **Israel region** (`il`) with one opt-in detector:
+  - `il_idnr`: identity number (Teudat Zehut). Uses `stdnum.il.idnr`. Nine
+    digits, or `NNNNNNNN-N`, with a Luhn check digit. Opt-in,
+    `feasibility="medium"`. The compact form uses the same Luhn check as
+    `fr_siren`, so every valid compact number is also a valid SIREN and gets
+    the `fr_siren` label unless `prefer=["il"]` is passed. About one in ten
+    valid `nl_bsn`, `pl_regon`, `pt_nif`, `us_ssn` and `us_rtn` values also
+    passes `il_idnr`. A number right after a digit and a dash is not matched.
+- **Turkey region** (`tr`) with one default-on detector:
+  - `tr_tckimlik`: T.C. Kimlik number. Uses `stdnum.tr.tckimlik`. Eleven bare
+    digits, the first not zero, with two check digits that pass by chance one
+    time in a hundred. Default-on, `feasibility="high"`. About 21% of random
+    valid numbers also pass an older 11-digit detector, mostly `hr_oib` (9.6%),
+    `pt_niss` (6.5%) and `pl_pesel` (3.5%), which win the tie-break. The value
+    is still redacted, and `prefer=["tr"]` gives the Turkish label. In the other
+    direction, about 1% of random valid `be_bis`, `de_idnr`, `hr_oib`,
+    `pl_pesel`, `pt_niss` and other 11-digit values also pass, and their labels
+    do not change because `tr` sorts after them. A number right after `+` is
+    not matched, so E.164 phone numbers such as `+31612345678` are left to the
+    phone detectors. Just under 1% of random 11-digit strings that start with
+    1 to 9 pass the check (0.94% to 0.97% across runs). That is lower than
+    detectors already on by default, which accept this share of random strings:
+    `hr_oib` 9.9%, `pt_niss` 6.9% and `pl_pesel` 1.9%. `tr_tckimlik` stays
+    default-on.
+- **South Korea region** (`kr`) with one default-on detector:
+  - `kr_rrn`: resident registration number. Uses `stdnum.kr.rrn` with
+    `allow_future=False`. Only the hyphenated `YYMMDD-NNNNNNN` form is matched;
+    the validator checks the date, the century and sex digit, a place-of-birth
+    code up to 96 and the mod-11 check digit. The bare 13-digit form would
+    compete with `ro_cnp`, `si_emso` and `za_idnr`. `feasibility="high"`. As
+    with the Brazilian IDs, an RRN followed directly by `-digits` is redacted in
+    full and the trailing digits stay; 3 of 20,000 fuzzed texts kept trailing
+    digits that an `fi_ytunnus` match used to cover.
+  - Numbers issued since October 2020 have random back digits, so most of
+    them fail the stdnum place-of-birth and check-digit rules. Without the
+    rule below, `RRN 201015-3123456` came out as `RRN 201015-{{SI_MATICNA}}` and the
+    birth date stayed visible. A hyphenated RRN is now also accepted when the
+    sex digit is 3, 4, 7 or 8 and the `YYMMDD` birth date is a real date from
+    2020-10-01 up to today. The place code and check digit are not checked on
+    that path. The bare 13-digit form is not matched by the pattern and still
+    needs the full stdnum check when the detector is called directly.
+- **China region** (`cn`) with one default-on detector:
+  - `cn_ric`: resident identity card number. Uses `stdnum.cn.ric`. Eighteen
+    characters: a county code checked against the stdnum location table, a
+    `YYYYMMDD` birth date, a sequence number and an ISO 7064 mod 11-2 check
+    character (a digit or `X` in either case). `feasibility="high"`. The stdnum
+    validator raises `KeyError` for a province code with no county entry; the
+    detector reports such a value as invalid instead of crashing. The older
+    15-digit cards are not covered.
+- `scripts/gen_coverage.py` now recognizes `ar`, `br`, `cl`, `cn`, `il`, `in`,
+  `kr`, `mx`, `tr` and `za`.
 - `TokenMap` is now exported from the top-level `piigex` package.
 - `scripts/bench.py` has new options. `--corpus transcript` switches to a corpus
   of chat turns, code and JSON lines with generated identifiers. `--configs` times
