@@ -1,0 +1,521 @@
+from __future__ import annotations
+
+import unicodedata
+from functools import lru_cache
+
+
+def _words(text: str) -> frozenset[str]:
+    return frozenset(text.split())
+
+
+def fold(text: str) -> str:
+    if text.isascii():
+        return text
+    decomposed = unicodedata.normalize("NFKD", text)
+    return "".join(c for c in decomposed if not unicodedata.combining(c))
+
+
+@lru_cache(maxsize=65536)
+def key(text: str) -> str:
+    return fold(text).casefold()
+
+
+EN_WORDS = _words(
+    """
+    a able about above absolutely accept access according account across act action actual
+    actually add added address advance after again against age ago agree ahead air all allow
+    allowed almost alone along already alright also alternative although always am among amount
+    an and another answer any anybody anyone anything anyway anywhere appear apply approach
+    appropriate are area argument around as ask asked assume at attempt attention automatically
+    available avoid aware away back bad base based basic basically be beautiful became because
+    become been before began begin behavior behind being believe below benefit best better between
+    beyond big bigger bit black blue body book both bottom box break bring broken brown bug busy
+    but buy by call called came can cannot car care careful carry case catch caught cause center
+    certain certainly chance change changed changes character cheap check child children choose
+    city class clean clear clearly clever close closed code cold color column come comment common
+    company complete completely complex concern confirm confused connect consider contain content
+    context continue control cool copy core correct cost could country couple course cover crash
+    create created critical current currently custom cut dark data date day days dead deal dear
+    debug decent decide decision deep default define delete depend describe description design
+    detail details develop development did difference different difficult direct direction disable
+    display do document does doing done door double doubt down draw drive drop due during each
+    early easily easy edge edit effect eight either eleven else empty enable end english enough
+    entire entry environment equal error especially even event ever every everything exact exactly
+    example except excellent exist exit expect expected experience explain extra eye face fact fail
+    failed failing fair fall false family far fast faster feature features feedback feel few field
+    fifty figure file fill final finally find fine first five fix flag flow focus follow following
+    food for force form format forward found four free fresh friend from front full fun function
+    further future game gave general generally get gets getting give given glad go goal goes going
+    gone good got grant great green group grow guess had half hand handle hang happen happened
+    happy hard has hate have having he head hear heard heavy hello help her here hey hi hidden hide
+    high him his history hit hold home honest hour hours house how however huge hundred idea if
+    image imagine impact important improve in include including inline input inside install instead
+    interesting internal into invalid is issue it item its itself job just keep kept key kill kind
+    know knowledge known language large larger last late later latest launch layer lead learn least
+    leave left length less let letter level life light like likely limit line link list little live
+    load local location logic long longer look looking lose lot love low lower machine made main
+    major make makes making man manage manual many match matter maximum maybe me mean means meant
+    memory message method middle might mind mine minimum minor minute miss missing mistake mode
+    modern moment money month more morning most mostly move much must my myself name native natural
+    nearly necessary need needed needs network never new next nice night nine no none normal nor
+    not note nothing notice now number of off often oh ok okay old on once one online only open
+    option optional or order original other others otherwise our out output outside over overall
+    own page part pass passed past path pattern pay people perfect perform perhaps period person
+    pick piece place plain plan play please point popular position positive possible post power
+    prefer present pretty previous price print private probably problem process proper properly
+    provide public pull purpose push put quality query question quick quickly quite random range
+    rate rather reach read reading ready real really reason recent record red reduce refer regular
+    related release remain remember remove replace report request require required reset resource
+    response rest result return review right risk role room root rule run running safe said same
+    sample save saw say says scope screen search second section secure security see seem seems
+    seen select self send sense separate serious serve service set seven several shall share she
+    shift short should show shown side sign similar simple simply since single six size slightly
+    slow small smaller so solid solution solve some someone something sometimes soon sorry sort
+    sound source space special specific speed split square stable stack standard start started
+    state status step stick still stop store story strange string strong structure stuff style
+    such support suppose sure switch system table take taken talk target task team tell ten term
+    test text than thank thanks that the their them then there these they thing things think third
+    this those though thought thousand three through throw time tiny title to today together told
+    tomorrow too took tool top total toward track trouble true trust truth try trying turn twenty
+    two type under understand unknown unless until up update upon upper urgent us use used useful
+    useless user using usually valid value various version very view wait walk want wanted warning
+    was watch water way we week well went were what whatever when where whether which while white
+    who whole why wide will wish with within without wonder word words work working world worry
+    worse worst would write wrong wrote yeah year years yes yesterday yet you young your yours
+    zero against agreed already answered anymore april arrive asking basis became bring brought
+    build built cannot certain changed checked choice clicked close coming completed contains
+    copied correctly couldn created daily decided deleted described didn doesn don done during
+    easier else enabled ended entered everyone everywhere exists explained failed feels fine fixed
+    folks found front gets given goes great happens having helped helps here hours instead isn
+    itself kept knows later least lets lines little looks lost makes means mentioned might moved
+    needs nobody noticed often ones opened outside parts perfectly pieces planned plus points
+    pretty problems quite reached reads really removed runs saying seemed sees sent shows simply
+    sounds started starts stays steps still stuck sure taking tells thanks thinks tried tries uses
+    wants wasn ways weird went whenever won works wouldn writing yours park
+    """
+)
+
+ES_WORDS = _words(
+    """
+    a abajo abrir acceso acuerdo además ahí ahora al algo alguien algún alguna algunas alguno
+    algunos allí alto antes año años aquí archivo archivos arriba así aunque ayuda ayudar azul
+    bajo bastante base bien blanco buena buenas bueno buenos buscar cada cambiar cambio cambios
+    campo carpeta casa casi caso cierto cinco ciudad clave claro código comando como cómo
+    compartir con configuración contra copia correo corto cosa cosas creo crear cual cuál cuando
+    cuándo cuanto cuatro cuenta dato datos de debajo debe deben deber decir dejar del demás dentro
+    desde después día días dice dicho diez donde dónde dos durante ejemplo el él ella ellas ellos
+    empezar en encima encontrar entonces entrada entre enviar equipo era eran eres error errores es
+    esa esas ese eso esos espera esperar esta está estaba estado estamos están estar estas este
+    esto estos estoy exacto favor fecha feliz final forma fue fueron funciona funcionar función
+    gente gracias gran grande grupo guardar había hace hacer hacia hago hasta hay hecho hola hombre
+    hora hoy hubo idea igual incluso información instalar ir la largo las lado le lento les línea
+    lista listo llamar llegar lo los luego lugar mal mañana más me mejor menos mensaje mi mí
+    mientras mío mis mismo modo momento mostrar mucho muchos mujer mundo muy nada nadie negro ni
+    ningún ninguna niño no nombre nos nosotros nota nuestra nuestro nueva nuevo número nunca o
+    objeto otra otras otro otros página país palabra pantalla para parece parte pasar paso pequeño
+    pero perfecto persona poco poder podemos podría poner por porque posible pregunta primer
+    primera primero problema programa programador pronto proyecto prueba pruebas pues puede pueden
+    puedo punto que qué quedar querer quien quién quiero rápido razón respuesta resultado rojo sabe
+    saber salida se sea según seguir seguro semana ser será sería servidor si sí siempre sido
+    siguiente sin sino sistema sobre solo sólo solución somos son soy su sus tabla tal también tan
+    tanto tarde tarea te tener tenemos tengo texto tiempo tiene tienen tipo toda todas todo todos
+    trabajar trabajo tres tu tú tus un una unas uno unos usar uso usted ustedes usuario va vale
+    valor vamos van veces ver verdad verde versión vez vida viejo ventana y ya yo zona hola adiós
+    ayer bonito difícil fácil importante necesito tengo quiero gusta gustaría pensar vemos vale
+    claro mira oye perdón disculpa encantado encantada contento contenta cansado cansada ocupado
+    ocupada listos ahorita entiendo tienes puedes quieres sabes hacemos hiciste funcionó cambié
+    abrí instalé probé
+    """
+)
+
+FR_WORDS = _words(
+    """
+    à accès afin ai aide aider aie ainsi ajouter aller alors ami année appel après argent article
+    as assez au aucun aujourd'hui aussi autre autres aux avant avec avez avis avoir avons
+    beaucoup besoin bien bon bonjour bonne bonsoir bureau ça car cas ce ceci cela celle celui ces
+    cet cette chaque chez chose choses clair code commande comme comment compte content contente
+    corriger créer dans de déjà demain demande depuis dernier des deux devoir dire dis dit doit
+    donc donner dont dossier droit du écrire effet elle elles en encore enfin ensemble entre
+    envoyer erreur essayer est et étaient était été être eu eux exemple facile faire fait fatigué
+    fatiguée faut faux fenêtre fichier fin fois fonction fonctionne font grand grande groupe haut
+    heure heureux heureuse homme ici idée il ils je jamais jour journée jours juste la là le les
+    leur leurs lien ligne lire liste long lui ma main maintenant mais manière me même merci mes
+    message mettre mieux moi moins moment mon monde mot mots ne ni nom nombre non nos notre nous
+    nouveau nouvelle numéro objet on ont ou où oui page par parce parler partie pas passer pendant
+    personne petit petite peu peut peux place plus point possible pour pourquoi pouvez premier
+    prendre problème projet puis quand que quel quelle quelque question qui quoi raison réponse
+    résultat rien sa salut sans se semaine serveur service ses si simple solution son sont sortie
+    sous sujet suis sur système ta tâche te temps tes texte toi ton toujours tous tout toute
+    toutes travail travailler très trop trouver tu un une utiliser valeur vers version vie ville
+    voici voilà voir vos votre vouloir vous vrai vraiment y désolé désolée vite ok bientôt hier
+    peut-être pourrais voudrais aimerais besoin fichiers dossiers erreurs marche marché essayé
+    acheter appeler apprendre arriver attendre avant-hier avancer bas beau belle blanc bleu
+    boîte bout cause certain changer chercher choisir commencer compris comprendre connaître
+    contre côté courir court croire début dernière derrière devant différent difficile donnée
+    données dur écran enlever entendre entrer envie environ espace essai été faible femme fermer
+    finir fort gauche gens grave gros guère habiter hors image important impossible jeune jouer
+    laisser léger lent lentement lever libre loin lourd mal malade manger marcher matin mauvais
+    meilleur mesure mettre mois montrer mort moyen noir nouvelles nuit ordinateur ouvrir paraître
+    parfait partir payer penser perdre plein plusieurs porter poser pouvoir près presque prêt
+    propre quitter recevoir regarder rendre rester retour revenir rouge savoir sembler sentir
+    seul seulement soir souvent suite suivant tard tellement tenir terminer tomber tôt tourner
+    vert vide vieux vouloir vrais
+    """
+)
+
+DE_WORDS = _words(
+    """
+    ab abend aber alle allem allen aller alles als also am an andere anderen ändern antwort arbeit
+    arbeiten art auch auf aufgabe aus bei beim benutzen besser bild bin bis bist bitte da dabei
+    damit danke dann das dass datei dateien daten dem den denken denn der des deutsch dich die
+    dies diese diesem diesen dieser dinge dir doch dort du durch ein eine einem einen einer eines
+    einfach ende endlich er es etwas euch fall falsch fehler fenster fertig finden frage fragen
+    frei freund für ganz geben gegen gehen genau gerne gestern gibt glücklich groß gut habe haben
+    hat hatte hause heiß heißt helfen heute hier hilfe hoch ich idee ihm ihn ihr ihre im immer in
+    ist ja jetzt kann kaputt kein keine klein kommen können lang langsam lassen laufen leider lesen
+    leute liste machen man mann mehr mein meine meldung mich mir mit morgen müde muss nach name
+    neu nicht nichts noch nummer nun nur ob oben oder ohne ordner richtig sagen schnell schon
+    schreiben sehen sehr sein seine seite senden setzen sich sicher sie sind so soll spiel stehen
+    suchen tag teil text über uhr um und uns unser unten unter ursache verwenden viel viele
+    vielleicht vom von vor war waren warum was weg weil weiter welt wenn wer werden wichtig wie
+    wieder wir wird wissen wo woche wort wurde zahl zeile zeit ziehen zu zum zur zurück zusammen
+    zwei klar okay genauso eigentlich gleich wirklich natürlich trotzdem schön super toll prima
+    leicht schwer froh traurig hallo tschüss gerade bereits sofort später
+    alt anfang angst anrufen antworten arm auge bald baum bauen bekommen bekannt beginnen
+    beide bekommt bereit berg bleiben blau brauchen brief bringen bruder buch dafür daher dank
+    darf darüber deshalb dick dort draußen drei dunkel dürfen eben ecke ehrlich eins einige
+    einmal eltern erklären erst erste erzählen essen fahren fangen fast fehlt feld fest feuer
+    finde fliegen folgen fremd früh fühlen führen füllen funktioniert gar gefallen gehören geld
+    gelb gemacht genug gern gesagt gesehen gewesen glauben grün haus hand hart heben hell hören
+    hund innen interessant jahr jede jeder jung kalt kaufen kennen kind kinder klappt kopf kosten
+    kurz lachen land laut legen lernen letzte lieb lieber links mal manchmal meinen menschen
+    minute möchte möglich monat müssen mutter nacht nahe neben nehmen nein nett nie oft ort paar
+    rechts rot ruhig sache schlecht schließen schwarz schwester sitzen sohn sonst spät sprechen
+    stadt stark stellen stunde tun tür vater verstehen voll vorher wahr wald wasser weiß weit
+    wenig wohnen wollen zeigen ziemlich zimmer
+    """
+)
+
+IT_WORDS = _words(
+    """
+    a abbiamo ad adesso agli aiuto al alla alle allo allora altra altre altri altro anche ancora
+    aprire avere aveva bello bene brutto buono cambiare caso cercare che chi chiamare chiaro ci
+    ciao codice come comando con conto corretto cosa così creare da dal dalla dato dati dei del
+    della delle dello di dire domanda domani dopo dove due e è ecco era errore esempio essere fa
+    fare felice file fine finestra funziona funzione gli giorno grande grazie gruppo ha hai hanno
+    ho i idea il in io la lavorare lavoro le lei li lista lo loro lui ma me mi mia mio modo molto
+    mondo ne nel nella no noi nome non nostro numero nuovo o oggi ogni ora pagina parola parte
+    pensare per perché persona piccolo più poco poi posso problema progetto prova può punto qual
+    quale quando quanto quella quelle quello questa queste questi questo qui risposta risultato
+    sbagliato scrivere se sei sempre senza settimana si sì sia siamo sicuro sistema soluzione sono
+    stanco stanca stato stesso su sua subito sue sul sulla suo tanto te tempo testo ti tra trovare
+    tu tutta tutti tutto un una uno usare valore vedere vero versione vi vita voi volta scusa
+    prego benissimo certo davvero adesso purtroppo invece insomma comunque
+    acqua alto amico anno anni aspettare avanti basso bianco breve cambio camera capire casa
+    chiedere chiudere cominciare conoscere contento cosa credere dentro detto diverso dormire
+    entrare facile fatto fermare finire forse fuori giusto grazie guardare ieri importante
+    insieme lasciare leggere lento lontano lungo male mangiare meglio meno mettere mese messaggio
+    metà momento morto nero niente notte nulla occhio ok ormai parlare partire passare paura
+    perdere pieno portare possibile potere prendere presto prima primo pronto proprio quasi
+    restare ricordare rosso sapere sentire sera servire solo spesso stare strada tardi tenere
+    terra tornare troppo uomo uscire vecchio venire verde vicino vivere volere giorni cose
+    """
+)
+
+PT_WORDS = _words(
+    """
+    a abrir agora ainda ajuda ajudar algo alguém algum alguma ali amanhã ao aos apenas aqui
+    arquivo arquivos as assim até bem boa bom cada caminho certo código coisa com comando como
+    conta correto criar da dado dados das de dela dele depois dia dias dizer do dos e é ela ele
+    eles em entre era erro essa esse está estão estar estou eu exemplo fazer feliz foi função
+    funciona grande há hoje ideia isso isto já janela lá lista lugar mais mas me mensagem mesmo
+    meu minha muito muitos mudar na não nas nem no nome nos nós nossa nosso novo num numa número
+    o obrigado obrigada olá os ou página palavra para parte pasta pela pelo pergunta pessoa
+    pequeno pode por porque problema projeto quando que quem resposta resultado se sem semana ser
+    seu sistema só sobre solução sou sua também tem tempo tenho texto trabalho tudo um uma usar
+    vai valor ver versão vez vida você vocês cansado cansada contente desculpa beleza tchau
+    legal valeu claro preciso quero
+    achar acho agora antes aquele aquela atrás baixo bastante branco cabeça casa causa cedo
+    chegar coisas começar conhecer continuar contra crer cá deixar dentro desde devagar diferente
+    difícil dinheiro dois durante embora enquanto então entrar escrever esperar estava falar
+    fácil falta fechar ficar fim forma frente gente gostar hora homem lado ler levar longe mal
+    mãe mau melhor menos mês morrer mostrar mulher nada nenhum noite nunca outro outra pai parar
+    parecer partir passar pensar perder perto pior pôr pouco precisar primeiro pronto quase
+    querer rápido sabe saber sair sempre sentir seguir talvez tarde ter tirar trazer três vamos
+    vermelho verde vez viver voltar vou
+    """
+)
+
+NL_WORDS = _words(
+    """
+    aan al alle als alstublieft altijd antwoord bedankt ben bericht bestand bestanden bij blij dag
+    daar dan dank dat de deze die dingen dit doen door dus een eerste en er fout gebruiken
+    gebruiker geen goed graag groot haar had heb hebben heeft heel helpen hem het hier hij hoe
+    hulp hun idee ik in is ja je jij kan klaar klein kom komen kunnen lang lijst maar maken me meer
+    mensen met mij mijn misschien moet morgen na naam naar niet niets nieuw nog nu nummer of om
+    onder ons ook op oud over pagina probleem project regel snel te tekst tijd tot u uit uw van
+    vandaag veel voor vraag waar waarom wat we week wel werd werk werken weten wie wij wil worden
+    zal ze zeggen zei zich zien zij zijn zo zoeken zonder zou hallo hoi doei moe gewoon echt
+    natuurlijk eigenlijk precies even
+    achter af alleen allebei andere avond beetje begin beginnen beter bijna binnen blijven boek
+    boven breken brengen buiten dacht denk denken deur dichtbij doe doet dood drie duur eens eerst
+    eten gaan gaat gauw gedaan geen geld gelijk genoeg geven gezien gisteren goedemorgen halen
+    hand hart helemaal hoofd horen houden huis iemand iets jaar jong kamer kijken kind kinderen
+    komt koud krijgen kwam laat laatste lachen land langzaam later leren leuk lezen liggen
+    maand moeder moeilijk mogen moment nacht nee nemen nieuwe nooit ochtend oké omdat oog open
+    ouders paar plaats praten rood schrijven slecht soms spelen staan stad straat tafel twee
+    vader vallen vast vinden vol vragen vrij vroeg wachten weer weg weinig wereld wit woord zelf
+    zeker zitten zoals zwart
+    """
+)
+
+TECH_WORDS = _words(
+    """
+    abstract accounts admin agent ai alert alias alpine amazon analytics android angular ansible
+    apache api apis app appendix apple apps apt arch architecture argparse args arguments argv
+    array arrays ascii assert async atom attributes audio auth authentication authorization
+    automation await aws azure babel backend backup backups bash batch benchmark beta binary
+    bitbucket blob bool boolean boot bootstrap branch branches browser buffer bugfix bugs build
+    builder builds bundle bundler buttons byte bytes cache caching callback cargo cd certificate
+    changelog channel channels charts chmod chrome chromium ci circleci class classes clang cli
+    client clients clone cloud cloudflare cluster cmake cmd codebase codes columns command commands
+    commit commits compile compiler component components composer config configs configuration
+    connection console const constants container containers controller controllers cookie cookies
+    cpp cpu crate crates credentials cron crud css csv cuda curl daemon dashboard database
+    databases dataset debian debugger debugging decorator def dependencies dependency deploy
+    deployed deployment deprecated dev devops dialog diff dir directories directory dist distro
+    django dns docker dockerfile docs documentation dom domain dotenv dotnet download driver ec2
+    echo ecs editor elasticsearch elif emacs email emails encoding endpoint endpoints enum env
+    eslint events exception exceptions exe export extension extensions fastapi faq fedora fetch
+    fields filename files filter firebase firefox flask float folder folders font fonts fork forms
+    framework frontend func functions gcc gcp gem getting git github gitignore gitlab go golang
+    google gradle graph graphql grep groups guide gulp handler handlers hash hashmap header headers
+    helm heroku homebrew hook hooks host hostname hosts html http https icon icons ide implement
+    implementation import imports index init input inputs installation installed installer
+    instance int integer integration intellij interface interfaces introduction ios ip items java
+    javascript jenkins jest jira jobs join jquery js json jsx jupyter jwt kafka kernel keys kotlin
+    kubectl kubernetes labels lambda laptop laravel layout layouts lib libraries library license
+    limitations lint linter linux listener lists localhost log logger logging login logout logs
+    lua mac macbook macos main make makefile malloc markdown maven max menu menus merge merged
+    messages metadata methods middleware migration min mobile mock model models module modules
+    mongo mongodb monorepo mysql namespace nan nginx nil node nodejs notebook npm npx null numpy
+    oauth object objects offset openai openssl options oracle overview package packages pandas
+    param parameters params parser patch payload pdf performance perl permissions php pid pip
+    pipeline pipelines plugin plugins pod pods pointer port ports postgres postgresql powershell
+    preferences prerequisites prettier println printf prod production profile profiling prompt
+    props protected proto protobuf proxy pypi pytest python queries queue queues quickstart rails
+    raises rake react readme redis redux refactor regex release releases remote render repo repos
+    repository requests requirements responses rest returns roadmap routes router rows rspec ruby
+    runner runtime rust sass scala schema scripts sdk secrets selenium sessions settings setup
+    shell sidebar slack socket spring sql sqlite src ssh ssl stderr stdin stdout storage streams
+    struct styles subprocess sudo svelte svg swift sync syntax tag tags tcp templates terminal
+    terraform testing thread threads timeout timestamp tls todo token tokens topics traceback
+    troubleshooting tsx tuple tutorial typescript ubuntu udp ui undefined unicode unittest unix
+    upload uri url urls usb usage utf utils uuid variables vector venv vercel videos views vim
+    virtualenv vite void vscode vue wasm webhook webpack websocket widget wifi windows wiki
+    workers workflow workflows wsl xml yaml yarn yield zip zsh true false none self this super
+    return try except finally raise catch throw static public final override extends implements
+    typedef goto continue elif while foreach loop range var let fn mut impl trait where insert
+    drop alter inner outer having values into rollback println stack overflow hotfix tests
+    unit integration staging snapshot linux kotlin kernel python3 pip3 conda anaconda pycharm
+    jetbrains notion figma postman swagger openapi grafana prometheus datadog sentry kibana
+    splunk vagrant virtualbox vmware hyper wsl2 bash5 cmdlet winget scoop chocolatey brew
+    celery gunicorn uvicorn pydantic sqlalchemy alembic poetry ruff mypy black isort flake8
+    pylint tox nox pipenv pyenv setuptools wheel twine hatch hatchling uv pnpm deno bun nextjs
+    nuxt tailwind vitest playwright cypress mocha jasmine karma storybook electron tauri qt gtk
+    tkinter pygame opencv pillow scipy matplotlib seaborn sklearn tensorflow pytorch torch keras
+    huggingface transformers langchain ollama llm llms gpu cudnn mkl openmp mpi rabbitmq celeryd
+    supervisor systemd systemctl journalctl launchd cronjob crontab nginx apache2 caddy traefik
+    envoy istio consul vault nomad packer pulumi cdk cloudformation serverless netlify render
+    fly railway supabase planetscale neon cockroachdb cassandra dynamodb couchdb neo4j influxdb
+    clickhouse snowflake bigquery redshift airflow dagster prefect dbt spark hadoop hive presto
+    trino flink beam kinesis sqs sns s3 iam vpc subnet ami eks gke aks acr ecr gcr registry
+    artifactory nexus sonarqube codecov coveralls dependabot renovate precommit husky lerna nx
+    turborepo rollup esbuild swc parcel gatsby remix astro solid preact lit stencil ember
+    backbone meteor express koa nest hapi fastify sinatra hanami phoenix elixir erlang haskell
+    ocaml clojure lisp scheme racket julia matlab fortran cobol pascal delphi groovy dart flutter
+    xamarin unity unreal godot blender autocad excel word outlook teams zoom discord telegram
+    server servers client whatsapp signal gmail dropbox onedrive sharepoint confluence trello
+    asana linear clickup
+    """
+)
+
+AMBIGUOUS_NAMES = _words(
+    """
+    will mark grace may rose bill art hope faith sky paz luz rosa sol mercedes angel pat sunny
+    summer june april august
+    """
+)
+
+PARTICLES = _words("de del la van der von da das do dos di du le bin al ter")
+
+WEEKDAYS = _words(
+    """
+    monday tuesday wednesday thursday friday saturday sunday lunes martes miércoles jueves viernes
+    sábado domingo lundi mardi mercredi jeudi vendredi samedi dimanche montag dienstag mittwoch
+    donnerstag freitag samstag sonnabend sonntag lunedì martedì mercoledì giovedì venerdì sabato
+    domenica segunda terça quarta quinta sexta segunda-feira terça-feira quarta-feira
+    quinta-feira sexta-feira maandag dinsdag woensdag donderdag vrijdag zaterdag zondag
+    """
+)
+
+MONTHS = _words(
+    """
+    january february march april may june july august september october november december enero
+    febrero marzo abril mayo junio julio agosto septiembre setiembre octubre noviembre diciembre
+    janvier février mars avril mai juin juillet août septembre octobre novembre décembre januar
+    februar märz april mai juni juli august september oktober november dezember gennaio febbraio
+    marzo aprile maggio giugno luglio agosto settembre ottobre novembre dicembre janeiro
+    fevereiro março abril maio junho julho agosto setembro outubro novembro dezembro januari
+    februari maart april mei juni juli augustus september oktober november december
+    """
+)
+
+NATIONALITIES = _words(
+    """
+    english british american canadian mexican spanish french german italian portuguese dutch
+    belgian swiss austrian irish scottish welsh european brazilian argentinian argentine chilean
+    colombian peruvian venezuelan cuban chinese japanese korean indian russian polish ukrainian
+    swedish norwegian danish finnish greek turkish arabic arab israeli egyptian moroccan african
+    australian catalan basque galician latin hindi español española españoles inglés inglesa
+    francés francesa alemán alemana italiano italiana portugués portuguesa holandés holandesa
+    neerlandés belga suizo suiza europeo europea americano americana mexicano mexicana argentino
+    colombiano colombiana chileno chilena peruano peruana chino china japonés japonesa ruso rusa
+    catalán catalana vasco vasca gallego gallega anglais anglaise français française allemand
+    allemande italien italienne espagnol espagnole portugais portugaise néerlandais néerlandaise
+    belge suisse européen européenne américain américaine canadien canadienne mexicain
+    mexicaine chinois chinoise japonais japonaise russe deutsch deutsche deutscher englisch
+    engländer engländerin französisch franzose französin italienisch italiener italienerin
+    spanisch spanier spanierin portugiesisch portugiese niederländisch holländisch niederländer
+    österreicher österreicherin schweizer schweizerin europäer europäerin amerikaner
+    amerikanerin inglese francese tedesco tedesca spagnolo spagnola portoghese olandese
+    svizzero svizzera europei americani cinese giapponese russo inglês francês alemão alemã
+    espanhol espanhola holandês brasileiro brasileira europeu europeia americano chinês
+    japonês nederlands nederlander nederlandse engels engelse frans franse duits duitse
+    italiaans italiaanse spaans spaanse portugees portugese belg belgisch vlaams europees
+    amerikaans amerikaanse
+    """
+)
+
+ROLE_WORDS = _words(
+    """
+    user human assistant system tool ai bot agent claude chatgpt gpt gemini copilot codex llama
+    mistral grok
+    """
+)
+
+ADDRESSEES = _words(
+    """
+    all everyone team guys folks there world sir madam customer friend todos equipo tous alle
+    tutti pessoal allemaal
+    """
+)
+
+LABEL_STOPLIST = _words(
+    """
+    error warning note notes todo fixme file files info debug step steps q a question answer input
+    output example result summary status usage response request prompt context command hint tip
+    fix cause expected actual pros cons pro con problem solution server client option before after
+    why how what goal plan risk impact changes test tests commit branch total name date time
+    subject from to cc
+    """
+)
+
+STOPLIST = ROLE_WORDS | ADDRESSEES | WEEKDAYS | MONTHS | NATIONALITIES | LABEL_STOPLIST
+
+MAILBOX_STOPLIST = _words(
+    """
+    info sales support admin contact hello noreply no-reply donotreply team office billing help
+    jobs hr press dev test mail user users service services marketing news newsletter security
+    abuse postmaster webmaster hostmaster root accounts accounting finance legal privacy careers
+    feedback notifications notification alerts alert system bot reply example demo first last
+    name firstname lastname customer customers orders order shop store media social community
+    partners partner developers api ops devops it tech hi hey staff all everyone general inquiries
+    """
+)
+
+EXCLUDED_ACCOUNTS = frozenset(
+    {
+        "public",
+        "default",
+        "default user",
+        "all users",
+        "administrator",
+        "root",
+        "runner",
+        "user",
+        "users",
+        "ubuntu",
+        "admin",
+        "shared",
+        "dev",
+        "test",
+        "git",
+        "ec2-user",
+        "vagrant",
+        "docker",
+        "node",
+        "app",
+        "www-data",
+        "postgres",
+        "pi",
+        "guest",
+    }
+)
+
+EXCLUDED_HOSTS = frozenset(
+    {
+        "localhost",
+        "ubuntu",
+        "debian",
+        "fedora",
+        "kali",
+        "archlinux",
+        "raspberrypi",
+        "docker-desktop",
+        "runner",
+        "codespaces",
+    }
+)
+
+COMMON_WORDS = (
+    EN_WORDS
+    | ES_WORDS
+    | FR_WORDS
+    | DE_WORDS
+    | IT_WORDS
+    | PT_WORDS
+    | NL_WORDS
+    | TECH_WORDS
+    | AMBIGUOUS_NAMES
+)
+
+_COMMON_KEYS = frozenset(key(w) for w in COMMON_WORDS)
+_STOP_KEYS = frozenset(key(w) for w in STOPLIST)
+_LABEL_STOP_KEYS = frozenset(key(w) for w in LABEL_STOPLIST)
+_MAILBOX_STOP_KEYS = frozenset(key(w) for w in MAILBOX_STOPLIST)
+
+
+def is_common(word: str) -> bool:
+    return key(word) in _COMMON_KEYS
+
+
+def is_stop(word: str) -> bool:
+    return key(word) in _STOP_KEYS
+
+
+def is_label_stop(word: str) -> bool:
+    return key(word) in _LABEL_STOP_KEYS
+
+
+def is_mailbox_stop(word: str) -> bool:
+    return key(word) in _MAILBOX_STOP_KEYS
+
+
+def is_excluded_account(value: str) -> bool:
+    return value.casefold() in EXCLUDED_ACCOUNTS
+
+
+def is_excluded_host(value: str) -> bool:
+    v = value.casefold()
+    return v in EXCLUDED_HOSTS or v.startswith("codespaces-")
