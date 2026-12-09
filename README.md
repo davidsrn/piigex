@@ -237,6 +237,7 @@ or a spaCy-based NER pipeline. Those tools require ML models. piigex deliberatel
 - [docs/api.md](docs/api.md): Python API reference
 - [docs/cli.md](docs/cli.md): command-line usage
 - [docs/extending.md](docs/extending.md): how to add a new detector
+- [docs/benchmarks.md](docs/benchmarks.md): how to measure throughput, with measured numbers
 
 ---
 
