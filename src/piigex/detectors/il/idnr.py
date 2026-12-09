@@ -16,7 +16,7 @@ class IdnrDetector(Detector):
     default_enabled = False
 
     pattern = re.compile(
-        r"(?<![A-Za-z0-9+])(?:\d{9}|\d{8}-\d)(?![A-Za-z0-9])",
+        r"(?<![A-Za-z0-9+])(?<!\d-)(?:\d{9}|\d{8}-\d)(?![A-Za-z0-9])",
         re.ASCII,
     )
 

@@ -45,6 +45,11 @@ def test_idnr_not_inside_word_or_number(idnr_scrubber: Scrubber) -> None:
     assert idnr_scrubber.scan("+123456782") == []
 
 
+@pytest.mark.parametrize("text", ["x 12-123456782", "x 12-12345678-2"])
+def test_idnr_not_after_digit_dash(idnr_scrubber: Scrubber, text: str) -> None:
+    assert idnr_scrubber.scan(text) == []
+
+
 def test_idnr_normalize() -> None:
     s = Scrubber(detectors=["il_idnr"], stable_tokens=True)
     assert s.clean("012345674 / 01234567-4") == "{{IL_IDNR_1}} / {{IL_IDNR_1}}"
