@@ -4,9 +4,11 @@ A small PII detection and redaction library for structured identifiers. It uses 
 plus checksum validation. There is no ML model, no NLP pipeline, and no large dependency tree.
 
 Use it to sanitize chatbot input before it hits an LLM, scrub logs, or redact customer
-support transcripts. Coverage spans 24 EU member states, the United Kingdom, the United States,
-Canada, and international identifiers including IBAN, BIC, credit cards, email, IP addresses, and
-MAC addresses, covering 28 regions in total.
+support transcripts. It covers identifiers from 42 countries: 24 EU member states, the United
+Kingdom, Iceland, Norway, Switzerland, the United States, Canada, Australia, New Zealand,
+Argentina, Brazil, Chile, Mexico, China, India, Israel, South Korea, Turkey and South Africa.
+Two more regions hold international identifiers (IBAN, BIC, credit cards, email, IP and MAC
+addresses) and API keys and other secrets, for 44 regions in total.
 
 ---
 

@@ -203,7 +203,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `br_cpf`: individual taxpayer number (CPF). Uses `stdnum.br.cpf`. Matches
     `NNN.NNN.NNN-NN` and `NNNNNNNNN-NN`, with two mod-11 check digits. The bare
     11-digit form is left out because it is shared with `pl_pesel`, `hr_oib`,
-    `tr_tckimlik` and others.
+    `tr_tckimlik` and others. A CPF right after a digit and a dash, as in
+    `99-123.456.789-09`, is not matched.
   - `br_cnpj`: company number (CNPJ). Uses `stdnum.br.cnpj`. Matches
     `NN.NNN.NNN/NNNN-NN` only, including the alphanumeric form with uppercase
     letters in the first twelve positions. The bare 14-digit form would compete
@@ -227,6 +228,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     and is not matched. A CURP starts with an RFC-shaped prefix, but the
     longer CURP wins. One of 20,000 random valid RFCs also passed `fr_tva` and
     kept that label.
+  - Both detectors match uppercase letters only, like `es_dni` and `gb_nino`.
 - **Chile region** (`cl`) with one default-on detector:
   - `cl_rut`: RUT/RUN. Uses `stdnum.cl.rut`. Matches the dotted
     `NN.NNN.NNN-K` form, with one or two leading digits, and the undotted
@@ -235,7 +237,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `fi_ytunnus` shape and `cl` sorts first, so that form is not matched.
     `feasibility="high"`. With `il_idnr` turned on, about 9% of Israeli numbers
     written `NNNNNNNN-N` also pass `cl_rut` and get its label; pass
-    `prefer=["il"]` for the Israeli label.
+    `prefer=["il"]` for the Israeli label. About 9% of random undotted
+    `NNNNNNNN-N` strings pass the check. It stays default-on because `fi_ytunnus` already accepts the
+    similar `NNNNNNN-N` shape. A RUT right after a digit and a dash, as in
+    `ref 20-12345678-5` or `2024-12345678-5`, is not matched.
 - **Argentina region** (`ar`) with one default-on detector:
   - `ar_cuit`: tax identification number (CUIT/CUIL). Uses `stdnum.ar.cuit`.
     Matches only the hyphenated `NN-NNNNNNNN-N` form with a known type prefix
@@ -250,9 +255,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     starting with 2 to 9, a Verhoeff check digit, and no palindromes. Only the
     grouped `NNNN NNNN NNNN` and `NNNN-NNNN-NNNN` forms are matched. The bare
     form has the `be_eid` and `es_nss` shape, and a single check digit passes by
-    chance one time in ten.
+    chance one time in ten. A grouped run of 16 digits, such as a card number
+    written `2345-6789-0124-4567` or `2345 6789 0124 4567`, is not matched in
+    part, and neither is a group right after `+`, which is a phone shape.
   - `in_pan`: Permanent Account Number. Uses `stdnum.in_.pan`. `AAAAA9999A` in
-    uppercase, where the fourth letter is a holder type and the serial is not
+    uppercase only, like `es_dni` and `gb_nino`, where the fourth letter is a
+    holder type and the serial is not
     `0000`. There is no check digit, but the letter and digit layout is
     distinctive, and no existing detector accepted any of the 20,000 samples.
 - **South Africa region** (`za`) with one default-on detector:
@@ -271,7 +279,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `fr_siren`, so every valid compact number is also a valid SIREN and gets
     the `fr_siren` label unless `prefer=["il"]` is passed. About one in ten
     valid `nl_bsn`, `pl_regon`, `pt_nif`, `us_ssn` and `us_rtn` values also
-    passes `il_idnr`.
+    passes `il_idnr`. A number right after a digit and a dash is not matched.
 - **Turkey region** (`tr`) with one default-on detector:
   - `tr_tckimlik`: T.C. Kimlik number. Uses `stdnum.tr.tckimlik`. Eleven bare
     digits, the first not zero, with two check digits that pass by chance one
@@ -283,7 +291,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `pl_pesel`, `pt_niss` and other 11-digit values also pass, and their labels
     do not change because `tr` sorts after them. A number right after `+` is
     not matched, so E.164 phone numbers such as `+31612345678` are left to the
-    phone detectors.
+    phone detectors. Just under 1% of random 11-digit strings that start with
+    1 to 9 pass the check (0.94% to 0.97% across runs). That is lower than
+    detectors already on by default, which accept this share of random strings:
+    `hr_oib` 9.9%, `pt_niss` 6.9% and `pl_pesel` 1.9%. `tr_tckimlik` stays
+    default-on.
 - **South Korea region** (`kr`) with one default-on detector:
   - `kr_rrn`: resident registration number. Uses `stdnum.kr.rrn` with
     `allow_future=False`. Only the hyphenated `YYMMDD-NNNNNNN` form is matched;
@@ -293,6 +305,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     with the Brazilian IDs, an RRN followed directly by `-digits` is redacted in
     full and the trailing digits stay; 3 of 20,000 fuzzed texts kept trailing
     digits that an `fi_ytunnus` match used to cover.
+  - Numbers issued since October 2020 have random back digits, so most of
+    them fail the stdnum place-of-birth and check-digit rules. Without the
+    rule below, `RRN 201015-3123456` came out as `RRN 201015-{{SI_MATICNA}}` and the
+    birth date stayed visible. A hyphenated RRN is now also accepted when the
+    sex digit is 3, 4, 7 or 8 and the `YYMMDD` birth date is a real date from
+    2020-10-01 up to today. The place code and check digit are not checked on
+    that path. The bare 13-digit form is not matched by the pattern and still
+    needs the full stdnum check when the detector is called directly.
 - **China region** (`cn`) with one default-on detector:
   - `cn_ric`: resident identity card number. Uses `stdnum.cn.ric`. Eighteen
     characters: a county code checked against the stdnum location table, a
