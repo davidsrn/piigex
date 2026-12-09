@@ -38,6 +38,7 @@ class NameCandidate:
     strength: Strength
     order: Order
     rule: str
+    cap_common: bool = False
 
     @property
     def name(self) -> str:
@@ -725,6 +726,38 @@ def _add_name(
     return True
 
 
+def _common_tail(words: Sequence[str], max_words: int) -> bool:
+    if not 2 <= len(words) <= max_words or lx.is_stop(" ".join(words)):
+        return False
+    if not _uncommon_name(words[0]) or lx.is_function_word(words[0]):
+        return False
+    return not any(
+        lx.is_hard_stop(w)
+        or lx.is_stop(w)
+        or lx.is_label_stop(w)
+        or lx.is_mailbox_stop(w)
+        or lx.is_function_word(w)
+        or lx.key(w) in _SENTENCE_STARTERS
+        for w in words[1:]
+    )
+
+
+def _add_weak(
+    out: list[NameCandidate],
+    parsed: ParsedName | None,
+    order: Order,
+    rule: str,
+    *,
+    max_words: int,
+) -> None:
+    if parsed is None or _add_name(
+        out, parsed, "weak", order, rule, lexicon=True, max_words=max_words
+    ):
+        return
+    if _common_tail(parsed.words, 3):
+        out.append(NameCandidate(parsed.tokens, parsed.words, "weak", order, rule, True))
+
+
 def _add_longest(
     out: list[NameCandidate],
     parsed: ParsedName | None,
@@ -811,7 +844,7 @@ def _cue_names(seg: Segment, out: list[NameCandidate]) -> None:
         )
     for m in HONORIFIC.finditer(text):
         parsed = parse_name(read_tokens(text, m.end()), strict=True)
-        _add_name(out, parsed, "weak", _order(seg, m.end()), "honorific", lexicon=True, max_words=3)
+        _add_weak(out, parsed, _order(seg, m.end()), "honorific", max_words=3)
     for m in SALUTATION.finditer(text):
         parsed = parse_name(read_tokens(text, m.end()), strict=True)
         if parsed is None:
@@ -821,9 +854,7 @@ def _cue_names(seg: Segment, out: list[NameCandidate]) -> None:
             q += 1
         if q < len(text) and text[q] not in ",!.\r\n":
             continue
-        _add_name(
-            out, parsed, "weak", _order(seg, m.end()), "salutation", lexicon=True, max_words=3
-        )
+        _add_weak(out, parsed, _order(seg, m.end()), "salutation", max_words=3)
 
 
 def _lines(text: str) -> Iterator[tuple[int, str]]:
@@ -849,7 +880,7 @@ def _signatures(seg: Segment, out: list[NameCandidate]) -> None:
             continue
         off2, name_line = lines[following[i]]
         parsed = full_name(name_line, strict=True)
-        _add_name(out, parsed, "weak", _order(seg, off2), "signature", lexicon=True)
+        _add_weak(out, parsed, _order(seg, off2), "signature", max_words=4)
 
 
 def _label_of(line: str) -> str | None:

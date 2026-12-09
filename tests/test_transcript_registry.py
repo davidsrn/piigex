@@ -1319,3 +1319,22 @@ def test_weak_intro_with_calendar_middle_name_redacts() -> None:
     run = Run(reg)
     assert run("I'm Ana Abril Gil") == "I'm {{PERSON_1}}"
     assert run("Gil said, en abril") == "{{PERSON_1}} said, en abril"
+
+
+@pytest.mark.parametrize(
+    "text", ["Hi Jo Park,", "Thanks, Jo Park", "Regards,\nJo Park", "Dr. Jo Park will join"]
+)
+def test_common_surname_from_weak_rule_is_capitalized_only(text: str) -> None:
+    reg = build([text])
+    assert person_names(reg) == ["Jo Park"]
+    run = Run(reg)
+    assert run("Jo Park and jo park") == "{{PERSON_1}} and {{PERSON_1}}"
+    assert run("Park agreed in the park") == "{{PERSON_1}} agreed in the park"
+    assert run("PARK and park") == "PARK and park"
+
+
+@pytest.mark.parametrize("text", ["Hi Team Lead,", "Thanks Mark Down", "Best,\nAcme Support"])
+def test_common_word_salutations_register_nothing(text: str) -> None:
+    reg = build([text])
+    assert reg.persons == []
+    assert Run(reg)(text) == text

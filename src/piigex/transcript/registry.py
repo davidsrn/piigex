@@ -97,6 +97,7 @@ class Person:
     words: tuple[str, ...]
     seed: bool
     aliases: tuple[str, ...] = ()
+    cap_common: bool = False
 
     @property
     def key(self) -> str:
@@ -319,7 +320,9 @@ class Registry:
         for group in multi:
             best = min(group, key=lambda c: (_STRENGTH_RANK[c.strength], c.order))
             seed = any(c.strength == "seed" for c in group)
-            self.persons.append(Person(len(self.persons), best.name, best.tokens, best.words, seed))
+            person = Person(len(self.persons), best.name, best.tokens, best.words, seed)
+            person.cap_common = any(c.cap_common for c in group)
+            self.persons.append(person)
         for group in single:
             word = lx.key(group[0].words[0])
             seed = any(c.strength == "seed" for c in group)
@@ -453,7 +456,8 @@ class Registry:
             last = " ".join(toks[last_at:])
             core = toks[-1] if last_at < len(toks) - 1 else last
             for w in dict.fromkeys((first, last, core)):
-                if w not in base and w != full and self._word_variants(w, p.seed, variants):
+                seedish = p.seed or (p.cap_common and " " not in w and not lx.is_hard_stop(w))
+                if w not in base and w != full and self._word_variants(w, seedish, variants):
                     base.append(w)
         else:
             word = p.words[0]

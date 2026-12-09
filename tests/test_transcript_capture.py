@@ -1105,3 +1105,33 @@ def test_calendar_first_word_in_strong_intro(text: str, expected: list[str]) -> 
 )
 def test_weak_intro_keeps_calendar_middle_name(text: str, expected: list[str]) -> None:
     assert names(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Hi Jo Park,", ["Jo Park"]),
+        ("Thanks, Jo Park", ["Jo Park"]),
+        ("Regards,\nJo Park", ["Jo Park"]),
+        ("I spoke with Dr. Jo Park yesterday", ["Jo Park"]),
+        ("Hi Team Lead,", []),
+        ("Thanks Mark Down", []),
+        ("Hi Python Team,", []),
+        ("Best,\nAcme Support", []),
+        ("Thank you Very Much.", []),
+        ("Hi Jo Park Can,", []),
+        ("Regards,\nJo Park Lee", ["Jo Park Lee"]),
+        ("Regards,\nJo Park Lee Ruiz", []),
+        ("Hi Bob Lane,", ["Bob Lane"]),
+    ],
+)
+def test_weak_rules_accept_common_later_words(text: str, expected: list[str]) -> None:
+    assert names(text) == expected
+
+
+def test_common_later_words_mark_the_candidate() -> None:
+    caps = capture.capture([seg("Hi Jo Park,\nHi Bob Lane,")])
+    assert [(c.name, c.cap_common) for c in caps.names] == [
+        ("Jo Park", True),
+        ("Bob Lane", False),
+    ]
