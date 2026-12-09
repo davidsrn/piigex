@@ -259,11 +259,14 @@ def _check_growth(
             min_span=0.1,
         )
         ok, tn, t2n = _ratio_check(fn, make, n, confirm, tick)
-        return ok, n, 2 * n, tn, t2n
+        if not ok:
+            return ok, n, 2 * n, tn, t2n
+        # A passing confirmation still goes on to the escalation below: load can
+        # inflate t(2n) of a sparse quadratic that only 4n vs 16n would show.
     # The slack absorbed a ratio that looks superlinear: confirm at 4n vs 16n.
     # Escalating only in this case keeps the extra cost and the extra chances
     # of a noisy false flag low.
-    if ok and tn < slack and t2n >= cfg.suspect * tn:
+    if tn < slack and t2n >= cfg.suspect * tn:
         small = cfg.escalate * n
         second = _Rule(
             cfg.escalate_step,

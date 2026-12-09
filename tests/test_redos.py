@@ -10,6 +10,7 @@ loaded the machine is. See the harness docstring for the inputs.
 from __future__ import annotations
 
 import re
+import time
 
 import pytest
 from _redos_harness import (
@@ -20,6 +21,7 @@ from _redos_harness import (
     Config,
     Job,
     Result,
+    _check_growth,
     literal_prefix,
     run_probes,
 )
@@ -123,6 +125,22 @@ def test_harness_flags_quadratic_growth() -> None:
     assert not results["quadratic"].ok, "quadratic was not flagged"
     assert any("superlinear growth" in p for p in results["quadratic"].problems)
     assert results["linear_control"].ok, results["linear_control"].problems
+
+
+def test_load_on_the_first_check_does_not_skip_escalation() -> None:
+    # A quadratic cost that stays under the slack at n, plus a sleep that only
+    # inflates the wall time at 2n: the wall-clock check fails, the CPU-time
+    # confirmation passes, and the 4n vs 16n escalation must still flag it.
+    def quadratic(text: str) -> None:
+        sum(range(len(text) ** 2 // 1000))
+        if len(text) == 2 * cfg.n:
+            time.sleep(0.05)
+
+    cfg = Config()
+    ok, small, large, _, _ = _check_growth(
+        quadratic, lambda n: "a" * n, cfg.n, cfg.slack_s, cfg, lambda: None
+    )
+    assert not ok, (small, large)
 
 
 def test_harness_flags_sparse_quadratic() -> None:
