@@ -20,6 +20,28 @@ def _format_key(k: object) -> str:
     return sk
 
 
+def _merge_invalid(valid: list[Match], invalid: list[Match]) -> list[Match]:
+    # Both lists are sorted by start and valid matches never overlap each other.
+    # Keep an invalid match only where it overlaps no valid match and no
+    # earlier kept invalid match, so scan() output stays non-overlapping.
+    merged: list[Match] = []
+    i = 0
+    last_end = -1
+    for m in invalid:
+        while i < len(valid) and valid[i].end <= m.start:
+            merged.append(valid[i])
+            last_end = max(last_end, valid[i].end)
+            i += 1
+        if m.start < last_end:
+            continue
+        if i < len(valid) and valid[i].start < m.end:
+            continue
+        merged.append(m)
+        last_end = m.end
+    merged.extend(valid[i:])
+    return merged
+
+
 class Scrubber:
     def __init__(
         self,
@@ -70,6 +92,7 @@ class Scrubber:
 
     def scan(self, text: str) -> list[Match]:
         results: list[Match] = []
+        invalid: list[Match] = []
         if not self._detectors:
             return results
         pos = 0
@@ -100,17 +123,24 @@ class Scrubber:
             if self._prefer_rank:
                 best = self._pick_preferred(candidates, best[1])
             det, end, value, valid = best
-            results.append(
-                Match(
-                    name=det.name,
-                    token=det.token,
-                    start=start,
-                    end=end,
-                    value=value,
-                    valid=valid,
-                )
+            match = Match(
+                name=det.name,
+                token=det.token,
+                start=start,
+                end=end,
+                value=value,
+                valid=valid,
             )
+            if self._validate and not valid:
+                # An invalid candidate must not hide a valid one that starts
+                # inside it, so keep scanning from the next character.
+                invalid.append(match)
+                pos = start + 1
+                continue
+            results.append(match)
             pos = end if end > start else start + 1
+        if invalid:
+            results = _merge_invalid(results, invalid)
         return results
 
     def _pick_preferred(
