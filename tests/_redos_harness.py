@@ -16,9 +16,12 @@ Two checks run per job:
   ``slack`` keeps such tiny timings from failing on noise alone. It can also
   hide a sparse quadratic whose t(n) is only a few milliseconds, so when
   t(n) is below the slack and the ratio still looks superlinear, the check is
-  repeated once at 4n vs 16n with ``t16n >= 8 * t4n + slack``. At that size
-  real growth outruns the slack, and the 4x size step puts the threshold a
-  factor of 2 away from both the linear ratio (4) and the quadratic one (16).
+  repeated once at 4n vs 16n with ``t16n >= 8 * t4n + slack``. The 4x size
+  step puts the threshold a factor of 2 away from both the linear ratio (4)
+  and the quadratic one (16). The slack still hides a pure quadratic below
+  about 0.5 ms at n (about 5 s per MB), and a quadratic part smaller than a
+  quarter of a larger linear cost never reaches the second check, because the
+  first ratio stays below its escalation gate.
   The second check measures thread CPU time, so preemption on a busy machine
   does not count; wall time there produced false flags under load.
 """
@@ -32,6 +35,9 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from multiprocessing import connection as mp_connection
 from typing import Any
+
+from piigex import Scrubber
+from piigex.detectors import get_registry
 
 PATTERN = "pattern"
 SCRUBBER = "scrubber"
@@ -306,9 +312,6 @@ def _pattern_runner(pattern: re.Pattern[str]) -> Callable[[str], Any]:
 def _run_job(job: Job, cfg: Config, report: Callable[[str], None]) -> list[str]:
     problems: list[str] = []
     if job.kind == SCRUBBER:
-        from piigex import Scrubber
-        from piigex.detectors import get_registry
-
         scrubber = Scrubber(detectors=list(get_registry())) if job.payload == "all" else Scrubber()
         ok, small, large, tn, t2n = _check_growth(
             scrubber.scan,

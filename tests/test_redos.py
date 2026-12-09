@@ -118,6 +118,6 @@ def test_harness_flags_sparse_quadratic() -> None:
     results = run_probes(jobs, workers=len(jobs), probe_timeout=10.0, cfg=cfg)
 
     sparse = [p for p in results["sparse_quadratic"].problems if p.startswith("sparse_trigger:")]
+    # Which check catches it depends on machine speed, so only the flag is asserted.
     assert sparse, results["sparse_quadratic"].problems
-    assert f"t(n={cfg.escalate * cfg.n})=" in sparse[0]
     assert results["linear_control"].ok, results["linear_control"].problems
