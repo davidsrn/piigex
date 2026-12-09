@@ -67,6 +67,9 @@ register(ExampleDetector())
 - Use `re.ASCII` unless you genuinely need Unicode semantics. The combined
   engine rejects detectors that use unsupported flags like `IGNORECASE`,
   `DOTALL`, or `MULTILINE`. Spell the alternatives out explicitly instead.
+- Backreferences (`\1`, `(?P=name)`), conditionals (`(?(1)...)`) and global
+  inline flags (`(?a)`) work, but the engine then has to search the pattern on
+  its own instead of together with the others, which is slower.
 - Anchor with lookarounds, not whitespace. Use `(?<!\d)` / `(?!\d)` for numeric
   IDs and `(?<![A-Za-z0-9])` / `(?![A-Za-z0-9])` for mixed alphanumeric.
   Consuming a leading space would shift the reported span.
@@ -79,8 +82,14 @@ register(ExampleDetector())
   `validate()` (which raises on invalid input).
 - For hand-rolled checksums, link the spec in a comment header so reviewers
   can audit the algorithm against the source.
-- Validators must never raise on shape-conforming input. Catch `ValueError`
-  inside `int()` calls and return `False` instead.
+- If `validate()` or `validate_keyed()` raises an exception, the engine treats
+  the value as valid and redacts it, so a crashing check never leaves a value
+  visible. A validator that raises is still a bug: it over-redacts. Catch
+  `ValueError` inside `int()` calls and return `False` instead. If
+  `normalize()` raises, stable tokens use the raw value.
+- Validators must be pure functions of the candidate. The engine checks each
+  distinct value once per scan and reuses the result. With `validate=False` it
+  only validates the candidate that wins at each position.
 
 ### Redacting part of a match with `value_group`
 

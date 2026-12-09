@@ -228,6 +228,10 @@ class _Rule:
     # and only the mean of several runs is unbiased.
     use_mean: bool = False
     small_runs: int = 3
+    # With a coarse clock, one timed sample repeats the call until it spans at
+    # least this long and reports the mean per call, so a fast call is not read
+    # as 0 or as a whole tick.
+    min_span: float = 0.0
 
 
 def _check_growth(
@@ -241,10 +245,28 @@ def _check_growth(
     """Return (ok, small, large, t(small), t(large)) for the check that decided."""
     first = _Rule(2, cfg.factor, cfg.suspect, cfg.retries, slack, time.perf_counter)
     ok, tn, t2n = _ratio_check(fn, make, n, first, tick)
+    if not ok:
+        # Wall time counts the time this process sat preempted while the other
+        # probe workers ran, so confirm a flag on this thread's CPU time before
+        # reporting it. A real superlinear pattern fails this check too.
+        confirm = _Rule(
+            2,
+            cfg.factor,
+            cfg.suspect,
+            cfg.retries,
+            slack,
+            time.thread_time,
+            min_span=0.1,
+        )
+        ok, tn, t2n = _ratio_check(fn, make, n, confirm, tick)
+        if not ok:
+            return ok, n, 2 * n, tn, t2n
+        # A passing confirmation still goes on to the escalation below: load can
+        # inflate t(2n) of a sparse quadratic that only 4n vs 16n would show.
     # The slack absorbed a ratio that looks superlinear: confirm at 4n vs 16n.
     # Escalating only in this case keeps the extra cost and the extra chances
     # of a noisy false flag low.
-    if ok and tn < slack and t2n >= cfg.suspect * tn:
+    if tn < slack and t2n >= cfg.suspect * tn:
         small = cfg.escalate * n
         second = _Rule(
             cfg.escalate_step,
@@ -255,6 +277,7 @@ def _check_growth(
             time.thread_time,
             use_mean=True,
             small_runs=5,
+            min_span=0.1,
         )
         ok, tn, t2n = _ratio_check(fn, make, small, second, tick)
         return ok, small, small * cfg.escalate_step, tn, t2n
@@ -273,10 +296,15 @@ def _ratio_check(
     small, large = make(n), make(rule.step * n)
 
     def timed(text: str) -> float:
-        tick()
+        calls = 0
         t0 = rule.clock()
-        fn(text)
-        return rule.clock() - t0
+        while True:
+            tick()
+            fn(text)
+            calls += 1
+            spent = rule.clock() - t0
+            if spent >= rule.min_span or calls >= 64:
+                return spent / calls
 
     def agg(times: list[float]) -> float:
         return sum(times) / len(times) if rule.use_mean else min(times)
@@ -323,6 +351,20 @@ def _run_job(job: Job, cfg: Config, report: Callable[[str], None]) -> list[str]:
         )
         if not ok:
             problems.append(_growth_problem("mixed", small, large, tn, t2n))
+        # Long runs of one adversarial unit reach the engine's per-position
+        # matchers, which a pattern probe cannot test: they only run anchored
+        # at the starts the lanes report.
+        for label, make in scaled_inputs("", FULL):
+            ok, small, large, tn, t2n = _check_growth(
+                scrubber.scan,
+                make,
+                cfg.n,
+                cfg.scrubber_slack_s,
+                cfg,
+                lambda label=label: report(label),
+            )
+            if not ok:
+                problems.append(_growth_problem(label, small, large, tn, t2n))
         return problems
 
     pattern = re.compile(job.payload, job.flags)

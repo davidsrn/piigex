@@ -369,9 +369,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `scripts/gen_coverage.py` now recognizes `ar`, `br`, `cl`, `cn`, `il`, `in`,
   `kr`, `mx`, `tr` and `za`.
 - `TokenMap` is now exported from the top-level `piigex` package.
+- `scripts/bench.py` has new options. `--corpus transcript` switches to a corpus
+  of chat turns, code and JSON lines with generated identifiers. `--configs` times
+  `clean()` for named Scrubber configs such as `all`, `regions_us` or `secrets`, and
+  `--adversarial-kb` adds a run on repeated `AB12 ` groups. Every case now gets an
+  untimed warm-up call first.
+
+### Changed
+
+- The scan engine is much faster. Measured with `scripts/bench.py` on a busy machine
+  (medians, see `docs/benchmarks.md`), `Scrubber().clean()` on the 2 MB mixed corpus
+  went from 0.13 to 4.2 MB/s, and with every detector enabled from 0.08 to 1.8 MB/s.
+  On the 2 MB transcript corpus, which holds many more distinct identifiers, the
+  default config went from about 0.1 to 1.5 MB/s and `regions=["us"]` from 1.4 to 9
+  MB/s. Repeated `AB12 ` groups went from 0.02 to 0.23 MB/s. The old engine ran one
+  alternation of all detector patterns. Most patterns start with a lookbehind, which
+  turns off the regex engine's first-character skip, so every pattern was tried at
+  almost every character. The engine now reads each pattern's parse tree to find a
+  cheap condition that every match must meet: its first character, the character
+  before it, or a rare character at a fixed offset. Short lane regexes that begin
+  with a plain character class find the candidate starts, and the full patterns only
+  run there. Validators run lazily in resolution order, and each distinct value is
+  checked at most once per scan. Results for the built-in detectors are the same as
+  before. A test compares them with a frozen copy of the old engine over a corpus
+  built from every detector's test samples. The first `Scrubber` built in a process
+  takes 0.1 to 0.2 s to compile its lanes, and later ones with the same detectors
+  reuse them. Patterns with a backreference, a conditional or a global inline flag
+  such as `(?a)` still work, but are searched on their own because joining them with
+  other patterns would change what they match.
 
 ### Fixed
 
+- A validator that raised an exception crashed `scan()` and `clean()`.
+  `stdnum.cn.ric` raises `KeyError` on some province codes, and fuzzing found
+  `ValueError` and `IndexError` in two secrets validators on input they do not
+  expect. Such a value now counts as valid in the main scan, the value-group pass
+  and the key-aware JSON path, so it is redacted: a crashed check must not leave
+  the value in the output. If `normalize` raises, stable tokens use the raw value.
+  `KeyboardInterrupt` and `SystemExit` still propagate.
 - `pl_regon` matched the last 14 digits of a longer digit run, because its
   14-digit branch had no left guard. `ref 919259818400008` became
   `ref 9{{PL_REGON}}`. Both forms now need a non-digit, or the start or end of
