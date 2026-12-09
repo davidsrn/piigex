@@ -1311,3 +1311,11 @@ def test_calendar_first_word_registers_without_single_alias(
     assert run(f"{full.split()[-1]} said") == "{{PERSON_1}} said"
     assert run(prose) == prose
     assert run(intro).endswith("{{PERSON_1}}")
+
+
+def test_weak_intro_with_calendar_middle_name_redacts() -> None:
+    reg = build(["I'm Ana Abril Gil"])
+    assert person_names(reg) == ["Ana Abril Gil"]
+    run = Run(reg)
+    assert run("I'm Ana Abril Gil") == "I'm {{PERSON_1}}"
+    assert run("Gil said, en abril") == "{{PERSON_1}} said, en abril"

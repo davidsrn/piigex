@@ -322,6 +322,10 @@ def _calendar_first(words: Sequence[str]) -> bool:
     return len(words) >= 2 and lx.is_calendar(words[0]) and _uncommon_name(words[1])
 
 
+def _calendar_middle(words: Sequence[str], i: int) -> bool:
+    return 0 < i < len(words) - 1 and lx.is_calendar(words[i]) and _uncommon_name(words[i + 1])
+
+
 def acceptable(
     words: Sequence[str],
     *,
@@ -329,6 +333,7 @@ def acceptable(
     plurals: bool = False,
     max_words: int = 4,
     hard_first: bool = False,
+    hard_middle: bool = False,
 ) -> bool:
     if not 1 <= len(words) <= max_words:
         return False
@@ -337,8 +342,9 @@ def acceptable(
         return False
     if not skip_first and lx.is_hard_stop(words[0]):
         return False
-    if lexicon and any(lx.is_hard_stop(w) for w in words[1:]):
-        return False
+    for i in range(1, len(words) if lexicon else 0):
+        if lx.is_hard_stop(words[i]) and not (hard_middle and _calendar_middle(words, i)):
+            return False
     common = lx.is_common_like if plurals else lx.is_common
     return not (lexicon and any(common(w) for w in words))
 
@@ -703,10 +709,17 @@ def _add_name(
     min_words: int = 1,
     max_words: int = 4,
     hard_first: bool = False,
+    hard_middle: bool = False,
 ) -> bool:
     if parsed is None or not min_words <= len(parsed.words) <= max_words:
         return False
-    if not acceptable(parsed.words, lexicon=lexicon, max_words=max_words, hard_first=hard_first):
+    if not acceptable(
+        parsed.words,
+        lexicon=lexicon,
+        max_words=max_words,
+        hard_first=hard_first,
+        hard_middle=hard_middle,
+    ):
         return False
     out.append(NameCandidate(parsed.tokens, parsed.words, strength, order, rule))
     return True
@@ -723,6 +736,7 @@ def _add_longest(
     min_words: int,
     max_words: int,
     hard_first: bool = False,
+    hard_middle: bool = False,
 ) -> None:
     if parsed is None:
         return
@@ -743,6 +757,7 @@ def _add_longest(
             min_words=1,
             max_words=max_words,
             hard_first=hard_first,
+            hard_middle=hard_middle,
         ):
             return
 
@@ -784,7 +799,15 @@ def _cue_names(seg: Segment, out: list[NameCandidate]) -> None:
         parsed = parse_name(read_tokens(text, m.end()), strict=True, stop_starters=True)
         order = _order(seg, m.end())
         _add_longest(
-            out, parsed, "weak", order, "weak_intro", lexicon=True, min_words=2, max_words=4
+            out,
+            parsed,
+            "weak",
+            order,
+            "weak_intro",
+            lexicon=True,
+            min_words=2,
+            max_words=4,
+            hard_middle=True,
         )
     for m in HONORIFIC.finditer(text):
         parsed = parse_name(read_tokens(text, m.end()), strict=True)

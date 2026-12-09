@@ -1087,3 +1087,21 @@ def test_name_starter_after_two_name_words_ends_intro(text: str, expected: list[
 )
 def test_calendar_first_word_in_strong_intro(text: str, expected: list[str]) -> None:
     assert names(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("I'm Ana Abril Gil", ["Ana Abril Gil"]),
+        ("Soy Marta Domingo Núñez.", ["Marta Domingo Núñez"]),
+        ("Je suis Ana Abril Gil", ["Ana Abril Gil"]),
+        ("I'm Ana Abril Gil Monday", ["Ana Abril Gil"]),
+        ("I'm Ana Abril Gil Thanks Bob", ["Ana Abril Gil"]),
+        ("I'm Ana Abril", []),
+        ("I'm Ana Monday Morning", []),
+        ("I'm Back Monday Morning.", []),
+        ("I'm Ana Team Gil", []),
+    ],
+)
+def test_weak_intro_keeps_calendar_middle_name(text: str, expected: list[str]) -> None:
+    assert names(text) == expected
