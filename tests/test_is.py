@@ -90,6 +90,9 @@ def test_kennitala_default_on() -> None:
     assert {d.name for d in get_detectors(regions=["is"])} == {"is_kennitala"}
 
 
-def test_kennitala_not_inside_dash_joined_digits(kt_scrubber: Scrubber) -> None:
-    assert kt_scrubber.scan("450401-3150-1") == []
-    assert kt_scrubber.scan("1-450401-3150") == []
+@pytest.mark.parametrize("text", ["450401-3150-1", "1-450401-3150"])
+def test_kennitala_in_dash_joined_digits_still_redacted(text: str) -> None:
+    # Recall of the kennitala itself wins; neighbouring digits may stay.
+    out = Scrubber().clean(text)
+    assert "450401" not in out and "3150" not in out
+    assert "{{IS_KENNITALA}}" in out

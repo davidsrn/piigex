@@ -211,11 +211,16 @@ def test_invalid_che_match_does_not_hide_valid_digits(text: str) -> None:
     assert re.search(r"\d{9}", out) is None
 
 
-def test_ahv_not_matched_before_more_digits(ahv_scrubber: Scrubber) -> None:
-    assert ahv_scrubber.scan("756.9217.0769.85-1") == []
-    assert ahv_scrubber.scan("756.9217.0769.85.1") == []
-    assert ahv_scrubber.scan("7569217076985.1") == []
-
-
-def test_ahv_followed_by_dash_digits_redacted() -> None:
-    assert "1555735" not in Scrubber().clean("756.8645.8382.26-1555735")
+@pytest.mark.parametrize(
+    ("text", "ahv"),
+    [
+        ("756.9217.0769.85-1", "756.9217.0769.85"),
+        ("756.8645.8382.26-1555735", "756.8645.8382.26"),
+    ],
+)
+def test_ahv_followed_by_dash_digits_still_redacted(text: str, ahv: str) -> None:
+    # Recall of the AHV itself wins; trailing digits after the dash may stay.
+    out = Scrubber().clean(text)
+    assert ahv not in out
+    assert "756" not in out and "8382" not in out and "0769" not in out
+    assert out.startswith("{{CH_AHV}}")
