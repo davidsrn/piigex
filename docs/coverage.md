@@ -1,6 +1,6 @@
 # Coverage
 
-piigex has 114 detectors across 34 regions. 81 of them are on by default. The other 33 are opt-in: phone numbers, shape-only identifiers, bare digit IDs with a weak check digit and secrets, kept off because they produce more false positives.
+piigex has 127 detectors across 44 regions. 93 of them are on by default. The other 34 are opt-in: phone numbers, shape-only identifiers, bare digit IDs with a weak check digit and secrets, kept off because they produce more false positives.
 
 Each detector pairs a pre-compiled regex with a checksum validator. Validators delegate to `python-stdnum` where possible and are hand-rolled otherwise. With `validate=True` (the default), only checksum-valid matches are redacted.
 
@@ -14,12 +14,16 @@ Each detector pairs a pre-compiled regex with a checksum validator. Validators d
 
 | Region | Detectors | Default-on | Opt-in |
 |---|---|---|---|
+| Argentina (`ar`) | 1 | 1 | 0 |
 | Austria (`at`) | 1 | 1 | 0 |
 | Australia (`au`) | 3 | 1 | 2 |
 | Belgium (`be`) | 6 | 4 | 2 |
 | Bulgaria (`bg`) | 2 | 2 | 0 |
+| Brazil (`br`) | 2 | 2 | 0 |
 | Canada (`ca`) | 3 | 1 | 2 |
 | Switzerland (`ch`) | 3 | 3 | 0 |
+| Chile (`cl`) | 1 | 1 | 0 |
+| China (`cn`) | 1 | 1 | 0 |
 | Czech Republic (`cz`) | 2 | 2 | 0 |
 | Germany (`de`) | 4 | 3 | 1 |
 | Denmark (`dk`) | 2 | 2 | 0 |
@@ -32,11 +36,15 @@ Each detector pairs a pre-compiled regex with a checksum validator. Validators d
 | Croatia (`hr`) | 1 | 1 | 0 |
 | Hungary (`hu`) | 1 | 1 | 0 |
 | Ireland (`ie`) | 1 | 1 | 0 |
+| Israel (`il`) | 1 | 0 | 1 |
+| India (`in`) | 2 | 2 | 0 |
 | International (`intl`) | 9 | 8 | 1 |
 | Iceland (`is`) | 1 | 1 | 0 |
 | Italy (`it`) | 3 | 2 | 1 |
+| South Korea (`kr`) | 1 | 1 | 0 |
 | Lithuania (`lt`) | 1 | 1 | 0 |
 | Latvia (`lv`) | 1 | 1 | 0 |
+| Mexico (`mx`) | 2 | 2 | 0 |
 | Netherlands (`nl`) | 4 | 2 | 2 |
 | Norway (`no`) | 3 | 2 | 1 |
 | New Zealand (`nz`) | 1 | 1 | 0 |
@@ -47,7 +55,9 @@ Each detector pairs a pre-compiled regex with a checksum validator. Validators d
 | Secrets (API keys, tokens) (`secrets`) | 12 | 0 | 12 |
 | Slovenia (`si`) | 2 | 2 | 0 |
 | Slovakia (`sk`) | 1 | 1 | 0 |
+| Turkey (`tr`) | 1 | 1 | 0 |
 | United States (`us`) | 11 | 9 | 2 |
+| South Africa (`za`) | 1 | 1 | 0 |
 
 ## Detectors by region
 
@@ -64,6 +74,12 @@ Each detector pairs a pre-compiled regex with a checksum validator. Validators d
 | `intl_ipv6` | `{{IPV6}}` | high | on |
 | `intl_mac` | `{{MAC}}` | high | on |
 | `intl_phone_e164` | `{{INTL_PHONE_E164}}` | medium | off |
+
+### Argentina (`ar`)
+
+| Detector name | Token | Feasibility | Default |
+|---|---|---|---|
+| `ar_cuit` | `{{AR_CUIT}}` | high | on |
 
 ### Austria (`at`)
 
@@ -97,6 +113,13 @@ Each detector pairs a pre-compiled regex with a checksum validator. Validators d
 | `bg_egn` | `{{BG_EGN}}` | high | on |
 | `bg_pnf` | `{{BG_PNF}}` | high | on |
 
+### Brazil (`br`)
+
+| Detector name | Token | Feasibility | Default |
+|---|---|---|---|
+| `br_cnpj` | `{{BR_CNPJ}}` | high | on |
+| `br_cpf` | `{{BR_CPF}}` | high | on |
+
 ### Canada (`ca`)
 
 | Detector name | Token | Feasibility | Default |
@@ -112,6 +135,18 @@ Each detector pairs a pre-compiled regex with a checksum validator. Validators d
 | `ch_ahv` | `{{CH_AHV}}` | high | on |
 | `ch_uid` | `{{CH_UID}}` | high | on |
 | `ch_vat` | `{{CH_VAT}}` | high | on |
+
+### Chile (`cl`)
+
+| Detector name | Token | Feasibility | Default |
+|---|---|---|---|
+| `cl_rut` | `{{CL_RUT}}` | high | on |
+
+### China (`cn`)
+
+| Detector name | Token | Feasibility | Default |
+|---|---|---|---|
+| `cn_ric` | `{{CN_RIC}}` | high | on |
 
 ### Czech Republic (`cz`)
 
@@ -208,6 +243,19 @@ Each detector pairs a pre-compiled regex with a checksum validator. Validators d
 |---|---|---|---|
 | `ie_pps` | `{{IE_PPS}}` | high | on |
 
+### Israel (`il`)
+
+| Detector name | Token | Feasibility | Default |
+|---|---|---|---|
+| `il_idnr` | `{{IL_IDNR}}` | medium | off |
+
+### India (`in`)
+
+| Detector name | Token | Feasibility | Default |
+|---|---|---|---|
+| `in_aadhaar` | `{{IN_AADHAAR}}` | high | on |
+| `in_pan` | `{{IN_PAN}}` | high | on |
+
 ### Iceland (`is`)
 
 | Detector name | Token | Feasibility | Default |
@@ -222,6 +270,12 @@ Each detector pairs a pre-compiled regex with a checksum validator. Validators d
 | `it_partita_iva` | `{{IT_IVA}}` | high | on |
 | `it_phone` | `{{IT_PHONE}}` | medium | off |
 
+### South Korea (`kr`)
+
+| Detector name | Token | Feasibility | Default |
+|---|---|---|---|
+| `kr_rrn` | `{{KR_RRN}}` | high | on |
+
 ### Lithuania (`lt`)
 
 | Detector name | Token | Feasibility | Default |
@@ -233,6 +287,13 @@ Each detector pairs a pre-compiled regex with a checksum validator. Validators d
 | Detector name | Token | Feasibility | Default |
 |---|---|---|---|
 | `lv_pk` | `{{LV_PK}}` | high | on |
+
+### Mexico (`mx`)
+
+| Detector name | Token | Feasibility | Default |
+|---|---|---|---|
+| `mx_curp` | `{{MX_CURP}}` | high | on |
+| `mx_rfc` | `{{MX_RFC}}` | high | on |
 
 ### Netherlands (`nl`)
 
@@ -319,6 +380,12 @@ Each detector pairs a pre-compiled regex with a checksum validator. Validators d
 |---|---|---|---|
 | `sk_rc` | `{{SK_RC}}` | high | on |
 
+### Turkey (`tr`)
+
+| Detector name | Token | Feasibility | Default |
+|---|---|---|---|
+| `tr_tckimlik` | `{{TR_TCKIMLIK}}` | high | on |
+
 ### United States (`us`)
 
 | Detector name | Token | Feasibility | Default |
@@ -335,6 +402,12 @@ Each detector pairs a pre-compiled regex with a checksum validator. Validators d
 | `us_rtn` | `{{US_RTN}}` | high | on |
 | `us_ssn` | `{{US_SSN}}` | high | on |
 
+### South Africa (`za`)
+
+| Detector name | Token | Feasibility | Default |
+|---|---|---|---|
+| `za_idnr` | `{{ZA_IDNR}}` | high | on |
+
 ## Detector notes
 
 **`es_nie`**: NIE numbers appear on both the standalone NIE document and the TIE (Tarjeta de Identidad de Extranjero) card. The detector covers both because the number format and checksum are identical.
@@ -349,7 +422,13 @@ Each detector pairs a pre-compiled regex with a checksum validator. Validators d
 
 **Australia (`au`)**: `au_tfn` and `au_acn` are opt-in. Both are bare 9-digit numbers with a weak check digit, and that shape is shared with `us_ssn`, `fr_siren`, `nl_bsn` and others. `au_abn` matches only the spaced `NN NNN NNN NNN` form.
 
+**Israel (`il`)**: `il_idnr` is opt-in. It is a bare 9-digit number with the same Luhn check as `fr_siren`, so every valid compact number is also a valid SIREN.
+
+**India (`in`)**: The detector package lives in `piigex/detectors/in_` because `in` is a Python keyword. `in_aadhaar` matches only the grouped `NNNN NNNN NNNN` and `NNNN-NNNN-NNNN` forms; the bare 12-digit form is shared with `be_eid` and `es_nss`, and its single Verhoeff check digit is too weak on its own.
+
 **Iceland (`is`)**: The detector package lives in `piigex/detectors/is_` because `is` is a Python keyword. Individual kennitalas share the `DDMMYY-NNNN` shape with Danish CPR numbers, and `dk_cpr` wins the alphabetical tie-break. The value is still redacted. Pass `prefer=["is"]` to get the `IS_KENNITALA` label.
+
+**Turkey (`tr`)**: About a fifth of valid T.C. Kimlik numbers also pass an older 11-digit detector such as `hr_oib`, `pt_niss` or `pl_pesel`, which wins the alphabetical tie-break. The value is still redacted. Pass `prefer=["tr"]` to get the `TR_TCKIMLIK` label.
 
 ## Notes on opt-in detectors
 

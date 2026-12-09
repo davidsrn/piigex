@@ -192,6 +192,117 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   digits with no check digit, which cannot be told apart from other numbers.
   Iceland's VAT number (`stdnum.is_.vsk`) is skipped for the same reason.
 - `scripts/gen_coverage.py` now recognizes `au`, `ch`, `is`, `no` and `nz`.
+- Ten regions from Latin America, Asia, Africa and the Middle East. Collision
+  figures below come from 20,000 random valid values per new detector checked
+  against the existing default detectors, and from random valid values of each
+  existing digit detector checked against the new ones. Unless a detector says
+  otherwise, no value in either direction was accepted by the other side and no
+  existing label changed.
+- **Brazil region** (`br`) with two default-on detectors, both
+  `feasibility="high"`:
+  - `br_cpf`: individual taxpayer number (CPF). Uses `stdnum.br.cpf`. Matches
+    `NNN.NNN.NNN-NN` and `NNNNNNNNN-NN`, with two mod-11 check digits. The bare
+    11-digit form is left out because it is shared with `pl_pesel`, `hr_oib`,
+    `tr_tckimlik` and others.
+  - `br_cnpj`: company number (CNPJ). Uses `stdnum.br.cnpj`. Matches
+    `NN.NNN.NNN/NNNN-NN` only, including the alphanumeric form with uppercase
+    letters in the first twelve positions. The bare 14-digit form would compete
+    with `fr_siret`.
+  - A CPF or CNPJ followed directly by `-digits` is redacted in full and the
+    trailing digits stay. Before, a `us_ssn`, `us_itin` or `us_ein` match
+    straddling the end of the ID could cover those digits and leave the start
+    of the ID visible. In a fuzz of 40,000 texts built around these shapes, 13
+    kept a few trailing digits that the previous default redacted.
+- **Mexico region** (`mx`) with two default-on detectors, both
+  `feasibility="high"`:
+  - `mx_curp`: population registry code (CURP). Uses `stdnum.mx.curp`. Eighteen
+    characters: four letters, birth date, sex (`H` or `M`), state code, three
+    consonants, a homonym character and a check digit. Blocked name prefixes
+    are rejected.
+  - `mx_rfc`: taxpayer registry code (RFC). Uses `stdnum.mx.rfc` with
+    `validate_check_digits=True`, so the homoclave and the mod-11 check
+    character are verified. Matches the 13-character personal and the
+    12-character company form, compact or split as `ABCD-YYMMDD-XXX` or
+    `ABCD YYMMDD XXX`. The 10-character form without a homoclave has no check
+    and is not matched. A CURP starts with an RFC-shaped prefix, but the
+    longer CURP wins. One of 20,000 random valid RFCs also passed `fr_tva` and
+    kept that label.
+- **Chile region** (`cl`) with one default-on detector:
+  - `cl_rut`: RUT/RUN. Uses `stdnum.cl.rut`. Matches the dotted
+    `NN.NNN.NNN-K` form, with one or two leading digits, and the undotted
+    `NNNNNNNN-K` form with an eight-digit body, neither starting with 0. The
+    mod-11 check character is a digit or `K` in either case. An undotted seven-digit body has the
+    `fi_ytunnus` shape and `cl` sorts first, so that form is not matched.
+    `feasibility="high"`. With `il_idnr` turned on, about 9% of Israeli numbers
+    written `NNNNNNNN-N` also pass `cl_rut` and get its label; pass
+    `prefer=["il"]` for the Israeli label.
+- **Argentina region** (`ar`) with one default-on detector:
+  - `ar_cuit`: tax identification number (CUIT/CUIL). Uses `stdnum.ar.cuit`.
+    Matches only the hyphenated `NN-NNNNNNNN-N` form with a known type prefix
+    (20, 23, 24, 27, 30, 33, 34, 50, 51 or 55) and a mod-11 check digit. The
+    bare 11-digit form would compete with `pl_pesel` and `hr_oib`.
+    `feasibility="high"`. The DNI is not covered: it is seven or eight bare
+    digits with no check digit.
+- **India region** (`in`) with two default-on detectors, both
+  `feasibility="high"`. The package directory is `in_` because `in` is a
+  Python keyword; the region code stays `in`.
+  - `in_aadhaar`: Aadhaar number. Uses `stdnum.in_.aadhaar`. Twelve digits
+    starting with 2 to 9, a Verhoeff check digit, and no palindromes. Only the
+    grouped `NNNN NNNN NNNN` and `NNNN-NNNN-NNNN` forms are matched. The bare
+    form has the `be_eid` and `es_nss` shape, and a single check digit passes by
+    chance one time in ten.
+  - `in_pan`: Permanent Account Number. Uses `stdnum.in_.pan`. `AAAAA9999A` in
+    uppercase, where the fourth letter is a holder type and the serial is not
+    `0000`. There is no check digit, but the letter and digit layout is
+    distinctive, and no existing detector accepted any of the 20,000 samples.
+- **South Africa region** (`za`) with one default-on detector:
+  - `za_idnr`: identity number. Uses `stdnum.za.idnr`. Thirteen digits with a
+    `YYMMDD` birth date, a citizenship digit of 0 or 1 and a Luhn check digit,
+    compact or spaced as `YYMMDD NNNN NNN` or `YYMMDD NNNN NN N`.
+    `feasibility="high"`. About 1.1% of random valid numbers also pass
+    `si_emso`, `ro_cnp` or `fr_nif` and keep that label because those sort
+    first; pass `prefer=["za"]` for `ZA_IDNR`. In the other direction, about
+    0.1% to 0.3% of random valid `ro_cnp` and `si_emso` values also pass
+    `za_idnr`, and their labels do not change.
+- **Israel region** (`il`) with one opt-in detector:
+  - `il_idnr`: identity number (Teudat Zehut). Uses `stdnum.il.idnr`. Nine
+    digits, or `NNNNNNNN-N`, with a Luhn check digit. Opt-in,
+    `feasibility="medium"`. The compact form uses the same Luhn check as
+    `fr_siren`, so every valid compact number is also a valid SIREN and gets
+    the `fr_siren` label unless `prefer=["il"]` is passed. About one in ten
+    valid `nl_bsn`, `pl_regon`, `pt_nif`, `us_ssn` and `us_rtn` values also
+    passes `il_idnr`.
+- **Turkey region** (`tr`) with one default-on detector:
+  - `tr_tckimlik`: T.C. Kimlik number. Uses `stdnum.tr.tckimlik`. Eleven bare
+    digits, the first not zero, with two check digits that pass by chance one
+    time in a hundred. Default-on, `feasibility="high"`. About 21% of random
+    valid numbers also pass an older 11-digit detector, mostly `hr_oib` (9.6%),
+    `pt_niss` (6.5%) and `pl_pesel` (3.5%), which win the tie-break. The value
+    is still redacted, and `prefer=["tr"]` gives the Turkish label. In the other
+    direction, about 1% of random valid `be_bis`, `de_idnr`, `hr_oib`,
+    `pl_pesel`, `pt_niss` and other 11-digit values also pass, and their labels
+    do not change because `tr` sorts after them. A number right after `+` is
+    not matched, so E.164 phone numbers such as `+31612345678` are left to the
+    phone detectors.
+- **South Korea region** (`kr`) with one default-on detector:
+  - `kr_rrn`: resident registration number. Uses `stdnum.kr.rrn` with
+    `allow_future=False`. Only the hyphenated `YYMMDD-NNNNNNN` form is matched;
+    the validator checks the date, the century and sex digit, a place-of-birth
+    code up to 96 and the mod-11 check digit. The bare 13-digit form would
+    compete with `ro_cnp`, `si_emso` and `za_idnr`. `feasibility="high"`. As
+    with the Brazilian IDs, an RRN followed directly by `-digits` is redacted in
+    full and the trailing digits stay; 3 of 20,000 fuzzed texts kept trailing
+    digits that an `fi_ytunnus` match used to cover.
+- **China region** (`cn`) with one default-on detector:
+  - `cn_ric`: resident identity card number. Uses `stdnum.cn.ric`. Eighteen
+    characters: a county code checked against the stdnum location table, a
+    `YYYYMMDD` birth date, a sequence number and an ISO 7064 mod 11-2 check
+    character (a digit or `X` in either case). `feasibility="high"`. The stdnum
+    validator raises `KeyError` for a province code with no county entry; the
+    detector reports such a value as invalid instead of crashing. The older
+    15-digit cards are not covered.
+- `scripts/gen_coverage.py` now recognizes `ar`, `br`, `cl`, `cn`, `il`, `in`,
+  `kr`, `mx`, `tr` and `za`.
 - `TokenMap` is now exported from the top-level `piigex` package.
 
 ### Fixed
