@@ -82,6 +82,31 @@ register(ExampleDetector())
 - Validators must never raise on shape-conforming input. Catch `ValueError`
   inside `int()` calls and return `False` instead.
 
+### Redacting part of a match with `value_group`
+
+Python's `re` only allows fixed-width lookbehind, so a pattern sometimes has
+to consume context it should not redact, such as the key in `DB_PASSWORD=...`.
+Set `value_group` to the name of a group in your pattern and the engine
+reports only that group: `Match.start`, `Match.end` and `Match.value` cover
+the group, `validate` receives the group text, and `clean()` keeps the rest
+of the match as written. `Scrubber` raises `ValueError` if the pattern has no
+group of that name. A match where the group did not take part is skipped.
+
+These detectors stay out of the combined regex. They run in a second pass
+over the whole text, after the main scan, so the main scan still sees
+everything inside the key text and inside rejected values. After a rejected
+value the search resumes at the start of that value. On an overlap the
+main-scan match keeps its label, with two exceptions. A redactable value wins
+when it covers every redactable match it overlaps and is longer than each of
+them. On an identical span, `prefer` decides. When the main match keeps its
+label, the parts of the value outside it are still redacted under the value's
+token. Matches that `clean()` would skip never block a value.
+
+A detector can also claim JSON values by their dict key. Set
+`key_aware = True` and override `match_key(key)` and, if needed,
+`validate_keyed(value)`. `clean_json` and `scan_json` then treat a value under
+a matching key as a whole match. `secrets_assignment` is the example.
+
 ### `feasibility` and `default_enabled`
 
 | Feasibility | Default | Examples |

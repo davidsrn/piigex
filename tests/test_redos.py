@@ -1,0 +1,123 @@
+"""ReDoS guard: every detector pattern must stay linear on adversarial input.
+
+The probes live in ``_redos_harness`` and run in spawned child processes, so a
+catastrophic pattern is killed on a timeout and reported with the detector
+name and the input that hung, instead of hanging the suite. Growth is checked
+by timing each input at size n and 2n, which does not depend on how fast or
+loaded the machine is. See the harness docstring for the inputs.
+"""
+
+from __future__ import annotations
+
+import re
+
+import pytest
+from _redos_harness import (
+    FULL,
+    NEAR_MISS,
+    PATTERN,
+    SCRUBBER,
+    Config,
+    Job,
+    Result,
+    literal_prefix,
+    run_probes,
+)
+
+from piigex import Scrubber
+from piigex.detectors import get_registry
+
+_NAMES = sorted(get_registry())
+_COMBINED = "combined_all_detectors"
+
+
+def _registry_jobs() -> list[Job]:
+    jobs = [
+        Job(name, PATTERN, det.pattern.pattern, det.pattern.flags & ~re.UNICODE, FULL)
+        for name, det in sorted(get_registry().items())
+    ]
+    combined = Scrubber(detectors=_NAMES)._pattern
+    jobs.append(Job(_COMBINED, PATTERN, combined.pattern, re.ASCII, NEAR_MISS))
+    jobs.append(Job("scrubber_default", SCRUBBER, "default"))
+    jobs.append(Job("scrubber_all", SCRUBBER, "all"))
+    return jobs
+
+
+@pytest.fixture(scope="module")
+def registry_results() -> dict[str, Result]:
+    return run_probes(_registry_jobs(), workers=4, probe_timeout=10.0)
+
+
+def _assert_ok(results: dict[str, Result], job_id: str) -> None:
+    result = results[job_id]
+    assert result.ok, f"{job_id}: " + "; ".join(result.problems)
+
+
+def test_literal_prefix_helper() -> None:
+    assert literal_prefix(r"(?<![A-Za-z0-9])CZ\d{8,10}(?![A-Za-z0-9])") == "CZ"
+    assert literal_prefix(r"(?<![A-Za-z0-9+])\+{3}\d{3}") == ""
+    assert literal_prefix(r"(?<![A-Za-z0-9])P\d{8}") == "P"
+    assert literal_prefix(r"(?<!\d)\d{9}(?!\d)") == ""
+    assert literal_prefix(r"(?<![A-Za-z0-9])NL\d{9}B\d{2}") == "NL"
+    assert literal_prefix(r"(?<![\w])sk_live_[A-Za-z0-9]{24}") == "sk_live_"
+    assert literal_prefix(r"api\.key=[a-z]+") == "api.key="
+    assert literal_prefix(r"ab.c") == "ab"
+
+
+@pytest.mark.parametrize("name", _NAMES)
+def test_detector_pattern_is_linear(registry_results: dict[str, Result], name: str) -> None:
+    _assert_ok(registry_results, name)
+
+
+def test_combined_pattern_is_linear(registry_results: dict[str, Result]) -> None:
+    _assert_ok(registry_results, _COMBINED)
+
+
+@pytest.mark.parametrize("job_id", ["scrubber_default", "scrubber_all"])
+def test_scrubber_scan_is_linear(registry_results: dict[str, Result], job_id: str) -> None:
+    _assert_ok(registry_results, job_id)
+
+
+def test_harness_flags_hanging_patterns() -> None:
+    jobs = [
+        Job("exponential_letters", PATTERN, r"(a+)+$"),
+        Job("exponential_digits", PATTERN, r"(\d+)*x"),
+        Job("polynomial", PATTERN, r"\d*\d*\d*x"),
+    ]
+    results = run_probes(jobs, workers=len(jobs), probe_timeout=2.0, cfg=Config(n=5_000))
+
+    for job in jobs:
+        assert not results[job.job_id].ok, f"{job.job_id} was not flagged"
+        assert "timed out" in results[job.job_id].problems[0]
+    assert results["exponential_letters"].problems[0].startswith("short_lower:")
+    assert results["exponential_digits"].problems[0].startswith("short_digits:")
+
+
+def test_harness_flags_quadratic_growth() -> None:
+    # Run apart from the hanging patterns: those keep CPUs busy until they are
+    # killed, and the contention would blur the n vs 2n timings measured here.
+    jobs = [
+        Job("quadratic", PATTERN, r"\d+x"),
+        Job("linear_control", PATTERN, r"(?<!\d)\d{9}(?!\d)"),
+    ]
+    results = run_probes(jobs, workers=len(jobs), probe_timeout=5.0, cfg=Config(n=5_000))
+
+    assert not results["quadratic"].ok, "quadratic was not flagged"
+    assert any("superlinear growth" in p for p in results["quadratic"].problems)
+    assert results["linear_control"].ok, results["linear_control"].problems
+
+
+def test_harness_flags_sparse_quadratic() -> None:
+    # One trigger every 165 characters keeps t(n) near 5 ms at the default n,
+    # below the slack, so only the 4n vs 16n escalation can catch the growth.
+    jobs = [
+        Job("sparse_quadratic", PATTERN, r"(?<![\w])[A-Z][\w+/]*y"),
+        Job("linear_control", PATTERN, r"(?<![A-Za-z0-9])[A-Z]{2}\d{6}(?![A-Za-z0-9])"),
+    ]
+    cfg = Config()
+    results = run_probes(jobs, workers=len(jobs), probe_timeout=10.0, cfg=cfg)
+
+    sparse = [p for p in results["sparse_quadratic"].problems if p.startswith("sparse_trigger:")]
+    # Which check catches it depends on machine speed, so only the flag is asserted.
+    assert sparse, results["sparse_quadratic"].problems
+    assert results["linear_control"].ok, results["linear_control"].problems

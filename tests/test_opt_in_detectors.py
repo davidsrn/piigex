@@ -430,3 +430,35 @@ def test_us_passport_stable_token() -> None:
     scrubber = Scrubber(detectors=["us_passport"], stable_tokens=True)
     result = scrubber.clean("A12345678 and A12345678")
     assert result.count("{{US_PASSPORT_1}}") == 2
+
+
+# ---------------------------------------------------------------------------
+# AU_TFN, AU_ACN, NO_ORGNR, IL_IDNR
+# ---------------------------------------------------------------------------
+
+# Bare 8- and 9-digit numbers with a weak mod-10 or mod-11 check. The shape is
+# shared with us_ssn, fr_siren, nl_bsn and others, so these stay opt-in. Full
+# coverage lives in tests/test_au.py, tests/test_no.py and tests/test_il.py.
+OPT_IN_SAMPLES = [
+    ("au_tfn", "123 456 782"),
+    ("au_acn", "004 085 616"),
+    ("no_orgnr", "988 077 917"),
+    ("il_idnr", "123456782"),
+]
+
+
+@pytest.mark.parametrize(("name", "value"), OPT_IN_SAMPLES)
+def test_weak_digit_ids_opt_in(name: str, value: str) -> None:
+    from piigex.detectors import get_detectors
+
+    assert name not in {d.name for d in get_detectors(min_feasibility="low")}
+    assert name not in {m.name for m in Scrubber().scan(value)}
+    matches = Scrubber(detectors=[name]).scan(value)
+    assert len(matches) == 1 and matches[0].valid and matches[0].name == name
+
+
+@pytest.mark.parametrize(("name", "value"), OPT_IN_SAMPLES)
+def test_weak_digit_ids_stable_token(name: str, value: str) -> None:
+    scrubber = Scrubber(detectors=[name], stable_tokens=True)
+    token = "{{" + name.upper() + "_1}}"
+    assert scrubber.clean(f"{value} and {value}").count(token) == 2

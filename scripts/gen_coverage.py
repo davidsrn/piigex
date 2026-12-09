@@ -12,13 +12,16 @@ import sys
 from piigex.detectors import get_registry
 
 REGION_NAMES = {
-    "at": "Austria", "be": "Belgium", "bg": "Bulgaria", "ca": "Canada",
-    "cz": "Czech Republic", "de": "Germany", "dk": "Denmark", "ee": "Estonia",
-    "es": "Spain", "fi": "Finland", "fr": "France", "gb": "United Kingdom",
-    "gr": "Greece", "hr": "Croatia", "hu": "Hungary", "ie": "Ireland", "it": "Italy",
-    "lt": "Lithuania", "lv": "Latvia", "nl": "Netherlands", "pl": "Poland", "pt": "Portugal",
-    "ro": "Romania", "se": "Sweden", "si": "Slovenia", "sk": "Slovakia",
-    "us": "United States", "intl": "International",
+    "at": "Austria", "au": "Australia", "be": "Belgium", "bg": "Bulgaria", "ca": "Canada",
+    "ch": "Switzerland", "cz": "Czech Republic", "de": "Germany", "dk": "Denmark",
+    "ee": "Estonia", "es": "Spain", "fi": "Finland", "fr": "France", "gb": "United Kingdom",
+    "gr": "Greece", "hr": "Croatia", "hu": "Hungary", "ie": "Ireland", "is": "Iceland",
+    "it": "Italy", "lt": "Lithuania", "lv": "Latvia", "nl": "Netherlands", "no": "Norway",
+    "nz": "New Zealand", "pl": "Poland", "pt": "Portugal", "ro": "Romania", "se": "Sweden",
+    "si": "Slovenia", "sk": "Slovakia", "us": "United States", "intl": "International",
+    "ar": "Argentina", "br": "Brazil", "cl": "Chile", "cn": "China", "il": "Israel",
+    "in": "India", "kr": "South Korea", "mx": "Mexico", "tr": "Turkey", "za": "South Africa",
+    "secrets": "Secrets (API keys, tokens)",
 }
 
 DETECTOR_NOTES: dict[str, str] = {
@@ -43,6 +46,33 @@ REGION_NOTES: dict[str, str] = {
         "Austrian VAT ID (UID) and Firmenbuchnummer are not currently implemented; "
         "contributions welcome."
     ),
+    "au": (
+        "`au_tfn` and `au_acn` are opt-in. Both are bare 9-digit numbers with a weak "
+        "check digit, and that shape is shared with `us_ssn`, `fr_siren`, `nl_bsn` and "
+        "others. `au_abn` matches only the spaced `NN NNN NNN NNN` form."
+    ),
+    "is": (
+        "The detector package lives in `piigex/detectors/is_` because `is` is a Python "
+        "keyword. Individual kennitalas share the `DDMMYY-NNNN` shape with Danish CPR "
+        "numbers, and `dk_cpr` wins the alphabetical tie-break. The value is still "
+        'redacted. Pass `prefer=["is"]` to get the `IS_KENNITALA` label.'
+    ),
+    "in": (
+        "The detector package lives in `piigex/detectors/in_` because `in` is a Python "
+        "keyword. `in_aadhaar` matches only the grouped `NNNN NNNN NNNN` and "
+        "`NNNN-NNNN-NNNN` forms; the bare 12-digit form is shared with `be_eid` and "
+        "`es_nss`, and its single Verhoeff check digit is too weak on its own."
+    ),
+    "il": (
+        "`il_idnr` is opt-in. It is a bare 9-digit number with the same Luhn check as "
+        "`fr_siren`, so every valid compact number is also a valid SIREN."
+    ),
+    "tr": (
+        "About a fifth of valid T.C. Kimlik numbers also pass an older 11-digit "
+        "detector such as `hr_oib`, `pt_niss` or `pl_pesel`, which wins the "
+        'alphabetical tie-break. The value is still redacted. Pass `prefer=["tr"]` '
+        "to get the `TR_TCKIMLIK` label."
+    ),
 }
 
 
@@ -63,7 +93,8 @@ def main() -> None:
     out.write(
         f"piigex has {total} detectors across {len(by_region)} regions. "
         f"{default_on} of them are on by default. The other {opt_in} are opt-in: "
-        "phone numbers and shape-only identifiers, kept off because they produce "
+        "phone numbers, shape-only identifiers, bare digit IDs with a weak check "
+        "digit and secrets, kept off because they produce "
         "more false positives.\n\n"
     )
     out.write(
@@ -120,7 +151,10 @@ def main() -> None:
         "## Notes on opt-in detectors\n\n"
         "Phone numbers and shape-only identifiers (passports, vehicle plates, French CNI, "
         "Belgian payment references) are off by default. They either lack a strong checksum "
-        "or share a shape with plenty of non-PII strings. Enable them by name:\n\n"
+        "or share a shape with plenty of non-PII strings. Bare digit IDs with a weak "
+        "check digit (`au_tfn`, `au_acn`, `no_orgnr`) are off too: a mod-10 or mod-11 "
+        "check on an 8- or 9-digit number passes by chance too often, and these shapes "
+        "overlap `us_ssn`, `fr_siren` and `nl_bsn`. Enable them by name:\n\n"
         "```python\n"
         "from piigex import Scrubber\n\n"
         's = Scrubber(detectors=["us_phone", "us_passport", "intl_phone_e164"])\n'
@@ -128,6 +162,16 @@ def main() -> None:
         "`min_feasibility` and `regions` only narrow the default set; they do not "
         "promote a `default_enabled=False` detector into the active set. Always pass "
         "opt-in detectors by name.\n\n"
+        "The `secrets` region covers API keys, access tokens, PEM private keys, passwords "
+        "in URLs and `KEY=value` lines whose key names a credential. These detectors are "
+        "`high` feasibility but stay off by default, because they target pasted "
+        "credentials (chat transcripts, logs, env dumps) rather than personal data. "
+        "`piigex.presets.SECRET_DETECTORS` lists them all:\n\n"
+        "```python\n"
+        "from piigex import Scrubber\n"
+        "from piigex.presets import SECRET_DETECTORS\n\n"
+        "s = Scrubber(detectors=list(SECRET_DETECTORS))\n"
+        "```\n\n"
         "## Regenerating this page\n\n"
         "This file is generated from the live detector registry. After you add or modify "
         "a detector, regenerate it with:\n\n"
