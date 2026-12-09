@@ -53,7 +53,10 @@ class Config:
     slack_s: float = 0.02
     scrubber_slack_s: float = 0.05
     factor: float = 3.0
-    retries: int = 3
+    retries: int = 4
+    # Ratios between this and factor are re-measured too: on a noisy machine a
+    # quadratic pattern can show 2.8x once and 4x on every other try.
+    suspect: float = 2.5
 
 
 # ---------------------------------------------------------------------------
@@ -202,11 +205,13 @@ def _check_growth(
         tick()
         return _timed(fn, text)
 
-    tn, t2n = timed(small), timed(large)
+    # t(n) is the best of two runs: an inflated t(n) would hide real growth.
+    tn = min(timed(small), timed(small))
+    t2n = timed(large)
     tries = 1
-    # Re-measure before flagging, keeping the best time of each size, so a
-    # single scheduler hiccup does not fail the check.
-    while t2n >= cfg.factor * tn + slack and tries < cfg.retries:
+    # Re-measure failing or borderline results, keeping the best time of each
+    # size, so one scheduler hiccup neither fails nor hides real growth.
+    while t2n >= cfg.suspect * tn + slack and tries < cfg.retries:
         tn = min(tn, timed(small))
         t2n = min(t2n, timed(large))
         tries += 1

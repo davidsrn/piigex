@@ -100,7 +100,7 @@ def test_harness_flags_quadratic_growth() -> None:
         Job("quadratic", PATTERN, r"\d+x"),
         Job("linear_control", PATTERN, r"(?<!\d)\d{9}(?!\d)"),
     ]
-    results = run_probes(jobs, workers=len(jobs), probe_timeout=5.0, cfg=Config(n=3_000))
+    results = run_probes(jobs, workers=len(jobs), probe_timeout=5.0, cfg=Config(n=5_000))
 
     assert not results["quadratic"].ok, "quadratic was not flagged"
     assert any("superlinear growth" in p for p in results["quadratic"].problems)
