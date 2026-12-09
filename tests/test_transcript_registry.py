@@ -1053,7 +1053,7 @@ def test_label_word_after_intro_keeps_surname(label: str) -> None:
             "C:\\Users\\{{USER_1}}\\x",
         ),
         ("C:\\Users\\Qz Leeman is here", "Qz Leeman", "C:\\Users\\{{USER_1}} is here"),
-        ("C:\\Users\\ana de la cruz", "ana de la cruz", "C:\\Users\\{{USER_1}}"),
+        ("C:\\Users\\ana de la cruz", "ana", "C:\\Users\\{{USER_1}} de la cruz"),
         (
             "Directory: C:\\Users\\Qz Leeman\n  Mode",
             "Qz Leeman",
@@ -1145,9 +1145,9 @@ def test_particle_alias_with_common_core_has_caps_and_title_forms() -> None:
     ("intro", "prose"),
     [
         ("me llamo Marta Domingo Núñez", "el domingo y el Domingo"),
-        ("my name is Jo English", "in english and English"),
-        ("my name is Ana March", "in march and March"),
-        ("my name is Bob French", "french fries and French"),
+        ("my name is Jo English Gil", "in english and English"),
+        ("me llamo Ana Abril Gil", "en abril y Abril"),
+        ("my name is Bob French Lopez", "french fries and French"),
     ],
 )
 def test_calendar_and_nationality_surnames_get_no_alias(intro: str, prose: str) -> None:
@@ -1193,3 +1193,90 @@ def test_confirmed_profile_absorbs_soft_and_respaced_forms() -> None:
     reg = build(texts, zone="machine")
     assert [a.value for a in reg.accounts] == ["Qz  Leeman"]
     assert Run(reg)("C:\\Users\\Qz Leeman\\y") == "C:\\Users\\{{USER_1}}\\y"
+
+
+# --- M3.8 review round 2 -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("intro", "person", "said"),
+    [
+        ("I'm Ana Ruiz Thanks Bob", "Ana Ruiz", "Ruiz said"),
+        ("Hi, I'm Ana Ruiz Can Bob join?", "Ana Ruiz", "Ruiz said"),
+        ("Soy Ana Ruiz Gracias Bob", "Ana Ruiz", "Ruiz said"),
+        ("my name is Ana Ruiz Thanks Bob", "Ana Ruiz", "Ruiz said"),
+        ("my name is Ana Ruiz Hello Bob", "Ana Ruiz", "Ruiz said"),
+        ("my name is Ana Ruiz Gracias Bob", "Ana Ruiz", "Ruiz said"),
+        ("my name is Ana Ruiz Today Bob is out", "Ana Ruiz", "Ruiz said"),
+        ("I am Ana Ruiz Monday.", "Ana Ruiz", "Ruiz said"),
+        ("Hi, I'm Ana Ruiz Spanish teacher.", "Ana Ruiz", "Ruiz said"),
+        ("Soy Ana Ruiz Lunes y Martes.", "Ana Ruiz", "Ruiz said"),
+        ("I'm Marta Núñez January intern.", "Marta Núñez", "Núñez said"),
+        ("my name is Ana Ruiz Monday", "Ana Ruiz", "Ruiz said"),
+        ("my name is Ana Ruiz Spanish", "Ana Ruiz", "Ruiz said"),
+        ("my name is Ana Ruiz Gil Monday", "Ana Ruiz Gil", "Gil said"),
+    ],
+)
+def test_intro_keeps_real_surname_alias(intro: str, person: str, said: str) -> None:
+    reg = build([intro])
+    assert person_names(reg) == [person]
+    run = Run(reg)
+    assert run(said) == "{{PERSON_1}} said"
+    assert run("Bob said") == "Bob said"
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("C:\\Users\\mnunez   1,024 bytes", "C:\\Users\\{{USER_1}}   1,024 bytes"),
+        ("C:\\Users\\mnunez\u00a0\u00a0README.md", "C:\\Users\\{{USER_1}}\u00a0\u00a0README.md"),
+        ("C:\\Users\\mnunez   x", "C:\\Users\\{{USER_1}}   x"),
+        ("C:\\Users\\mnunez   Leeman", "C:\\Users\\{{USER_1}}   Leeman"),
+    ],
+)
+def test_profile_with_unshaped_words_keeps_first_word(line: str, expected: str) -> None:
+    reg = build([line], zone="machine")
+    assert [a.value for a in reg.accounts] == ["mnunez"]
+    run = Run(reg)
+    assert run(line) == expected
+    assert run("ask mnunez") == "ask {{USER_1}}"
+
+
+@pytest.mark.parametrize(
+    ("line", "account"),
+    [
+        ("C:\\Users\\mnunez   1\\x", "mnunez   1"),
+        ("C:\\Users\\Qz Leeman\\x", "Qz Leeman"),
+        ("C:\\Users\\Ana De La Cruz Lopez\\x", "Ana De La Cruz Lopez"),
+        ("`C:\\Users\\Ana de la Cruz`", "Ana de la Cruz"),
+    ],
+)
+def test_profile_shape_rule_keeps_terminated_and_name_shaped(line: str, account: str) -> None:
+    assert [a.value for a in build([line], zone="machine").accounts] == [account]
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        (
+            "\x1b[01;32mmnunez@workbox\x1b[00m:\x1b[01;34m~/repo\x1b[00m$ ls",
+            "\x1b[01;32m{{USER_1}}@{{HOST_1}}\x1b[00m:\x1b[01;34m~/repo\x1b[00m$ ls",
+        ),
+        (
+            "\\u001b[01;32mmnunez@workbox\\u001b[00m:\\u001b[01;34m~/repo\\u001b[00m$ ls",
+            "\\u001b[01;32m{{USER_1}}@{{HOST_1}}\\u001b[00m:\\u001b[01;34m~/repo\\u001b[00m$ ls",
+        ),
+        ("\x1b]0;mnunez@workbox: ~/repo\x07", "\x1b]0;{{USER_1}}@{{HOST_1}}: ~/repo\x07"),
+        (
+            "\\u001b]0;mnunez@workbox: ~/repo\\u0007",
+            "\\u001b]0;{{USER_1}}@{{HOST_1}}: ~/repo\\u0007",
+        ),
+        ("\x1b]2;mnunez@workbox: ~/repo\x1b\\", "\x1b]2;{{USER_1}}@{{HOST_1}}: ~/repo\x1b\\"),
+    ],
+)
+def test_coloured_and_title_prompts_redact(line: str, expected: str) -> None:
+    reg = build([line], zone="machine")
+    run = Run(reg)
+    assert run(line) == expected
+    assert run("ask mnunez on workbox") == "ask {{USER_1}} on {{HOST_1}}"
+    assert reg.audit(expected, scrubber=Scrubber(detectors=[])) == 0

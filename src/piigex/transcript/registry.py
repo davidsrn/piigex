@@ -32,6 +32,8 @@ REGISTRY_KINDS = {"person": "PERSON", "user": "USER", "host": "HOST"}
 
 _WS = re.compile(r"[ \t ]+")
 _ENC = re.compile(r"[^A-Za-z0-9]")
+# Left word boundary, escape-aware. capture._ESC and capture._CSI describe the same terminal
+# sequences for prompt capture; keep the two in step when adding a sequence.
 _LEFT = (
     r"(?:(?<![^\W_])|(?<=\\[nrtbfvae0])|(?<=\\u[0-9A-Fa-f]{4})|(?<=\\U[0-9A-Fa-f]{8})"
     r"|(?<=\\x[0-9A-Fa-f]{2})|(?<=%[0-9A-Fa-f]{2})|(?<=%u[0-9A-Fa-f]{4})"
