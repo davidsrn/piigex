@@ -8,6 +8,7 @@ regex plus checksum validation. No ML, no NLP, no large dependencies.
 - [Python API](api.md): `Scrubber`, `clean`, `scan`, `clean_json`, `scan_json`, `Match`.
 - [Command-line interface](cli.md): `piigex scrub` and `piigex scan` with stdin and JSON modes.
 - [Extending](extending.md): how to add a detector for a new identifier or region.
+- [Benchmarks](benchmarks.md): how to measure throughput, and the numbers from the last run.
 
 ## When to use piigex
 

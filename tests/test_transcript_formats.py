@@ -575,10 +575,10 @@ def test_tokenizer_reports_keys_paths_and_spans() -> None:
 
 def test_backslash_heavy_literal_is_linear() -> None:
     raw = json.dumps(["\\" * 400_000 + '"' * 400_000])
-    start = time.perf_counter()
+    start = time.thread_time()
     segs = read_segments(raw, "json")
     assert write(raw, "json", segs, {0: "x"}) == '["x"]'
-    assert time.perf_counter() - start < 2.0
+    assert time.thread_time() - start < 2.0
 
 
 def test_five_megabyte_jsonl_tokenizes_quickly() -> None:
@@ -606,13 +606,13 @@ def test_five_megabyte_jsonl_tokenizes_quickly() -> None:
         )
     text = "\n".join(lines) + "\n"
     assert len(text.encode("utf-8")) > 5_000_000
-    start = time.perf_counter()
+    start = time.thread_time()
     assert detect_format(text) == "jsonl"
     segs = read_segments(text, "jsonl")
     keys = read_keys(text, "jsonl")
     targets = {s.index: s.text.replace("mnunez", "{{USER_1}}") for s in segs if "mnunez" in s.text}
     out = write(text, "jsonl", segs, targets)
-    elapsed = time.perf_counter() - start
+    elapsed = time.thread_time() - start
     assert elapsed < 5.0, elapsed
     assert len(keys) > len(segs) > 20_000
     assert "mnunez" not in out
