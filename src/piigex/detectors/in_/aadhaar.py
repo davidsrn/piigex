@@ -16,8 +16,8 @@ class AadhaarDetector(Detector):
     default_enabled = True
 
     pattern = re.compile(
-        r"(?<![A-Za-z0-9])(?<!\d[ -])[2-9]\d{3}(?:[ ]\d{4}[ ]\d{4}|-\d{4}-\d{4})"
-        r"(?![A-Za-z0-9]|[ ]\d)",
+        r"(?<![A-Za-z0-9+])(?<!\d[ -])[2-9]\d{3}(?:[ ]\d{4}[ ]\d{4}|-\d{4}-\d{4})"
+        r"(?![A-Za-z0-9]|[ -]\d)",
         re.ASCII,
     )
 

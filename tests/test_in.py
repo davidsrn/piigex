@@ -62,6 +62,19 @@ def test_aadhaar_not_inside_word_or_number(aadhaar_scrubber: Scrubber) -> None:
     assert aadhaar_scrubber.scan("2341 2341 2346 1") == []
 
 
+@pytest.mark.parametrize("text", ["Card 2345-6789-0124-4567", "Card 2345 6789 0124 4567"])
+def test_aadhaar_not_prefix_of_16_digit_run(aadhaar_scrubber: Scrubber, text: str) -> None:
+    assert aadhaar_scrubber.scan(text) == []
+
+
+def test_aadhaar_not_after_dash_group(aadhaar_scrubber: Scrubber) -> None:
+    assert aadhaar_scrubber.scan("4567-2345-6789-0124") == []
+
+
+def test_aadhaar_not_after_plus(aadhaar_scrubber: Scrubber) -> None:
+    assert aadhaar_scrubber.scan("+2345 6789 0124") == []
+
+
 def test_aadhaar_normalize() -> None:
     s = Scrubber(detectors=["in_aadhaar"], stable_tokens=True)
     assert s.clean("2341 2341 2346 / 2341-2341-2346") == "{{IN_AADHAAR_1}} / {{IN_AADHAAR_1}}"
