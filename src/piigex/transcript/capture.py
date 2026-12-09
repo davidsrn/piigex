@@ -76,6 +76,7 @@ class ContextHit:
     register: bool = True
     tail: str = ""
     encoded: bool = False
+    soft: bool = False
 
 
 @dataclass
@@ -199,6 +200,10 @@ _STARTER_WORDS = (
 _SENTENCE_STARTERS = frozenset(lx.key(w) for w in _STARTER_WORDS.split())
 
 
+def _weak_single(word: str) -> bool:
+    return lx.is_common(word) and lx.key(word) not in lx.AMBIGUOUS_NAMES
+
+
 def parse_name(
     toks: Sequence[tuple[str, int, int]],
     *,
@@ -223,6 +228,9 @@ def parse_name(
             if stop_function and not words and (folded in _INTRO_STOP or lx.is_function_word(word)):
                 break
             if stop_starters and words and lx.key(word) in _SENTENCE_STARTERS:
+                if len(words) != 1 or not _weak_single(words[0]):
+                    break
+            elif stop_starters and words and lx.is_stop(word) and not lx.is_function_word(word):
                 break
             used.extend(pending)
             pending = []
@@ -409,11 +417,9 @@ USER_CONTEXTS: tuple[re.Pattern[str], ...] = (
     re.compile(
         r"(?<![A-Za-z])[A-Za-z]:(?:\\{1,2}|/)(?i:users)(?:\\{1,2}|/)(?P<u>"
         + _UCHARS
-        + r"{1,64}(?:(?: "
+        + r"{1,64}(?:(?:[ ]{1,2}"
         + _UCHARS
-        + r"{1,64}){1,3}(?=[\\/>\"'])| "
-        + _UCHARS
-        + r"{1,64}\Z)?)"
+        + r"{1,64}){1,5}(?=[ \t]{0,2}(?:[\\/>\"'\r\n]|\Z)))?)"
     ),
     re.compile(
         r"%(?:5[Cc]|2[Ff])(?i:users)%(?:5[Cc]|2[Ff])(?P<u>[A-Za-z0-9_][A-Za-z0-9._-]{0,63})"
@@ -508,6 +514,17 @@ _USER_GUARDS: tuple[tuple[str, ...], ...] = (
 )
 
 
+_EXTRA_WORD = re.compile(r"[ ]{1,2}(\S+)")
+
+
+def _trim_prose(value: str) -> str:
+    for m in _EXTRA_WORD.finditer(value):
+        word = m.group(1)
+        if word == word.lower() and lx.is_common(word) and word not in lx.PARTICLES:
+            return value[: m.start()]
+    return value
+
+
 def iter_contexts(text: str) -> Iterator[ContextHit]:
     low = text.lower()
     for idx, (pat, guards) in enumerate(zip(USER_CONTEXTS, _USER_GUARDS, strict=True)):
@@ -515,16 +532,22 @@ def iter_contexts(text: str) -> Iterator[ContextHit]:
             continue
         for m in pat.finditer(text):
             value = m.group("u").rstrip(".")
+            start = m.start("u")
+            after = start + len(value)
+            soft = " " in value and text[after : after + 3].lstrip(" \t")[:1] in ("", "\r", "\n")
+            if soft:
+                value = _trim_prose(value)
             if value:
-                start = m.start("u")
+                end = start + len(value)
                 yield ContextHit(
                     "user",
                     value,
                     start,
-                    start + len(value),
+                    end,
                     idx != _DOMAIN,
                     text[start : start + 130],
                     idx == _ENCODED,
+                    soft,
                 )
     prompts = PROMPTS if "@" in text else ()
     for pat in prompts:
@@ -574,6 +597,15 @@ def _add_name(
     out.append(NameCandidate(parsed.tokens, parsed.words, strength, order, rule))
 
 
+def _particle_phrase(parsed: ParsedName | None) -> bool:
+    if parsed is None or len(parsed.tokens) == len(parsed.words) or len(parsed.words) < 2:
+        return False
+    if not all(lx.is_common_like(w) for w in parsed.words[1:]):
+        return False
+    titled = any(t[:1].isupper() for t in parsed.tokens[1:] if t.casefold() in _INTRO_PARTICLES)
+    return titled or lx.is_common_like(parsed.words[0])
+
+
 def _cue_names(seg: Segment, out: list[NameCandidate]) -> None:
     text = seg.text
     for m in STRONG_INTRO.finditer(text):
@@ -585,13 +617,15 @@ def _cue_names(seg: Segment, out: list[NameCandidate]) -> None:
             max_words=6,
             particles=_INTRO_PARTICLES,
         )
-        if parsed is not None and len(parsed.words) == 1:
-            word = parsed.words[0]
-            if lx.is_common(word) and lx.key(word) not in lx.AMBIGUOUS_NAMES:
-                continue
+        if parsed is not None and len(parsed.words) == 1 and _weak_single(parsed.words[0]):
+            continue
+        if _particle_phrase(parsed):
+            continue
         _add_name(out, parsed, "strong", _order(seg, m.end()), "intro", lexicon=False, max_words=6)
     for m in WEAK_INTRO.finditer(text):
         parsed = parse_name(read_tokens(text, m.end()), strict=True, stop_starters=True)
+        if _particle_phrase(parsed):
+            continue
         _add_name(
             out, parsed, "weak", _order(seg, m.end()), "weak_intro", lexicon=True, min_words=2
         )
@@ -723,7 +757,7 @@ def _machine(seg: Segment, caps: Captures) -> None:
         if not hit.register:
             continue
         if hit.kind == "user":
-            rule = "encoded" if hit.encoded else "context"
+            rule = "encoded" if hit.encoded else "context_end" if hit.soft else "context"
             caps.accounts.append(AccountCandidate(hit.value, order, rule, hit.tail))
         elif hit.kind == "host":
             caps.hosts.append(HostCandidate(hit.value, order, False, "prompt"))

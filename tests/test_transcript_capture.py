@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gc
 import subprocess
 import time
 
@@ -628,6 +629,13 @@ _ADVERSARIAL = [
     "C:\\Users\\Qz Leeman" * 2_500,
     "my name is Ana " + "de la " * 8_333,
     "Soy Ana " + "De " * 16_667,
+    "C:\\Users\\" + "a  " * 16_667,
+    "C:\\Users\\" + "Qz Lee Mo Ra Ti Vo\n" * 2_500,
+    "C:\\Users\\Qz" + " is" * 16_667,
+    "my name is Ana " + "De La " * 8_333,
+    "Soy Ana " + "de la Cruz " * 4_545,
+    "my name is Ali " + "Can " * 12_500,
+    "my name is Ana " + "Status " * 7_142,
 ]
 
 
@@ -765,3 +773,82 @@ def test_weak_intro_sentence_starter_stop(text: str) -> None:
 
 def test_weak_intro_starter_cannot_shrink_below_two_words() -> None:
     assert names("I'm Ana Thanks") == []
+
+
+# --- M3.8 registry hardening -------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["Soy Ingeniero De Software.", "Soy Fan De La Serie.", "Je suis Fan De La Musique."],
+)
+def test_title_cased_particle_phrase_is_not_a_name(text: str) -> None:
+    assert names(text) == []
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Soy Ana De La Cruz.", ["Ana De La Cruz"]),
+        ("me llamo Ana de la Rosa.", ["Ana de la Rosa"]),
+        ("my name is Ana del Campo", ["Ana del Campo"]),
+        ("my name is Ana Ruiz Del Valle", ["Ana Ruiz Del Valle"]),
+    ],
+)
+def test_real_particle_names_are_kept(text: str, expected: list[str]) -> None:
+    assert names(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("my name is Ali Can", ["Ali Can"]),
+        ("my name is Mia Will", ["Mia Will"]),
+        ("my name is Ali Can Thanks", ["Ali Can"]),
+        ("my name is Ana Can", ["Ana"]),
+        ("my name is Ana Ruiz Can you help", ["Ana Ruiz"]),
+    ],
+)
+def test_starter_in_second_position_after_common_word(text: str, expected: list[str]) -> None:
+    assert names(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("my name is Ana Ruiz Status", ["Ana Ruiz"]),
+        ("my name is Ana Ruiz Note", ["Ana Ruiz"]),
+        ("my name is Ana Ruiz Error", ["Ana Ruiz"]),
+        ("my name is Ana Ruiz Monday", ["Ana Ruiz"]),
+        ("I'm Ana Ruiz Status", ["Ana Ruiz"]),
+        ("my name is Ana Con", ["Ana Con"]),
+    ],
+)
+def test_intro_stops_at_label_stop_word(text: str, expected: list[str]) -> None:
+    assert names(text) == expected
+
+
+def _capture_time(text: str) -> float:
+    best = float("inf")
+    for _ in range(3):
+        gc.collect()
+        start = time.perf_counter()
+        capture.capture([seg(text)])
+        best = min(best, time.perf_counter() - start)
+    return best
+
+
+@pytest.mark.parametrize(
+    "unit",
+    ["my name is Ana De La Cruz. ", "Soy Ana de la Cruz Gil. ", "C:\\Users\\Qz Leeman \\x "],
+)
+def test_particle_and_profile_capture_scales_linearly(unit: str) -> None:
+    def ratio() -> float:
+        n = 250
+        small = _capture_time(unit * n)
+        while small < 0.05:
+            n *= 2
+            small = _capture_time(unit * n)
+        return _capture_time(unit * (4 * n)) / small
+
+    assert any(ratio() < 6 for _ in range(3))
