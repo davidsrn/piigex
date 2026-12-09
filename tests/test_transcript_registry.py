@@ -1089,7 +1089,14 @@ def test_never_register_proper_prefix_of_profile(texts: list[str]) -> None:
 
 @pytest.mark.parametrize(
     "unit",
-    [f"{ESC}[1mMarta{ESC}[0m mnunez ", "\\u001b[32mmnunez\\x0aMarta ", "Ana De La Cruz x "],
+    [
+        f"{ESC}[1mMarta{ESC}[0m mnunez ",
+        "\\u001b[32mmnunez\\x0aMarta ",
+        "Ana De La Cruz x ",
+        "ssh -p 22 mnunez@workbox ok\n",
+        "C:\\Users\\Marta Núñez Desktop\n",
+        "\\033]0;mnunez@workbox\\007Marta ",
+    ],
 )
 def test_ansi_and_particle_redaction_scales_linearly(unit: str) -> None:
     reg = build(["/home/mnunez/x"], names=["Marta Núñez", "Ana De La Cruz"])
