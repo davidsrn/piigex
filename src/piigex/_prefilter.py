@@ -36,12 +36,13 @@ _ZERO_WIDTH_OPS = frozenset({"AT", "ASSERT", "ASSERT_NOT"})
 _GROUP_REFERENCE_OPS = frozenset({"GROUPREF", "GROUPREF_EXISTS", "GROUPREF_IGNORE"})
 _GROUP_REFERENCE_OPS |= {"GROUPREF_LOC_IGNORE", "GROUPREF_UNI_IGNORE"}
 _TYPE_FLAGS = re.ASCII | re.LOCALE | re.UNICODE
+# Any inline type flag, scoped or global.
+_TYPE_FLAG = re.compile(r"\(\?[aiLmsux]*[aLu]")
+# Global inline flags at the very start of a pattern.
+_LEADING_FLAGS = re.compile(r"(?:\(\?[aiLmsux]+\))+")
 # A global inline flag such as (?i) or (?a); a scoped one has a colon or a dash.
 # The parentheses must not be escaped. A match inside a character class is a
 # false alarm, which only costs speed.
-# Any inline type flag, scoped or global.
-_TYPE_FLAG = re.compile(r"\(\?[aiLmsux]*[aLu]")
-_LEADING_FLAGS = re.compile(r"(?:\(\?[aiLmsux]+\))+")
 _GLOBAL_FLAG = re.compile(r"(?<!\\)(?:\\\\)*\(\?[aiLmsux]+\)")
 _CATEGORY_SOURCE = {
     "CATEGORY_DIGIT": (r"\d", False),
@@ -625,10 +626,8 @@ def plan_lanes(sources: list[str], flags: int) -> list[LaneSpec]:
             prev_groups.setdefault((sh.prev, sh.prev_na), []).append(src)
             if sh.prev_start:
                 prev_start.append(src)
-        elif anc is None:
-            plain.append(src)
         else:
-            for key in dict.fromkeys(anc):
+            for key in dict.fromkeys(anc or ()):
                 anchor_groups.setdefault(key, []).append(src)
 
     lanes: list[LaneSpec] = []

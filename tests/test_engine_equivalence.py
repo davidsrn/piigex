@@ -348,6 +348,18 @@ def test_custom_detectors_match_reference(names: list[str], kwargs: dict[str, bo
             _REGISTRY.pop(d.name, None)
 
 
+def test_global_unicode_flag_builds_and_matches() -> None:
+    # A global (?u) cannot be compiled with the lanes' ASCII flag; the pattern
+    # then gets a lane with its own flags instead of crashing Scrubber().
+    det = _custom("global_unicode", re.compile(r"(?u)zq\d+"), _always)
+    register(det)
+    try:
+        found = Scrubber(detectors=[det.name]).scan("x zq\u0661\u0662 zq12")
+        assert [(m.start, m.end) for m in found] == [(2, 6), (7, 11)]
+    finally:
+        _REGISTRY.pop(det.name, None)
+
+
 def test_custom_detectors_are_found() -> None:
     dets = [CUSTOM[n]() for n in CUSTOM]
     for d in dets:

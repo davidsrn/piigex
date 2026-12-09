@@ -501,7 +501,8 @@ def _own_lane(source: str, flags: int) -> _Lane:
     # own inline flags allow them.
     try:
         return _Lane(0, re.compile(searchable(source), _SAFE_FLAGS), None)
-    except re.error:
+    except (re.error, ValueError):
+        # ValueError: a global (?u) clashes with the lanes' ASCII flag.
         return _Lane(0, re.compile(searchable(source), flags), None)
 
 
