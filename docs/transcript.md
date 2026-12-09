@@ -73,7 +73,10 @@ counted in the report.
   is common for older Windows logs. A few valid-looking pairs such as "É" before a
   no-break space or a curly quote do not change that. The note "input read as
   Windows-1252" is printed and the output is written as Windows-1252, after the byte
-  order mark if there was one.
+  order mark if there was one. When such a file also holds valid UTF-8 characters, the
+  audit reads the output back as UTF-8 too: a name or identifier there that touches one
+  of those characters is a `stray_bytes` failure, so a UTF-8 name in a mostly
+  Windows-1252 file fails closed instead of passing unredacted.
 - Otherwise the file is treated as mixed: mostly UTF-8 with some stray bytes. The
   stray bytes are kept unchanged in the output, the rest is scanned as UTF-8, and a
   note gives the number of bytes. The audit then fails closed: it reads every value
@@ -212,7 +215,11 @@ unreadable input, malformed JSON in forced `--format json` mode, or a refused pa
 `transcript` refuses when `OUT` or `MAP` is the same file as `IN`, or `MAP` is the same
 file as `OUT`. `restore` refuses when `OUT` is the same file as `IN` or `MAP`. Output
 and map are written to temporary files first and renamed into place only when both
-were written, so a failed run never leaves half a file, or a map without its output.
+were written, the map first. If the second rename fails, the first file gets its old
+content back (or is removed if it did not exist), so a failed run never leaves half a
+file, or an output next to a map from another run. If even that fails, the CLI names
+the file that no longer matches and asks you to delete it. Output to stdout is written
+only after the map.
 
 ## Privacy notes
 
@@ -235,5 +242,12 @@ were written, so a failed run never leaves half a file, or a map without its out
   only redacted when the same account was seen in a path or prompt.
 - Over-redaction is preferred to leaks: a name that is also used in code
   (`class Marta`) is replaced there too.
+- `restore` under a Windows-1252 map takes a UTF-8 reply as UTF-8 only when it has a
+  character Windows-1252 text almost never produces: one written with a C2 or C3 lead
+  byte (such as "é" or "¿") or any 3- or 4-byte character. A UTF-8 reply whose only
+  non-ASCII characters have lead bytes C4 to DF (such as "ő", "ł" or Cyrillic) is read
+  as Windows-1252. Its own bytes come back unchanged, but restored values are written
+  in Windows-1252, so the result mixes encodings. Convert such a reply to Windows-1252
+  first, or redact UTF-8 input.
 - `restore` works on text. Restoring a value that contains quotes or backslashes into a
   JSON file can make the JSON invalid.

@@ -37,13 +37,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `--self` reads the git user name, OS account and host name. It never reads the
     git email address.
   - Output and map files are written atomically, and only when both could be
-    written. CRLF line endings and the byte order mark are kept. UTF-16 and
+    written. If the second rename fails, the first file is put back as it was. CRLF line endings and the byte order mark are kept. UTF-16 and
     UTF-32 are read when they start with a byte order mark. A file that is mostly
     invalid UTF-8 and valid Windows-1252 is read and written back as Windows-1252.
     In a mixed file the stray bytes are kept unchanged, and the audit fails closed
-    (`stray_bytes`) when a name or identifier touches them. Input with NUL
+    (`stray_bytes`) when a name or identifier touches them. A Windows-1252 file
+    that also holds valid UTF-8 characters fails the same way when a name or
+    identifier touches one of them in a UTF-8 reading. Input with NUL
     characters is refused. For any input that is not plain UTF-8 the map records
     `source_encoding`, and `piigex restore` writes the reply back in that encoding.
+    A reply that is clearly in another encoding is detected instead, with a note,
+    and a restored value that Windows-1252 cannot hold makes the output UTF-8.
     The transcript code loads on first use, so `import piigex` is not slower.
   - See `docs/transcript.md` and `examples/transcript_redact.py`.
 - `Scrubber(prefer=[...])` and `--prefer` on the CLI. Each entry is a region
