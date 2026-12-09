@@ -260,7 +260,12 @@ def _cuts_intro(
         return not second and not _name_follows(toks, i, strict=strict)
     if _label_stop(word):
         return True
-    return lx.is_hard_stop(word) and not _name_follows(toks, i, strict=strict, uncommon=True)
+    if not lx.is_hard_stop(word) or _name_follows(toks, i, strict=strict, uncommon=True):
+        return False
+    # strict is False only for strong intros: there a hard-stop word right after a single
+    # first name, at the end of the name, is the surname (my name is Ana Mayo).
+    last = i + 1 >= len(toks) or not is_name_word(toks[i + 1][0], strict=strict)
+    return strict or len(words) != 1 or not last
 
 
 def parse_name(
