@@ -48,6 +48,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     (`NNNN NNN NNN`) forms accepted. Province-specific; opt-in,
     `feasibility="medium"`.
 - `scripts/gen_coverage.py` now recognizes `ca` as Canada.
+- `TokenMap` is now exported from the top-level `piigex` package.
+
+### Fixed
+
+- `piigex.__version__` reported 0.1.0 after the 0.2.0 release. It is now read from the
+  installed package metadata, and a test checks it against `pyproject.toml`.
 
 ## [0.2.0] - 2026-05-18
 
