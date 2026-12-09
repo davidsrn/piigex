@@ -88,3 +88,8 @@ def test_kennitala_individual_tie_with_dk_cpr() -> None:
 
 def test_kennitala_default_on() -> None:
     assert {d.name for d in get_detectors(regions=["is"])} == {"is_kennitala"}
+
+
+def test_kennitala_not_inside_dash_joined_digits(kt_scrubber: Scrubber) -> None:
+    assert kt_scrubber.scan("450401-3150-1") == []
+    assert kt_scrubber.scan("1-450401-3150") == []

@@ -16,7 +16,7 @@ class KennitalaDetector(Detector):
     default_enabled = True
 
     pattern = re.compile(
-        r"(?<!\d)[0-7]\d[01]\d{3}-\d{3}[09](?!\d)",
+        r"(?<![\d-])[0-7]\d[01]\d{3}-\d{3}[09](?![\d-])",
         re.ASCII,
     )
 
