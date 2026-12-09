@@ -1,0 +1,388 @@
+from __future__ import annotations
+
+import io
+import json
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from piigex.cli import main
+from piigex.transcript import capture, redactor
+from piigex.transcript.capture import SelfIdentity
+
+# All names, accounts, hosts and identifiers below are fictional.
+
+FIXTURES = Path(__file__).parent / "fixtures" / "transcripts"
+IBAN = "GB29NWBK60161331926819"
+ANTHROPIC = "sk-ant-api03-" + "Ab1Cd2Ef3Gh4Ij5Kl6Mn7Op8_-Qr9"
+CHAT = "Marta: hola\nAna: hi Marta, IBAN " + IBAN + "\nMarta: my name is Marta Núñez\nAna: ok\n"
+
+
+class Run:
+    def __init__(self, code: int, out: bytes, err: str) -> None:
+        self.code = code
+        self.out = out
+        self.err = err
+
+    @property
+    def text(self) -> str:
+        return self.out.decode("utf-8")
+
+
+@pytest.fixture(autouse=True)
+def no_real_identity(monkeypatch: pytest.MonkeyPatch) -> None:
+    def boom() -> SelfIdentity:
+        raise AssertionError("tests must never read the real identity")
+
+    monkeypatch.setattr(capture, "read_self_identity", boom)
+
+
+@pytest.fixture()
+def cli(monkeypatch: pytest.MonkeyPatch) -> Any:
+    def run(args: list[str], stdin: bytes = b"") -> Run:
+        out = io.BytesIO()
+        stdout = io.TextIOWrapper(out, encoding="utf-8")
+        err = io.StringIO()
+        monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(stdin), encoding="utf-8"))
+        monkeypatch.setattr(sys, "stdout", stdout)
+        monkeypatch.setattr(sys, "stderr", err)
+        code = 0
+        try:
+            main(args)
+        except SystemExit as exc:
+            code = int(exc.code or 0)
+        stdout.flush()
+        return Run(code, out.getvalue(), err.getvalue())
+
+    return run
+
+
+def write(path: Path, text: str) -> Path:
+    path.write_bytes(text.encode("utf-8"))
+    return path
+
+
+# --- transcript ----------------------------------------------------------------------------
+
+
+def test_transcript_file_to_stdout_with_no_map_notice(cli: Any, tmp_path: Path) -> None:
+    src = write(tmp_path / "chat.md", CHAT)
+    r = cli(["transcript", str(src)])
+    assert r.code == 0
+    assert r.text == (
+        "{{PERSON_1}}: hola\n{{PERSON_2}}: hi {{PERSON_1}}, IBAN {{IBAN_1}}\n"
+        "{{PERSON_1}}: my name is {{PERSON_1}}\n{{PERSON_2}}: ok\n"
+    )
+    assert "no map written" in r.err
+    assert "cannot be restored" in r.err
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["chat.md"]
+
+
+def test_transcript_output_and_map_files_then_restore(cli: Any, tmp_path: Path) -> None:
+    src = write(tmp_path / "chat.md", CHAT)
+    out = tmp_path / "out.md"
+    mp = tmp_path / "map.json"
+    r = cli(["transcript", str(src), "-o", str(out), "--map", str(mp)])
+    assert r.code == 0
+    assert r.out == b""
+    assert "no map written" not in r.err
+    redacted = out.read_text(encoding="utf-8")
+    assert "Marta" not in redacted and IBAN not in redacted
+    raw_map = mp.read_bytes().decode("utf-8")
+    assert raw_map.endswith("}\n")
+    m = json.loads(raw_map)
+    assert m["piigex_map"] == 1
+    assert m["tokens"]["{{PERSON_1}}"]["value"] == "Marta Núñez"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["chat.md", "map.json", "out.md"]
+
+    reply = write(tmp_path / "reply.txt", "Thanks {{PERSON_1}}, {{IBAN_1}} is ok. {{PERSON_7}}")
+    back = tmp_path / "back.txt"
+    r = cli(["restore", str(reply), "--map", str(mp), "-o", str(back)])
+    assert r.code == 0
+    assert back.read_text(encoding="utf-8") == f"Thanks Marta Núñez, {IBAN} is ok. {{{{PERSON_7}}}}"
+    assert "1 token(s) are not in the map" in r.err
+
+
+def test_restore_round_trip_to_stdout(cli: Any, tmp_path: Path) -> None:
+    text = f"IBAN {IBAN} and key {ANTHROPIC} in /home/mnunez/x\n"
+    src = write(tmp_path / "in.txt", text)
+    out = tmp_path / "out.txt"
+    mp = tmp_path / "m.json"
+    assert cli(["transcript", str(src), "-o", str(out), "--map", str(mp)]).code == 0
+    r = cli(["restore", str(out), "--map", str(mp)])
+    assert r.code == 0
+    assert r.text == text
+    assert r.err == ""
+
+
+def test_transcript_stdin_to_stdout(cli: Any) -> None:
+    line = json.dumps(
+        {"type": "user", "message": {"role": "user", "content": "my name is Jo Park"}}
+    )
+    r = cli(["transcript", "-", "--format", "jsonl"], (line + "\n").encode())
+    assert r.code == 0
+    assert json.loads(r.text)["message"]["content"] == "my name is {{PERSON_1}}"
+    r = cli(["transcript", "-", "-o", "-"], b"my name is Jo Park")
+    assert r.text == "my name is {{PERSON_1}}"
+
+
+def test_restore_from_stdin(cli: Any, tmp_path: Path) -> None:
+    mp = tmp_path / "m.json"
+    mp.write_text(
+        json.dumps({"piigex_map": 1, "tokens": {"{{PERSON_1}}": {"value": "Jo Park"}}}),
+        encoding="utf-8",
+    )
+    r = cli(["restore", "-", "--map", str(mp)], b"hi {{PERSON_1}}")
+    assert (r.code, r.text) == (0, "hi Jo Park")
+
+
+def test_bom_and_crlf_preserved_through_cli(cli: Any, tmp_path: Path) -> None:
+    src = tmp_path / "s.jsonl"
+    lines = [
+        json.dumps({"type": "user", "message": {"role": "user", "content": "my name is Ana Ruiz"}}),
+        json.dumps({"cwd": "C:\\Users\\mnunez\\x"}),
+    ]
+    src.write_bytes(b"\xef\xbb\xbf" + "\r\n".join(lines).encode() + b"\r\n")
+    out = tmp_path / "o.jsonl"
+    assert cli(["transcript", str(src), "-o", str(out)]).code == 0
+    data = out.read_bytes()
+    assert data.startswith(b"\xef\xbb\xbf")
+    assert data.count(b"\r\n") == 2
+    assert b"Ana" not in data and b"mnunez" not in data
+
+
+def test_utf16_input_written_back_as_utf16(cli: Any, tmp_path: Path) -> None:
+    src = tmp_path / "ps.txt"
+    src.write_bytes(b"\xff\xfe" + "my name is Ana Ruiz\r\n".encode("utf-16-le"))
+    out = tmp_path / "o.txt"
+    assert cli(["transcript", str(src), "-o", str(out)]).code == 0
+    assert out.read_bytes() == b"\xff\xfe" + "my name is {{PERSON_1}}\r\n".encode("utf-16-le")
+
+
+def test_report_to_stderr_has_counts_not_values(cli: Any, tmp_path: Path) -> None:
+    src = write(tmp_path / "chat.md", CHAT)
+    r = cli(["transcript", str(src), "--report"])
+    assert r.code == 0
+    start = r.err.index("{")
+    end = r.err.rindex("}") + 1
+    report = json.loads(r.err[start:end])
+    assert report["tokens"] == {"IBAN": 1, "PERSON": 2}
+    assert report["audit"]["failures"] == 0
+    assert report["encoding"] == "utf-8"
+    assert "Marta" not in r.err and IBAN not in r.err
+
+
+def test_warnings_summary_without_report(cli: Any, tmp_path: Path) -> None:
+    src = write(tmp_path / "k.json", json.dumps({"Marta Núñez": "my name is Marta Núñez"}))
+    r = cli(["transcript", str(src), "--name", "Marta Núñez"])
+    assert r.code == 0
+    assert "audit: 1 warning(s)" in r.err
+
+
+def test_name_self_and_remotes_flags(
+    cli: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        capture,
+        "read_self_identity",
+        lambda: SelfIdentity("Jo Park", "jpark", "workbox", ()),
+    )
+    text = "Ana Ruiz and Jo met on workbox. https://github.com/teamowner/repo\n"
+    src = write(tmp_path / "t.txt", text)
+    r = cli(["transcript", str(src), "--name", "Ana Ruiz", "--self", "--redact-remotes"])
+    assert r.code == 0
+    assert r.text == (
+        "{{PERSON_1}} and {{PERSON_2}} met on {{HOST_1}}. https://github.com/{{USER_1}}/repo\n"
+    )
+
+
+def test_secrets_default_and_no_secrets(cli: Any, tmp_path: Path) -> None:
+    src = write(tmp_path / "s.txt", f"key {ANTHROPIC} password=hunter22")
+    assert cli(["transcript", str(src)]).text == (
+        "key {{SECRETS_ANTHROPIC_KEY_1}} password={{SECRETS_ASSIGNMENT_1}}"
+    )
+    assert cli(["transcript", str(src), "--no-secrets"]).text == (
+        f"key {ANTHROPIC} password=hunter22"
+    )
+    keyed = write(tmp_path / "k.json", '{"input": {"password": "hunter22"}}')
+    assert json.loads(cli(["transcript", str(keyed)]).text) == {
+        "input": {"password": "{{SECRETS_ASSIGNMENT_1}}"}
+    }
+
+
+def test_selection_flags(cli: Any, tmp_path: Path) -> None:
+    src = write(tmp_path / "s.txt", f"IBAN {IBAN} DNI 12345678Z NPI 1234567893")
+    r = cli(["transcript", str(src), "--detectors", "es_dni", "--no-secrets"])
+    assert r.text == f"IBAN {IBAN} DNI {{{{ES_DNI_1}}}} NPI 1234567893"
+    r = cli(["transcript", str(src), "--regions", "es", "--exclude", "es_dni"])
+    assert r.text == f"IBAN {IBAN} DNI 12345678Z NPI 1234567893"
+    r = cli(["transcript", str(src), "--prefer", "us"])
+    assert "{{US_NPI_1}}" in r.text
+
+
+def _break_redaction(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(redactor, "_redact_segment", lambda seg, *args: seg.text)
+
+
+def test_strict_audit_failure_exits_1_and_writes_nothing(
+    cli: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    src = write(tmp_path / "chat.md", CHAT)
+    out = tmp_path / "out.md"
+    out.write_text("previous content", encoding="utf-8")
+    mp = tmp_path / "map.json"
+    _break_redaction(monkeypatch)
+    r = cli(["transcript", str(src), "-o", str(out), "--map", str(mp), "--report"])
+    assert r.code == 1
+    assert "nothing written" in r.err
+    assert out.read_text(encoding="utf-8") == "previous content"
+    assert not mp.exists()
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["chat.md", "out.md"]
+    assert '"failures": ' in r.err
+    assert "Marta" not in r.err
+    r = cli(["transcript", str(src)])
+    assert (r.code, r.out) == (1, b"")
+
+
+def test_no_strict_writes_and_warns(
+    cli: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    src = write(tmp_path / "chat.md", CHAT)
+    out = tmp_path / "out.md"
+    _break_redaction(monkeypatch)
+    r = cli(["transcript", str(src), "-o", str(out), "--no-strict"])
+    assert r.code == 0
+    assert out.read_text(encoding="utf-8") == CHAT
+    assert "the leak audit found" in r.err
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["IN", "-o", "IN"],
+        ["IN", "-o", "SUB/../IN"],
+        ["IN", "--map", "IN"],
+        ["IN", "-o", "OUT", "--map", "OUT"],
+        ["IN", "-o", "OUT", "--map", "./OUT"],
+        ["IN", "--map", "-"],
+    ],
+)
+def test_transcript_refusals(cli: Any, tmp_path: Path, args: list[str]) -> None:
+    src = write(tmp_path / "in.md", CHAT)
+    (tmp_path / "sub").mkdir()
+    names = {"IN": str(src), "OUT": str(tmp_path / "out.md")}
+
+    def expand(a: str) -> str:
+        if a.startswith("SUB/"):
+            return str(tmp_path / "sub" / ".." / "in.md")
+        if a == "./OUT":
+            return str(tmp_path / "." / "out.md")
+        return names.get(a, a)
+
+    r = cli(["transcript", *[expand(a) for a in args]])
+    assert r.code == 2
+    assert r.out == b""
+    assert src.read_text(encoding="utf-8") == CHAT
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["in.md", "sub"]
+
+
+@pytest.mark.parametrize("target", ["IN", "MAP"])
+def test_restore_refusals(cli: Any, tmp_path: Path, target: str) -> None:
+    src = write(tmp_path / "in.txt", "{{PERSON_1}}")
+    mp = write(tmp_path / "m.json", json.dumps({"piigex_map": 1, "tokens": {}}))
+    out = src if target == "IN" else mp
+    r = cli(["restore", str(src), "--map", str(mp), "-o", str(out)])
+    assert r.code == 2
+    assert src.read_text(encoding="utf-8") == "{{PERSON_1}}"
+    assert json.loads(mp.read_text(encoding="utf-8"))["piigex_map"] == 1
+
+
+def test_restore_map_dash_refused(cli: Any, tmp_path: Path) -> None:
+    src = write(tmp_path / "in.txt", "x")
+    assert cli(["restore", str(src), "--map", "-"]).code == 2
+
+
+def test_restore_bad_maps(cli: Any, tmp_path: Path) -> None:
+    src = write(tmp_path / "in.txt", "x")
+    missing = cli(["restore", str(src), "--map", str(tmp_path / "nope.json")])
+    assert missing.code == 2 and "cannot read" in missing.err
+    bad = write(tmp_path / "bad.json", "{not json")
+    r = cli(["restore", str(src), "--map", str(bad)])
+    assert r.code == 2 and "not valid JSON" in r.err
+    wrong = write(tmp_path / "wrong.json", "{}")
+    r = cli(["restore", str(src), "--map", str(wrong)])
+    assert r.code == 2 and "not a piigex map" in r.err
+
+
+def test_input_errors(cli: Any, tmp_path: Path) -> None:
+    r = cli(["transcript", str(tmp_path / "missing.txt")])
+    assert r.code == 2 and "cannot read" in r.err
+    bad = write(tmp_path / "bad.json", '{"a": ')
+    out = tmp_path / "o.json"
+    r = cli(["transcript", str(bad), "--format", "json", "-o", str(out)])
+    assert r.code == 2
+    assert "line 1, column" in r.err and "nothing written" in r.err
+    assert not out.exists()
+
+
+def test_write_error_exit_2(cli: Any, tmp_path: Path) -> None:
+    src = write(tmp_path / "in.txt", "hello")
+    r = cli(["transcript", str(src), "-o", str(tmp_path / "no" / "dir" / "o.txt")])
+    assert r.code == 2 and "cannot write" in r.err
+    mp = write(tmp_path / "m.json", json.dumps({"piigex_map": 1, "tokens": {}}))
+    r = cli(["restore", str(src), "--map", str(mp), "-o", str(tmp_path / "no" / "o.txt")])
+    assert r.code == 2 and "cannot write" in r.err
+
+
+def test_fixture_through_cli(cli: Any, tmp_path: Path) -> None:
+    out = tmp_path / "o.jsonl"
+    mp = tmp_path / "m.json"
+    src = FIXTURES / "claude_code_session.jsonl"
+    r = cli(["transcript", str(src), "-o", str(out), "--map", str(mp)])
+    assert r.code == 0
+    data = out.read_text(encoding="utf-8")
+    for raw in ("Marta", "Núñez", "mnunez"):
+        assert raw not in data
+    back = cli(["restore", str(out), "--map", str(mp)])
+    assert "Marta Núñez" in back.text
+
+
+def test_text_stdout_fallback_without_buffer(monkeypatch: pytest.MonkeyPatch) -> None:
+    out = io.StringIO()
+    monkeypatch.setattr(sys, "stdin", io.StringIO("my name is Jo Park"))
+    monkeypatch.setattr(sys, "stdout", out)
+    monkeypatch.setattr(sys, "stderr", io.StringIO())
+    main(["transcript", "-"])
+    assert out.getvalue() == "my name is {{PERSON_1}}"
+
+
+def test_module_entry_point() -> None:
+    proc = subprocess.run(
+        [sys.executable, "-m", "piigex.cli", "transcript", "-"],
+        input=b"my name is Jo Park, IBAN " + IBAN.encode(),
+        capture_output=True,
+        timeout=120,
+        check=False,
+    )
+    assert proc.returncode == 0
+    assert proc.stdout == b"my name is {{PERSON_1}}, IBAN {{IBAN_1}}"
+
+
+def test_atomic_write_failure_leaves_no_temp_file(
+    cli: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    src = write(tmp_path / "in.txt", "my name is Jo Park")
+    out = write(tmp_path / "out.txt", "previous content")
+
+    def fail(a: Any, b: Any) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr("piigex.cli.os.replace", fail)
+    r = cli(["transcript", str(src), "-o", str(out)])
+    assert r.code == 2
+    assert "No space left" in r.err
+    assert out.read_text(encoding="utf-8") == "previous content"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["in.txt", "out.txt"]

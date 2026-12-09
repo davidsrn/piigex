@@ -3,39 +3,45 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
+import os
 import sys
+import tempfile
+from pathlib import Path
+from typing import Any
 
 from piigex.core import Scrubber
 
 
+def _csv(value: str | None) -> list[str] | None:
+    return [v.strip() for v in value.split(",")] if value else None
+
+
 def _build_scrubber(args: argparse.Namespace) -> Scrubber:
-    regions = [r.strip() for r in args.regions.split(",")] if args.regions else None
-    detectors = [d.strip() for d in args.detectors.split(",")] if args.detectors else None
-    exclude = [d.strip() for d in args.exclude.split(",")] if args.exclude else None
-    prefer = [p.strip() for p in args.prefer.split(",")] if args.prefer else None
     return Scrubber(
-        detectors=detectors,
-        exclude=exclude,
-        regions=regions,
+        detectors=_csv(args.detectors),
+        exclude=_csv(args.exclude),
+        regions=_csv(args.regions),
         min_feasibility=args.min_feasibility,
         validate=not args.no_validate,
         stable_tokens=getattr(args, "stable_tokens", False),
         token_format=getattr(args, "token_format", "{{{name}}}"),
-        prefer=prefer,
+        prefer=_csv(args.prefer),
     )
 
 
-def _cmd_scrub(args: argparse.Namespace) -> None:
+def _cmd_scrub(args: argparse.Namespace) -> int:
     scrubber = _build_scrubber(args)
     text = sys.stdin.read()
     if args.json:
         sys.stdout.write(json.dumps(scrubber.clean_json(json.loads(text))))
     else:
         sys.stdout.write(scrubber.clean(text))
+    return 0
 
 
-def _cmd_scan(args: argparse.Namespace) -> None:
+def _cmd_scan(args: argparse.Namespace) -> int:
     scrubber = _build_scrubber(args)
     text = sys.stdin.read()
     matches = scrubber.scan_json(json.loads(text)) if args.json else scrubber.scan(text)
@@ -52,9 +58,172 @@ def _cmd_scan(args: argparse.Namespace) -> None:
         for m in matches
     ]
     sys.stdout.write(json.dumps(output))
+    return 0
 
 
-def _add_common_args(parser: argparse.ArgumentParser) -> None:
+# --- transcript and restore ---------------------------------------------------------------
+
+
+def _err(message: str) -> None:
+    sys.stderr.write(f"piigex: {message}\n")
+    sys.stderr.flush()
+
+
+def _same_file(a: str | None, b: str | None) -> bool:
+    if not a or not b or a == "-" or b == "-":
+        return False
+    pa, pb = Path(a), Path(b)
+    with contextlib.suppress(OSError):
+        if pa.exists() and pb.exists():
+            return os.path.samefile(pa, pb)
+    return os.path.normcase(os.path.realpath(pa)) == os.path.normcase(os.path.realpath(pb))
+
+
+def _read_input(path: str) -> bytes:
+    if path == "-":
+        buf = getattr(sys.stdin, "buffer", None)
+        if buf is not None:
+            data: bytes = buf.read()
+            return data
+        return sys.stdin.read().encode("utf-8")
+    return Path(path).read_bytes()
+
+
+def _atomic_write(path: str, data: bytes, *, private: bool = False) -> None:
+    target = Path(path)
+    fd, tmp = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=target.parent)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        if not private:
+            mask = os.umask(0)
+            os.umask(mask)
+            os.chmod(tmp, 0o666 & ~mask)
+        os.replace(tmp, target)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
+
+
+def _emit(path: str | None, text: str, encoding: str) -> None:
+    data = text.encode(encoding)
+    if path and path != "-":
+        _atomic_write(path, data)
+        return
+    buf = getattr(sys.stdout, "buffer", None)
+    if buf is None:
+        sys.stdout.write(text)
+        return
+    sys.stdout.flush()
+    buf.write(data)
+    buf.flush()
+
+
+def _cmd_transcript(args: argparse.Namespace) -> int:
+    from piigex.transcript.redactor import TranscriptRedactor, dump_map
+    from piigex.transcript.segments import TranscriptFormatError
+
+    if args.map_path == "-":
+        _err("--map needs a file path, not '-'")
+        return 2
+    if _same_file(args.output, args.input):
+        _err("refusing to write the output over the input")
+        return 2
+    if _same_file(args.map_path, args.input):
+        _err("refusing to write the map over the input")
+        return 2
+    if _same_file(args.map_path, args.output):
+        _err("the map and the output must be different files")
+        return 2
+    redactor = TranscriptRedactor(
+        names=args.names,
+        self_identity=args.self_identity,
+        redact_remotes=args.redact_remotes,
+        detectors=_csv(args.detectors),
+        exclude=_csv(args.exclude),
+        regions=_csv(args.regions),
+        prefer=_csv(args.prefer),
+        secrets=not args.no_secrets,
+    )
+    try:
+        data = _read_input(args.input)
+    except OSError as exc:
+        _err(f"cannot read {args.input}: {exc.strerror or exc}")
+        return 2
+    filename = None if args.input == "-" else args.input
+    try:
+        result = redactor.redact_bytes(data, format=args.format, filename=filename)
+    except TranscriptFormatError as exc:
+        _err(f"{exc}; nothing written")
+        return 2
+    report: dict[str, Any] = result.report
+    if args.report:
+        sys.stderr.write(json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True) + "\n")
+    failures = report["audit"]["failures"]
+    if failures and not args.no_strict:
+        _err(
+            f"the leak audit found {failures} value(s) the redaction missed; nothing written "
+            "(run with --report for the kinds, or --no-strict to write anyway)"
+        )
+        return 1
+    try:
+        if args.map_path:
+            _atomic_write(args.map_path, dump_map(result.token_map).encode("utf-8"), private=True)
+        _emit(args.output, result.text, result.encoding)
+    except OSError as exc:
+        _err(f"cannot write: {exc.strerror or exc}")
+        return 2
+    if failures:
+        _err(f"warning: the leak audit found {failures} value(s) the redaction missed")
+    warnings = report["audit"]["warnings"]
+    if warnings and not args.report:
+        _err(f"audit: {warnings} warning(s), see --report")
+    if not args.map_path:
+        _err("no map written (use --map FILE); tokens in this output cannot be restored")
+    return 0
+
+
+def _cmd_restore(args: argparse.Namespace) -> int:
+    from piigex.transcript.redactor import decode_bytes, restore
+
+    if args.map_path == "-":
+        _err("--map needs a file path, not '-'")
+        return 2
+    if _same_file(args.output, args.input):
+        _err("refusing to write the output over the input")
+        return 2
+    if _same_file(args.output, args.map_path):
+        _err("refusing to write the output over the map")
+        return 2
+    try:
+        token_map = json.loads(Path(args.map_path).read_text(encoding="utf-8"))
+        data = _read_input(args.input)
+    except OSError as exc:
+        _err(f"cannot read: {exc.strerror or exc}")
+        return 2
+    except ValueError as exc:
+        _err(f"the map is not valid JSON: {exc}")
+        return 2
+    text, encoding = decode_bytes(data)
+    try:
+        restored = restore(text, token_map)
+    except ValueError as exc:
+        _err(str(exc))
+        return 2
+    try:
+        _emit(args.output, str(restored), encoding)
+    except OSError as exc:
+        _err(f"cannot write: {exc.strerror or exc}")
+        return 2
+    if restored.unknown:
+        _err(f"{restored.unknown} token(s) are not in the map and were left as they are")
+    return 0
+
+
+def _add_selection_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--regions", default=None, metavar="ES,IT,intl")
     parser.add_argument("--detectors", default=None, metavar="es_dni,intl_iban")
     parser.add_argument("--exclude", default=None, metavar="es_phone,it_phone")
@@ -64,6 +233,10 @@ def _add_common_args(parser: argparse.ArgumentParser) -> None:
         metavar="us,gb,us_npi",
         help="Break equal-length label ties in favour of these regions or detectors.",
     )
+
+
+def _add_common_args(parser: argparse.ArgumentParser) -> None:
+    _add_selection_args(parser)
     parser.add_argument(
         "--min-feasibility",
         default="medium",
@@ -78,7 +251,67 @@ def _add_common_args(parser: argparse.ArgumentParser) -> None:
     )
 
 
-def main() -> None:
+def _add_transcript_parser(sub: Any) -> None:
+    p = sub.add_parser(
+        "transcript",
+        help="Redact an AI chat transcript (text, markdown, JSON or JSONL).",
+        description="Redact names, accounts, hosts, IDs and secrets in a transcript. "
+        "Roles and structure stay as they are.",
+    )
+    p.add_argument("input", metavar="IN", help="Transcript file, or - for stdin.")
+    p.add_argument("-o", "--output", default=None, metavar="OUT", help="Default: stdout.")
+    p.add_argument(
+        "--map",
+        default=None,
+        dest="map_path",
+        metavar="MAP",
+        help="Write the token map here (contains the original values; keep it local).",
+    )
+    p.add_argument("--format", default="auto", choices=["auto", "text", "json", "jsonl"])
+    p.add_argument(
+        "--name",
+        action="append",
+        default=[],
+        dest="names",
+        metavar="FULL NAME",
+        help="A person to redact in every form. Repeat for more people.",
+    )
+    p.add_argument(
+        "--self",
+        action="store_true",
+        dest="self_identity",
+        help="Also redact this machine's git user name, OS account and host name.",
+    )
+    p.add_argument(
+        "--redact-remotes",
+        action="store_true",
+        dest="redact_remotes",
+        help="Redact every git remote owner, not only known identities.",
+    )
+    p.add_argument("--no-secrets", action="store_true", dest="no_secrets")
+    p.add_argument(
+        "--no-strict",
+        action="store_true",
+        dest="no_strict",
+        help="Write the output even when the leak audit reports failures.",
+    )
+    p.add_argument("--report", action="store_true", help="Print the report as JSON to stderr.")
+    _add_selection_args(p)
+    p.set_defaults(func=_cmd_transcript)
+
+
+def _add_restore_parser(sub: Any) -> None:
+    p = sub.add_parser(
+        "restore",
+        help="Replace transcript tokens with the original values from a map.",
+    )
+    p.add_argument("input", metavar="IN", help="Text with tokens, or - for stdin.")
+    p.add_argument("--map", required=True, dest="map_path", metavar="MAP")
+    p.add_argument("-o", "--output", default=None, metavar="OUT", help="Default: stdout.")
+    p.set_defaults(func=_cmd_restore)
+
+
+def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="piigex", description="Detect and redact PII.")
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -92,8 +325,13 @@ def main() -> None:
     _add_common_args(scan_p)
     scan_p.set_defaults(func=_cmd_scan)
 
-    args = parser.parse_args()
-    args.func(args)
+    _add_transcript_parser(sub)
+    _add_restore_parser(sub)
+
+    args = parser.parse_args(argv)
+    code = args.func(args)
+    if code:
+        raise SystemExit(code)
 
 
 if __name__ == "__main__":  # pragma: no cover
