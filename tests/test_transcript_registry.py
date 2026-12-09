@@ -452,7 +452,8 @@ def test_audit_counts_leaks_outside_tokens() -> None:
     reg = build(["my name is Marta Núñez", "/home/mnunez/x", "on DESKTOP-AB12CD3"])
     run = Run(reg)
     raw = "Marta at /home/mnunez/x on DESKTOP-AB12CD3, DNI 12345678Z"
-    assert reg.audit(raw) == 3
+    with pytest.raises(ValueError, match="Scrubber"):
+        reg.audit(raw)
     out = run(raw)
     assert reg.audit(raw) == 4
     assert reg.audit(out) == 0
@@ -461,7 +462,7 @@ def test_audit_counts_leaks_outside_tokens() -> None:
 
 def test_audit_without_scrubber() -> None:
     reg = build(["my name is Marta Núñez"])
-    assert reg.audit("Marta 12345678Z") == 1
+    assert reg.audit("Marta 12345678Z", scrubber=Scrubber(detectors=[])) == 1
     assert reg.audit("Marta 12345678Z", scrubber=Scrubber()) == 2
 
 
@@ -578,3 +579,191 @@ def test_redact_is_fast_on_adversarial_input() -> None:
     out = run(text)
     assert time.perf_counter() - start < 1.0
     assert "Marta" not in out
+
+
+# --- fix round 1 regressions -------------------------------------------------------------
+
+
+def test_prompt_with_linked_user_keeps_host_context() -> None:
+    line = "marta@lab:~/x$ ls"
+    reg = build([line], names=["Marta Núñez"], zone="machine")
+    run = Run(reg)
+    out = run(line)
+    assert out == "{{PERSON_1}}@{{HOST_1}}:~/x$ ls"
+    assert reg.audit(out) == 0
+    assert reg.audit("{{PERSON_1}}@lab:~/x$ ls") == 1
+
+
+def test_prompt_host_with_alias_keeps_user_context() -> None:
+    line = "bob@marta-pc:~/x$ ls"
+    reg = build([line], names=["Marta Núñez"], zone="machine")
+    run = Run(reg)
+    out = run(line)
+    assert out == "{{USER_1}}@{{PERSON_1}}-pc:~/x$ ls"
+    assert reg.audit(out) == 0
+    assert reg.audit("bob@{{PERSON_1}}-pc:~/x$ ls") == 0
+
+
+@pytest.mark.parametrize(
+    ("seed", "text"),
+    [
+        ("Jürgen Strauß", "JÜRGEN STRAUSS, Juergen Strauss, Jurgen, STRAUSS, Strauss"),
+        ("Łukasz Wąs", "Lukasz Was, LUKASZ, łukasz, WĄS"),
+        ("Søren Ødegård", "Soren Odegard, SØREN ØDEGÅRD, Ødegård, Odegard"),
+    ],
+)
+def test_folding_and_all_caps_variants(seed: str, text: str) -> None:
+    out = Run(build([], names=[seed]))(text)
+    assert set(re.split(r"[ ,]+", out)) == {"{{PERSON_1}}"}
+
+
+def test_nfd_forms_match() -> None:
+    run = Run(build([], names=["Marta Núñez"]))
+    assert run("Marta Nu\u0301n\u0303ez and /Users/x/Nu\u0301n\u0303ez_CV.pdf") == (
+        "{{PERSON_1}} and /Users/x/{{PERSON_1}}_CV.pdf"
+    )
+
+
+def test_escaped_and_percent_encoded_person_aliases() -> None:
+    run = Run(build([], names=["Marta Núñez"]))
+    text = (
+        "Marta N\\u00fa\\u00f1ez | N\\u00FA\\u00F1ez | Marta%20N%C3%BA%C3%B1ez"
+        " | Marta+N%C3%BA%C3%B1ez | Marta_N%C3%BA%C3%B1ez.pdf"
+    )
+    assert run(text) == (
+        "{{PERSON_1}} | {{PERSON_1}} | {{PERSON_1}} | {{PERSON_1}} | {{PERSON_1}}.pdf"
+    )
+
+
+def test_escaped_forms_of_non_ascii_account() -> None:
+    reg = build([r"C:\Users\núñez99\x"], zone="machine")
+    run = Run(reg)
+    assert run("n\\u00fa\\u00f1ez99 and n%C3%BA%C3%B1ez99 and núñez99") == (
+        "{{USER_1}} and {{USER_1}} and {{USER_1}}"
+    )
+
+
+def test_dotted_account_in_encoded_project_path() -> None:
+    reg = build([r"C:\Users\m.qzlee\x", "C--Users-m-qzlee-repo"], zone="machine")
+    assert [a.value for a in reg.accounts] == ["m.qzlee"]
+    run = Run(reg)
+    assert run("C--Users-m-qzlee-repo") == "C--Users-{{USER_1}}-repo"
+    assert run(r"C:\Users\m.qzlee\x") == r"C:\Users\{{USER_1}}\x"
+
+
+def test_encoded_path_before_windows_path_registers_once() -> None:
+    reg = build(["C--Users-m-qzlee-repo", r"C:\Users\m.qzlee\x"], zone="machine")
+    assert [a.value for a in reg.accounts] == ["m.qzlee"]
+
+
+@pytest.mark.parametrize(
+    "word",
+    [
+        "Errors",
+        "Warnings",
+        "Results",
+        "Examples",
+        "Owner",
+        "Priority",
+        "Severity",
+        "Findings",
+        "Verdict",
+        "Reviewer",
+        "Background",
+        "Conclusion",
+        "Coverage",
+        "Phase",
+        "Stage",
+        "Timeline",
+        "Rationale",
+        "Skipped",
+        "Regards",
+        "Details",
+        "Fixes",
+        "Issues",
+        "Decisions",
+        "Updates",
+        "Tasks",
+        "Done",
+        "Next",
+        "Model",
+        "Resumen",
+        "Erreurs",
+        "Fehler",
+        "Riepilogo",
+        "Resumo",
+        "Samenvatting",
+    ],
+)
+def test_section_labels_register_nothing(word: str) -> None:
+    text = f"{word}: a\nScope: b\n{word}: c\nScope: d\nsome {word.lower()} here"
+    reg = Registry.build([seg(text)])
+    assert reg.persons == []
+    assert Run(reg)(text) == text
+
+
+def test_single_word_lexicon_like_person_never_matches_lowercase() -> None:
+    run = Run(build([], names=["Builds"]))
+    assert run("Builds and builds") == "{{PERSON_1}} and builds"
+
+
+def test_windows_profile_with_domain_suffix() -> None:
+    reg = build([r"C:\Users\qzlee.CORP\x"], zone="machine")
+    assert [a.value for a in reg.accounts] == ["qzlee"]
+    run = Run(reg)
+    assert run(r"C:\Users\qzlee.CORP\x corp\qzlee CORP\\qzlee") == (
+        r"C:\Users\{{USER_1}}\x corp\{{USER_1}} CORP\\{{USER_1}}"
+    )
+
+
+def test_domain_context_for_short_known_account() -> None:
+    reg = build([r"C:\Users\qz.CORP\x"], zone="machine")
+    run = Run(reg)
+    assert run(r"corp\qz and CORP\\qz and qz") == r"corp\{{USER_1}} and CORP\\{{USER_1}} and qz"
+    assert build([r"see corp\qzlee"], zone="machine").accounts == []
+
+
+def test_windows_profile_with_space() -> None:
+    reg = build([r"C:\Users\Qz Leeman\x"], zone="machine")
+    assert [a.value for a in reg.accounts] == ["Qz Leeman"]
+    run = Run(reg)
+    assert run(r"C:\Users\Qz Leeman\x and Qz Leeman") == r"C:\Users\{{USER_1}}\x and {{USER_1}}"
+    assert [a.value for a in build([r"C:\Users\qz and more"], zone="machine").accounts] == ["qz"]
+
+
+def test_macos_data_volume_path() -> None:
+    reg = build(["/System/Volumes/Data/Users/qz/x"], zone="machine")
+    assert Run(reg)("/System/Volumes/Data/Users/qz/x") == (
+        "/System/Volumes/Data/Users/{{USER_1}}/x"
+    )
+
+
+# --- structural values -------------------------------------------------------------------
+
+
+def test_structural_value_replaced_only_on_exact_match() -> None:
+    reg = build(["/home/mnunez/x", "on DESKTOP-AB12CD3", "/home/kpark9/y"], names=["Ana Ruiz"])
+    run = Run(reg)
+
+    def structural(value: str) -> str:
+        return reg.redact(value, run.tm, run.scrubber, run.values, structural=True)
+
+    assert structural("kpark9") == "{{USER_1}}"
+    assert structural("KPARK9") == "{{USER_1}}"
+    assert structural("Ana Ruiz") == "{{PERSON_1}}"
+    assert structural("ana") == "{{PERSON_1}}"
+    assert structural("desktop-ab12cd3") == "{{HOST_1}}"
+    assert structural("mnunez") == "{{USER_2}}"
+    for value in ("assistant", "tool_use", "kpark9 x", "", "{{USER_1}}"):
+        assert structural(value) == value
+    assert reg.audit("KPARK9", structural=True) == 1
+    assert reg.audit("text", structural=True) == 0
+    assert reg.audit("{{USER_1}}", structural=True) == 0
+
+
+def test_structural_value_linked_account_is_person() -> None:
+    reg = build(["/home/mnunez/x"], names=["Marta Núñez"])
+    run = Run(reg)
+    assert reg.redact("mnunez", run.tm, run.scrubber, run.values, structural=True) == (
+        "{{PERSON_1}}"
+    )
