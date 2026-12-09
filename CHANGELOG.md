@@ -346,6 +346,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   installed package metadata, and a test checks it against `pyproject.toml`.
 - The README said `regions=[...]` could turn on opt-in detectors. It cannot; only
   `detectors=[...]` does, and the README now says so.
+- Transcript redaction missed some names, accounts and hosts. It now registers
+  strong introductions whose first name is a weekday, month or nationality
+  (`me llamo Domingo Gil`), weak introductions with such a middle name
+  (`I'm Ana Abril Gil`), and greetings, signatures and titles whose surname is a
+  common word (`Hi Jo Park,`, where `Park` only matches capitalized). It ends an
+  introduction at `Can` or `Will` after two name words, captures `ssh` and `scp`
+  targets, indented prompts, octal `\033` and `\007` escapes and more window
+  title forms, and cuts a Windows profile at `<DIR>`, `(` or a folder name such
+  as `Desktop`.
 
 ## [0.2.0] - 2026-05-18
 
