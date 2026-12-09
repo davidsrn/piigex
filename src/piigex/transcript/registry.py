@@ -1,0 +1,624 @@
+from __future__ import annotations
+
+import bisect
+import re
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, field
+from typing import Any, Literal
+
+from piigex.core import Scrubber
+from piigex.detectors import get_registry
+from piigex.detectors.base import Detector
+from piigex.tokens import TokenMap
+from piigex.transcript import capture
+from piigex.transcript import lexicon as lx
+from piigex.transcript.capture import (
+    AccountCandidate,
+    Captures,
+    ContextHit,
+    HostCandidate,
+    NameCandidate,
+    Order,
+    Strength,
+)
+from piigex.transcript.segments import Segment
+
+MAP_WARNING = "Contains the original values. Keep it local."
+TOKEN_RE = re.compile(r"\{\{[A-Z][A-Z0-9_]*_\d+\}\}")
+REGISTRY_KINDS = {"person": "PERSON", "user": "USER", "host": "HOST"}
+
+_WS = re.compile(r"[ \t ]+")
+_STRENGTH_RANK: dict[str, int] = {"seed": 0, "strong": 1, "weak": 1, "confirm": 2}
+
+
+def _norm(text: str) -> str:
+    return lx.key(_WS.sub(" ", text))
+
+
+def _sepless(text: str) -> str:
+    return re.sub(r"[\s._-]", "", lx.key(text))
+
+
+@dataclass(frozen=True)
+class ValueEntry:
+    kind: str
+    value: str
+    aliases: tuple[str, ...] = ()
+
+
+class ValueStore:
+    def __init__(self) -> None:
+        self._entries: dict[str, ValueEntry] = {}
+
+    def record(self, token: str, kind: str, value: str, aliases: Sequence[str] = ()) -> None:
+        if token not in self._entries:
+            self._entries[token] = ValueEntry(kind, value, tuple(aliases))
+
+    def get(self, token: str) -> ValueEntry | None:
+        return self._entries.get(token)
+
+    def __contains__(self, token: object) -> bool:
+        return token in self._entries
+
+    def __len__(self) -> int:
+        return len(self._entries)
+
+    def items(self) -> list[tuple[str, ValueEntry]]:
+        return sorted(self._entries.items())
+
+    def to_map(self) -> dict[str, Any]:
+        tokens: dict[str, dict[str, Any]] = {}
+        for tok, entry in self.items():
+            item: dict[str, Any] = {"kind": entry.kind, "value": entry.value}
+            if entry.kind == "person":
+                item["aliases"] = list(entry.aliases)
+            tokens[tok] = item
+        return {"piigex_map": 1, "warning": MAP_WARNING, "tokens": tokens}
+
+
+@dataclass
+class Person:
+    index: int
+    name: str
+    tokens: tuple[str, ...]
+    words: tuple[str, ...]
+    seed: bool
+    aliases: tuple[str, ...] = ()
+
+    @property
+    def key(self) -> str:
+        return lx.key(self.name)
+
+    def handles(self) -> set[str]:
+        first = lx.key(self.words[0])
+        last = lx.key(self.words[-1])
+        out = {first, last}
+        if len(self.words) >= 2:
+            out |= {first + last, first[:1] + last}
+            out |= {first + sep + last for sep in "._-"}
+        return out
+
+
+@dataclass
+class Account:
+    index: int
+    value: str
+    person: int | None = None
+    spread: bool = False
+
+    @property
+    def key(self) -> str:
+        return self.value.casefold()
+
+
+@dataclass
+class Host:
+    index: int
+    value: str
+    always_spread: bool
+    spread: bool = False
+    same_as: Host | None = None
+
+    @property
+    def key(self) -> str:
+        return self.value.casefold()
+
+    @property
+    def canonical(self) -> Host:
+        return self.same_as if self.same_as is not None else self
+
+
+_Kind = Literal["person", "user", "host"]
+
+
+@dataclass
+class _Hit:
+    start: int
+    end: int
+    kind: _Kind
+    persons: tuple[int, ...] = ()
+    account: Account | None = None
+    host: Host | None = None
+
+
+@dataclass
+class _Candidates:
+    names: list[NameCandidate] = field(default_factory=list)
+    accounts: list[AccountCandidate] = field(default_factory=list)
+    hosts: list[HostCandidate] = field(default_factory=list)
+
+
+def _seed_candidate(name: str, order: Order) -> NameCandidate | None:
+    toks = tuple(name.split())
+    if not toks:
+        return None
+    words = tuple(t for t in toks if t not in lx.PARTICLES) or toks
+    return NameCandidate(toks, words, "seed", order, "seed")
+
+
+def _alternation(variants: dict[str, bool]) -> re.Pattern[str] | None:
+    if not variants:
+        return None
+    parts: list[str] = []
+    firsts: set[str] = set()
+    for alias in sorted(variants, key=lambda a: (-len(a), a)):
+        body = _WS.sub(" ", alias)
+        esc = "[ \\t\\u00a0]{1,3}".join(re.escape(p) for p in body.split(" "))
+        insensitive = variants[alias]
+        parts.append(f"(?i:{esc})" if insensitive else esc)
+        c = body[0]
+        firsts.add(c)
+        if insensitive:
+            firsts |= {c.lower(), c.upper(), c.casefold()}
+    cls = "".join(re.escape(c) for c in sorted(firsts))
+    return re.compile(r"(?<![^\W_])(?=[" + cls + r"])(?:" + "|".join(parts) + r")(?![^\W_])")
+
+
+class Registry:
+    def __init__(self) -> None:
+        self.persons: list[Person] = []
+        self.accounts: list[Account] = []
+        self.hosts: list[Host] = []
+        self.notes: list[str] = []
+        self._accounts_by_key: dict[str, Account] = {}
+        self._hosts_by_key: dict[str, Host] = {}
+        self._alias_index: dict[str, tuple[int, ...]] = {}
+        self._alias_re: re.Pattern[str] | None = None
+        self._spread_index: dict[str, Account | Host] = {}
+        self._spread_re: re.Pattern[str] | None = None
+        self._recency: dict[int, int] = {}
+        self._clock = 0
+        self._scrubber: Scrubber | None = None
+        self._dets: dict[str, Detector] | None = None
+
+    # --- pass 1 ---------------------------------------------------------------------------
+
+    @classmethod
+    def build(
+        cls,
+        segments: Sequence[Segment],
+        *,
+        names: Iterable[str] = (),
+        self_identity: bool = False,
+        redact_remotes: bool = False,
+    ) -> Registry:
+        reg = cls()
+        cand = _Candidates()
+        for i, name in enumerate(names):
+            seed = _seed_candidate(name, (0, i, 0))
+            if seed is not None:
+                cand.names.append(seed)
+        if self_identity:
+            reg._add_self(cand)
+        caps = capture.capture(segments)
+        cand.names.extend(caps.names)
+        cand.accounts.extend(caps.accounts)
+        cand.hosts.extend(caps.hosts)
+        for host in cand.hosts:
+            n = capture.mac_host_person(host.value)
+            if n is not None:
+                toks = (n,)
+                if capture.acceptable(toks, lexicon=True):
+                    cand.names.append(NameCandidate(toks, toks, "weak", host.order, "mac_host"))
+        cand.names.extend(reg._confirm_mailboxes(caps, cand.names))
+        reg._merge(cand.names)
+        for acc in sorted(cand.accounts, key=lambda a: a.order):
+            reg._add_account(acc.value)
+        for host in sorted(cand.hosts, key=lambda h: h.order):
+            reg._add_host(host.value, host.always_spread)
+        reg._alias_suffix_hosts()
+        reg._add_remotes(caps.remotes, redact_remotes)
+        reg._link_accounts()
+        reg._compile()
+        return reg
+
+    def _add_self(self, cand: _Candidates) -> None:
+        ident = capture.read_self_identity()
+        self.notes.extend(ident.notes)
+        if ident.git_name:
+            seed = _seed_candidate(ident.git_name, (1, 0, 0))
+            if seed is not None:
+                cand.names.append(seed)
+        if ident.account:
+            if lx.is_excluded_account(ident.account):
+                self.notes.append("self: OS account name is a generic account, skipped")
+            else:
+                cand.accounts.append(AccountCandidate(ident.account, (1, 0, 1), "self"))
+        if ident.host:
+            cand.hosts.append(
+                HostCandidate(
+                    ident.host,
+                    (1, 0, 2),
+                    bool(capture.WINDOWS_HOST.fullmatch(ident.host))
+                    or bool(capture.SUFFIX_HOST.fullmatch(ident.host)),
+                    "self",
+                )
+            )
+
+    def _confirm_mailboxes(
+        self, caps: Captures, names: Sequence[NameCandidate]
+    ) -> list[NameCandidate]:
+        known = {lx.key(w) for c in names for w in c.words}
+        out: list[NameCandidate] = []
+        for mb in caps.mailboxes:
+            if lx.is_mailbox_stop(mb.first) or lx.is_mailbox_stop(mb.last):
+                continue
+            first, last = mb.first.capitalize(), mb.last.capitalize()
+            words = (first, last)
+            if not capture.acceptable(words, lexicon=True):
+                continue
+            keys = {lx.key(first), lx.key(last)}
+            if keys & caps.capitalized or keys & known:
+                out.append(NameCandidate(words, words, "confirm", mb.order, "mailbox"))
+        return out
+
+    def _merge(self, names: Sequence[NameCandidate]) -> None:
+        groups: dict[str, list[NameCandidate]] = {}
+        for c in sorted(names, key=lambda c: c.order):
+            groups.setdefault(_norm(c.name), []).append(c)
+        multi = [g for g in groups.values() if len(g[0].words) >= 2]
+        single = [g for g in groups.values() if len(g[0].words) < 2]
+        for group in multi:
+            best = min(group, key=lambda c: (_STRENGTH_RANK[c.strength], c.order))
+            seed = any(c.strength == "seed" for c in group)
+            self.persons.append(Person(len(self.persons), best.name, best.tokens, best.words, seed))
+        for group in single:
+            word = lx.key(group[0].words[0])
+            seed = any(c.strength == "seed" for c in group)
+            matches = [
+                p
+                for p in self.persons
+                if len(p.words) >= 2 and word in (lx.key(p.words[0]), lx.key(p.words[-1]))
+            ]
+            if len(matches) == 1:
+                matches[0].seed = matches[0].seed or seed
+                continue
+            if len(matches) > 1:
+                continue
+            best = min(group, key=lambda c: (_STRENGTH_RANK[c.strength], c.order))
+            self.persons.append(Person(len(self.persons), best.name, best.tokens, best.words, seed))
+
+    def _add_account(self, value: str) -> Account | None:
+        if not value or lx.is_excluded_account(value):
+            return None
+        existing = self._accounts_by_key.get(value.casefold())
+        if existing is not None:
+            return existing
+        acc = Account(len(self.accounts), value)
+        self.accounts.append(acc)
+        self._accounts_by_key[acc.key] = acc
+        return acc
+
+    def _add_host(self, value: str, always: bool) -> None:
+        if not value or lx.is_excluded_host(value) or lx.is_excluded_host(value.split(".")[0]):
+            return
+        existing = self._hosts_by_key.get(value.casefold())
+        if existing is not None:
+            existing.always_spread = existing.always_spread or always
+            return
+        host = Host(len(self.hosts), value, always)
+        self.hosts.append(host)
+        self._hosts_by_key[host.key] = host
+
+    def _alias_suffix_hosts(self) -> None:
+        for host in list(self.hosts):
+            label = host.value.split(".", 1)[0].casefold()
+            if "." not in host.value or label == host.key:
+                continue
+            target = self._hosts_by_key.get(label)
+            if target is not None and target is not host and target.same_as is None:
+                host.same_as = target
+
+    def _add_remotes(self, remotes: Sequence[AccountCandidate], redact_all: bool) -> None:
+        known: dict[str, Account | None] = {_sepless(a.value): a for a in self.accounts}
+        for p in self.persons:
+            for h in p.handles():
+                known.setdefault(_sepless(h), None)
+        for rem in sorted(remotes, key=lambda r: r.order):
+            k = _sepless(rem.value)
+            if lx.is_excluded_account(rem.value) or not k:
+                continue
+            if k in known:
+                target = known[k]
+                if target is not None:
+                    self._accounts_by_key.setdefault(rem.value.casefold(), target)
+                    continue
+            elif not redact_all:
+                continue
+            acc = self._add_account(rem.value)
+            if acc is not None:
+                known[k] = acc
+
+    def _link_accounts(self) -> None:
+        handles = [(p.index, p.handles()) for p in self.persons]
+        for acc in self.accounts:
+            k = lx.key(acc.value)
+            owners = [pid for pid, hs in handles if k in hs]
+            if len(owners) == 1:
+                acc.person = owners[0]
+            acc.spread = len(acc.value) >= 4 and not lx.is_common(acc.value)
+        for host in self.hosts:
+            host.spread = host.always_spread or (
+                len(host.value) >= 4 and not lx.is_common(host.value)
+            )
+
+    # --- aliases --------------------------------------------------------------------------
+
+    @staticmethod
+    def _word_variants(word: str, seed: bool, out: dict[str, bool]) -> bool:
+        if " " in word:
+            for v in (word, lx.fold(word)):
+                out[v] = True
+            return True
+        if len(word) < 2:
+            return False
+        if lx.is_common(word):
+            if not seed:
+                return False
+            cap = word[:1].upper() + word[1:]
+            for v in (cap, lx.fold(cap)):
+                out.setdefault(v, False)
+            return True
+        if len(word) >= 3:
+            for v in (word, lx.fold(word)):
+                out[v] = True
+            return True
+        for v in (word, lx.fold(word), word.upper(), lx.fold(word).upper()):
+            out.setdefault(v, False)
+        return True
+
+    def _person_aliases(self, p: Person) -> tuple[dict[str, bool], list[str]]:
+        variants: dict[str, bool] = {}
+        base: list[str] = []
+        toks = p.tokens
+        if len(p.words) >= 2:
+            full = " ".join(toks)
+            for v in (full, lx.fold(full)):
+                variants[v] = True
+                for sep in ("_", "-", ".", ""):
+                    variants[sep.join(v.split(" "))] = True
+            first = p.words[0]
+            last_at = len(toks) - 1
+            while last_at > 0 and toks[last_at - 1] in lx.PARTICLES:
+                last_at -= 1
+            last = " ".join(toks[last_at:])
+            for w in (first, last):
+                if w not in base and self._word_variants(w, p.seed, variants):
+                    base.append(w)
+        else:
+            word = p.words[0]
+            if lx.is_common(word) and not p.seed:
+                self._word_variants(word, True, variants)
+            else:
+                self._word_variants(word, p.seed, variants)
+        return variants, base
+
+    def _compile(self) -> None:
+        person_variants: dict[str, bool] = {}
+        index: dict[str, set[int]] = {}
+        for p in self.persons:
+            variants, base = self._person_aliases(p)
+            p.aliases = tuple(base)
+            for v, insensitive in variants.items():
+                person_variants[v] = person_variants.get(v, False) or insensitive
+                index.setdefault(_norm(v), set()).add(p.index)
+        for acc in self.accounts:
+            if acc.person is not None and acc.spread:
+                person_variants[acc.value] = True
+                index.setdefault(_norm(acc.value), set()).add(acc.person)
+        self._alias_index = {k: tuple(sorted(v)) for k, v in index.items()}
+        self._alias_re = _alternation(person_variants)
+        spread: dict[str, bool] = {}
+        for acc in self.accounts:
+            if acc.person is None and acc.spread:
+                spread[acc.value] = True
+                self._spread_index.setdefault(_norm(acc.value), acc)
+        for host in self.hosts:
+            if host.spread:
+                spread[host.value] = True
+                self._spread_index.setdefault(_norm(host.value), host)
+        self._spread_re = _alternation(spread)
+
+    @property
+    def patterns(self) -> tuple[re.Pattern[str], ...]:
+        return tuple(p for p in (self._alias_re, self._spread_re) if p is not None)
+
+    # --- pass 2 ---------------------------------------------------------------------------
+
+    def _person_hits(self, sub: str, base: int, contexts: list[ContextHit]) -> list[_Hit]:
+        hits: list[_Hit] = []
+        for ctx in contexts:
+            if ctx.kind == "host":
+                continue
+            acc = self._accounts_by_key.get(ctx.value.casefold())
+            if acc is not None and acc.person is not None:
+                hits.append(_Hit(base + ctx.start, base + ctx.end, "person", (acc.person,)))
+        if self._alias_re is not None:
+            for m in self._alias_re.finditer(sub):
+                pids = self._alias_index.get(_norm(m.group()))
+                if pids:
+                    hits.append(_Hit(base + m.start(), base + m.end(), "person", pids))
+        return _non_overlapping(hits)
+
+    def _other_hits(self, sub: str, base: int, contexts: list[ContextHit]) -> list[_Hit]:
+        hits: list[_Hit] = []
+        for ctx in contexts:
+            if ctx.kind == "host":
+                host = self._hosts_by_key.get(ctx.value.casefold())
+                if host is not None:
+                    hits.append(_Hit(base + ctx.start, base + ctx.end, "host", host=host))
+                continue
+            acc = self._accounts_by_key.get(ctx.value.casefold())
+            if acc is not None and acc.person is None:
+                hits.append(_Hit(base + ctx.start, base + ctx.end, "user", account=acc))
+        if self._spread_re is not None:
+            for m in self._spread_re.finditer(sub):
+                item = self._spread_index.get(_norm(m.group()))
+                if isinstance(item, Account):
+                    hits.append(_Hit(base + m.start(), base + m.end(), "user", account=item))
+                elif isinstance(item, Host):
+                    hits.append(_Hit(base + m.start(), base + m.end(), "host", host=item))
+        return _non_overlapping(hits)
+
+    def _registry_hits(self, text: str, occupied: list[tuple[int, int]]) -> list[_Hit]:
+        found: list[_Hit] = []
+        work = _gaps(occupied, len(text))
+        while work:
+            gs, ge = work.pop()
+            sub = text[gs:ge]
+            contexts = list(capture.iter_contexts(sub))
+            hits = self._person_hits(sub, gs, contexts) or self._other_hits(sub, gs, contexts)
+            if hits:
+                found.extend(hits)
+                work.extend(_gaps([(h.start, h.end) for h in hits], ge, gs))
+        return found
+
+    def _resolve(self, pids: tuple[int, ...]) -> int:
+        if len(pids) == 1:
+            return pids[0]
+        seen = [(self._recency[p], p) for p in pids if p in self._recency]
+        if seen:
+            return max(seen)[1]
+        return min(pids)
+
+    def redact(self, text: str, token_map: TokenMap, scrubber: Scrubber, values: ValueStore) -> str:
+        self._scrubber = scrubber
+        if not text:
+            return text
+        existing = [m.span() for m in TOKEN_RE.finditer(text)]
+        if self._dets is None:
+            self._dets = get_registry()
+        dets = self._dets
+        spans: list[tuple[int, int, str]] = []
+        for m in scrubber.scan(text):
+            if not m.valid or _overlaps(m.start, m.end, existing):
+                continue
+            det = dets.get(m.name)
+            normalized = det.normalize(m.value) if det is not None else m.value
+            tok = "{{" + f"{m.token}_{token_map.get(m.name, normalized)}" + "}}"
+            values.record(tok, m.name, m.value)
+            spans.append((m.start, m.end, tok))
+        occupied = sorted(existing + [(s, e) for s, e, _ in spans])
+        hits = sorted(self._registry_hits(text, occupied), key=lambda h: h.start)
+        for h in hits:
+            spans.append((h.start, h.end, self._token_for(h, text, token_map, values)))
+        spans.sort()
+        parts: list[str] = []
+        pos = 0
+        for s, e, tok in spans:
+            parts.append(text[pos:s])
+            parts.append(tok)
+            pos = e
+        parts.append(text[pos:])
+        return "".join(parts)
+
+    def _token_for(self, h: _Hit, text: str, token_map: TokenMap, values: ValueStore) -> str:
+        raw = text[h.start : h.end]
+        if h.kind == "person":
+            pid = self._resolve(h.persons)
+            if len(h.persons) == 1:
+                self._clock += 1
+                self._recency[pid] = self._clock
+            p = self.persons[pid]
+            tok = "{{PERSON_" + str(token_map.get("person", p.key)) + "}}"
+            values.record(tok, "person", p.name, p.aliases)
+            return tok
+        if h.kind == "user" and h.account is not None:
+            tok = "{{USER_" + str(token_map.get("user", h.account.key)) + "}}"
+            values.record(tok, "user", raw)
+            return tok
+        assert h.host is not None
+        tok = "{{HOST_" + str(token_map.get("host", h.host.canonical.key)) + "}}"
+        values.record(tok, "host", raw)
+        return tok
+
+    # --- audit ----------------------------------------------------------------------------
+
+    def audit(self, text: str, scrubber: Scrubber | None = None) -> int:
+        tokens = [m.span() for m in TOKEN_RE.finditer(text)]
+        spans: list[tuple[int, int]] = []
+        sc = scrubber or self._scrubber
+        if sc is not None:
+            for m in sc.scan(text):
+                if m.valid and not _overlaps(m.start, m.end, tokens):
+                    spans.append((m.start, m.end))
+        for gs, ge in _gaps(tokens, len(text)):
+            sub = text[gs:ge]
+            contexts = list(capture.iter_contexts(sub))
+            for h in self._person_hits(sub, gs, contexts) + self._other_hits(sub, gs, contexts):
+                spans.append((h.start, h.end))
+        count = 0
+        last_end = -1
+        for s, e in sorted(spans):
+            if s >= last_end:
+                count += 1
+                last_end = e
+        return count
+
+
+def _overlaps(start: int, end: int, spans: Sequence[tuple[int, int]]) -> bool:
+    return any(s < end and start < e for s, e in spans)
+
+
+def _gaps(occupied: Sequence[tuple[int, int]], n: int, start: int = 0) -> list[tuple[int, int]]:
+    out: list[tuple[int, int]] = []
+    pos = start
+    for s, e in sorted(occupied):
+        if s > pos:
+            out.append((pos, s))
+        pos = max(pos, e)
+    if pos < n:
+        out.append((pos, n))
+    return out
+
+
+def _non_overlapping(hits: list[_Hit]) -> list[_Hit]:
+    starts: list[int] = []
+    ends: list[int] = []
+    out: list[_Hit] = []
+    for h in hits:
+        if h.end <= h.start:
+            continue
+        i = bisect.bisect_right(starts, h.start)
+        if i > 0 and ends[i - 1] > h.start:
+            continue
+        if i < len(starts) and starts[i] < h.end:
+            continue
+        starts.insert(i, h.start)
+        ends.insert(i, h.end)
+        out.append(h)
+    return out
+
+
+__all__ = [
+    "MAP_WARNING",
+    "REGISTRY_KINDS",
+    "TOKEN_RE",
+    "Account",
+    "Host",
+    "Person",
+    "Registry",
+    "Strength",
+    "ValueEntry",
+    "ValueStore",
+]

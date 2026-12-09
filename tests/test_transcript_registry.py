@@ -1,0 +1,580 @@
+from __future__ import annotations
+
+import json
+import re
+import time
+from collections.abc import Sequence
+from pathlib import Path
+
+import pytest
+
+from piigex.core import Scrubber
+from piigex.detectors import get_registry
+from piigex.tokens import TokenMap
+from piigex.transcript import capture
+from piigex.transcript.capture import SelfIdentity
+from piigex.transcript.registry import (
+    MAP_WARNING,
+    REGISTRY_KINDS,
+    TOKEN_RE,
+    Registry,
+    ValueStore,
+)
+from piigex.transcript.segments import Segment, Zone
+
+# All names, accounts and hosts below are fictional.
+
+FIXTURE = Path(__file__).parent / "fixtures" / "transcript_no_people.txt"
+
+
+def seg(
+    text: str, index: int = 0, zone: Zone = "conversation", key_path: tuple[str | int, ...] = ()
+) -> Segment:
+    return Segment(index, text, zone, key_path, False, False)
+
+
+def segs(*texts: str, zone: Zone = "conversation") -> list[Segment]:
+    return [seg(t, i, zone) for i, t in enumerate(texts)]
+
+
+def plain_segments(text: str) -> list[Segment]:
+    out: list[Segment] = []
+    buf: list[str] = []
+    fenced = False
+    for line in text.split("\n"):
+        if line.startswith("```"):
+            if fenced:
+                buf.append(line)
+                out.append(seg("\n".join(buf), len(out), "machine"))
+                buf = []
+                fenced = False
+                continue
+            if buf:
+                out.append(seg("\n".join(buf), len(out), "conversation"))
+            buf = [line]
+            fenced = True
+            continue
+        buf.append(line)
+    if buf:
+        out.append(seg("\n".join(buf), len(out), "machine" if fenced else "conversation"))
+    return out
+
+
+class Run:
+    def __init__(self, reg: Registry, scrubber: Scrubber | None = None) -> None:
+        self.reg = reg
+        self.tm = TokenMap()
+        self.values = ValueStore()
+        self.scrubber = scrubber or Scrubber(stable_tokens=True)
+
+    def __call__(self, text: str) -> str:
+        return self.reg.redact(text, self.tm, self.scrubber, self.values)
+
+
+def build(texts: Sequence[str] = (), *, zone: Zone = "conversation", **kwargs: object) -> Registry:
+    return Registry.build(segs(*texts, zone=zone), **kwargs)  # type: ignore[arg-type]
+
+
+def person_names(reg: Registry) -> list[str]:
+    return [p.name for p in reg.persons]
+
+
+# --- merging -----------------------------------------------------------------------------
+
+
+def test_single_word_attaches_to_unique_multi_word_person() -> None:
+    reg = build(["Hi Ana,", "my name is Ana Ruiz"])
+    assert person_names(reg) == ["Ana Ruiz"]
+
+
+def test_single_word_shared_by_two_persons_stays_shared() -> None:
+    reg = build(["Hi Ana,"], names=["Ana Ruiz", "Ana Gil"])
+    assert person_names(reg) == ["Ana Ruiz", "Ana Gil"]
+
+
+def test_single_word_without_match_becomes_person() -> None:
+    reg = build(["Hi Bob,", "my name is Ana Ruiz"])
+    assert person_names(reg) == ["Ana Ruiz", "Bob"]
+
+
+def test_grouping_is_accent_and_case_folded_and_seed_wins() -> None:
+    reg = build(["my name is Marta Nunez", "Dear Marta Núñez,"], names=["Marta Núñez"])
+    assert person_names(reg) == ["Marta Núñez"]
+    assert reg.persons[0].seed
+
+
+def test_canonical_prefers_strong_over_confirm() -> None:
+    reg = build(["mail marta.nunez@example.com", "later: my name is Marta Núñez"])
+    assert person_names(reg) == ["Marta Núñez"]
+
+
+def test_registration_order_seeds_then_self_then_document(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        capture, "read_self_identity", lambda: SelfIdentity("Jo Park", None, None, ())
+    )
+    reg = build(["my name is Ana Gil"], names=["Bob Lane"], self_identity=True)
+    assert person_names(reg) == ["Bob Lane", "Jo Park", "Ana Gil"]
+
+
+# --- propagation -------------------------------------------------------------------------
+
+
+def test_propagation_forms() -> None:
+    reg = build(["my name is Marta Núñez"])
+    run = Run(reg)
+    out = run(
+        "Marta Núñez, Marta, Núñez, marta, Marta's, Nunez, MARTA NÚÑEZ, NUNEZ, "
+        "Marta_Nunez_CV.pdf, marta.nunez, MartaNunez, marta-núñez, Marta  Núñez"
+    )
+    assert re.sub(r"\{\{PERSON_1\}\}", "P", out) == (
+        "P, P, P, P, P's, P, P, P, P_CV.pdf, P, P, P, P"
+    )
+
+
+def test_boundaries_are_letters_and_digits_only() -> None:
+    run = Run(build(["my name is Marta Núñez"]))
+    assert run("Martaxyz Marta2 xMarta Marta_CV") == "Martaxyz Marta2 xMarta {{PERSON_1}}_CV"
+
+
+def test_lexicon_first_name_not_spread_unless_seeded() -> None:
+    run = Run(build(["my name is Grace Núñez"]))
+    assert run("Grace said grace, Núñez agreed") == "Grace said grace, {{PERSON_1}} agreed"
+    seeded = Run(build([], names=["Grace Núñez"]))
+    assert seeded("Grace said grace") == "{{PERSON_1}} said grace"
+
+
+def test_two_letter_alias_is_case_sensitive() -> None:
+    run = Run(build([], names=["Jo Park"]))
+    assert run("Jo and JO and jo; Park and park") == (
+        "{{PERSON_1}} and {{PERSON_1}} and jo; {{PERSON_1}} and park"
+    )
+
+
+def test_single_word_lexicon_person_is_capitalized_only() -> None:
+    run = Run(build(["my name is Mark"]))
+    assert run("Mark will mark it") == "{{PERSON_1}} will mark it"
+
+
+def test_particle_last_name_group() -> None:
+    reg = build([], names=["Juan de la Cruz"])
+    assert reg.persons[0].aliases == ("Juan", "de la Cruz")
+    assert Run(reg)("ask de la Cruz or Juan") == "ask {{PERSON_1}} or {{PERSON_1}}"
+
+
+def test_ambiguous_first_name_uses_recency() -> None:
+    run = Run(build([], names=["Ana Ruiz", "Ana Gil"]))
+    assert run("Ana first") == "{{PERSON_1}} first"
+    assert run("then Ana Gil spoke") == "then {{PERSON_2}} spoke"
+    assert run("and Ana agreed") == "and {{PERSON_2}} agreed"
+    assert run("Ruiz replied, Ana nodded") == "{{PERSON_1}} replied, {{PERSON_1}} nodded"
+
+
+def test_speaker_labels_redacted_in_plain_text() -> None:
+    text = "Marta: hi\nBob: hey\nMarta: ok\nBob: sure\nUser: and me"
+    run = Run(Registry.build([seg(text)]))
+    assert run(text) == (
+        "{{PERSON_1}}: hi\n{{PERSON_2}}: hey\n{{PERSON_1}}: ok\n{{PERSON_2}}: sure\nUser: and me"
+    )
+
+
+def test_mailbox_confirmed_by_capitalized_word() -> None:
+    reg = build(["contact ana.ruiz@example.com", "Ana will reply"])
+    assert person_names(reg) == ["Ana Ruiz"]
+    assert build(["contact ana.ruiz@example.com"]).persons == []
+    assert build(["write info.sales@example.com, Info desk"]).persons == []
+
+
+def test_mailbox_confirmed_by_existing_person() -> None:
+    reg = build(["contact ana.ruiz@example.com", "Hi, my name is Ana Gil"])
+    assert person_names(reg) == ["Ana Ruiz", "Ana Gil"]
+
+
+# --- composition -------------------------------------------------------------------------
+
+
+def test_scrubber_spans_win_and_use_shared_token_map() -> None:
+    run = Run(build(["my name is Marta Núñez"]))
+    out = run("Marta: marta.nunez@example.com, DNI 12345678Z, again marta.nunez@example.com")
+    assert out == "{{PERSON_1}}: {{EMAIL_1}}, DNI {{ES_DNI_1}}, again {{EMAIL_1}}"
+    assert run.values.get("{{ES_DNI_1}}") is not None
+
+
+def test_existing_tokens_are_not_touched() -> None:
+    run = Run(build([], names=["Marta Núñez"]))
+    assert run("{{PERSON_1}} and Marta") == "{{PERSON_1}} and {{PERSON_1}}"
+
+
+def test_empty_text() -> None:
+    assert Run(build([]))("") == ""
+
+
+def test_person_beats_account_at_same_span() -> None:
+    reg = build([r"C:\Users\mnunez\x"], names=["Marta Núñez"])
+    assert reg.accounts[0].person == 0
+    assert Run(reg)(r"C:\Users\mnunez\x mnunez") == (r"C:\Users\{{PERSON_1}}\x {{PERSON_1}}")
+
+
+# --- accounts and hosts ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (r"C:\Users\mnunez\repo", r"C:\Users\{{USER_1}}\repo"),
+        (r"C:\\Users\\mnunez\\repo", r"C:\\Users\\{{USER_1}}\\repo"),
+        ("file:///c%3A/Users/mnunez/repo", "file:///c%3A/Users/{{USER_1}}/repo"),
+        ("C%3A%5CUsers%5Cmnunez%5Crepo", "C%3A%5CUsers%5C{{USER_1}}%5Crepo"),
+        ("/home/mnunez/repo", "/home/{{USER_1}}/repo"),
+        ("/Users/mnunez/repo", "/Users/{{USER_1}}/repo"),
+        ("PS C:\\Users\\mnunez> dir", "PS C:\\Users\\{{USER_1}}> dir"),
+        (
+            "mnunez@workbox:~/repo$ ls",
+            "{{USER_1}}@{{HOST_1}}:~/repo$ ls",
+        ),
+        ("12345+mnunez@users.noreply.github.com", "{{EMAIL_1}}"),
+    ],
+)
+def test_account_redaction_in_context(text: str, expected: str) -> None:
+    run = Run(build([text], zone="machine"))
+    assert run(text) == expected
+    assert run.reg.audit(run(text)) == 0
+
+
+def test_noreply_handle_spreads_when_email_detector_is_off() -> None:
+    text = "12345+mnunez@users.noreply.github.com"
+    reg = build([text], zone="machine")
+    run = Run(reg, Scrubber(detectors=[], stable_tokens=True))
+    assert run(text) == "12345+{{USER_1}}@users.noreply.github.com"
+
+
+def test_unlinked_account_spreads_when_long_and_not_common() -> None:
+    run = Run(build(["/home/mnunez/x"], zone="machine"))
+    assert run("ask mnunez or MNUNEZ") == "ask {{USER_1}} or {{USER_1}}"
+
+
+def test_short_account_not_spread() -> None:
+    reg = build([r"C:\\Users\\bob\\.claude\\projects\\c--Users-bob-repo"], zone="machine")
+    run = Run(reg)
+    assert run(r"C:\\Users\\bob\\.claude\\projects\\c--Users-bob-repo, bob said") == (
+        r"C:\\Users\\{{USER_1}}\\.claude\\projects\\c--Users-{{USER_1}}-repo, bob said"
+    )
+    assert not reg.accounts[0].spread
+
+
+def test_lexicon_account_in_encoded_path() -> None:
+    run = Run(build(["projects/-Users-mark-dev/a.jsonl"], zone="machine"))
+    assert run("projects/-Users-mark-dev/a.jsonl and mark") == (
+        "projects/-Users-{{USER_1}}-dev/a.jsonl and mark"
+    )
+
+
+def test_home_two_letter_account() -> None:
+    run = Run(build(["cd /home/jo/"], zone="machine"))
+    assert run("cd /home/jo/ && jo") == "cd /home/{{USER_1}}/ && jo"
+
+
+@pytest.mark.parametrize(
+    "text", [r"C:\Users\Public\x", "/home/runner/work", "/Users/admin/x", "/home/dev/x"]
+)
+def test_excluded_generic_accounts(text: str) -> None:
+    reg = build([text], zone="machine")
+    assert reg.accounts == []
+    assert Run(reg)(text) == text
+
+
+def test_zsh_prompt_registers_account_host_and_person() -> None:
+    line = "ana@Anas-MacBook-Pro ~ % ls"
+    reg = build([line], zone="machine")
+    assert [a.value for a in reg.accounts] == ["ana"]
+    assert [h.value for h in reg.hosts] == ["Anas-MacBook-Pro"]
+    assert person_names(reg) == ["Ana"]
+    assert reg.accounts[0].person == 0
+    run = Run(reg)
+    assert run(line) == "{{PERSON_1}}@{{HOST_1}} ~ % ls"
+
+
+def test_mac_users_path_links_to_person_in_prose() -> None:
+    reg = build(["/Users/ana/repo", "Hi, my name is Ana Ruiz."])
+    run = Run(reg)
+    assert run("/Users/ana/repo") == "/Users/{{PERSON_1}}/repo"
+    assert run("Ana Ruiz wrote it") == "{{PERSON_1}} wrote it"
+    assert [t for t in run.values.to_map()["tokens"] if "PERSON" in t] == ["{{PERSON_1}}"]
+
+
+def test_account_linked_by_initial_and_last() -> None:
+    reg = build([r"C:\Users\aruiz\x"], names=["Ana Ruiz"])
+    assert reg.accounts[0].person == 0
+    assert Run(reg)("aruiz here") == "{{PERSON_1}} here"
+
+
+def test_account_matching_two_persons_stays_unlinked() -> None:
+    reg = build(["/home/ana/x"], names=["Ana Ruiz", "Ana Gil"])
+    assert reg.accounts[0].person is None
+    assert Run(reg)("/home/ana/x") == "/home/{{PERSON_1}}/x"
+    reg = build(["/home/aruiz/x"], names=["Ana Ruiz", "Ana Ruiz-Gil"])
+    assert reg.accounts[0].person == 0
+
+
+def test_git_remote_registers_nothing_by_default() -> None:
+    reg = build(["git@github.com:org/repo", "https://github.com/someorg/tool"], zone="machine")
+    assert reg.accounts == []
+    assert reg.hosts == []
+
+
+def test_git_remote_owner_matching_identity() -> None:
+    reg = build(
+        ["/home/mnunez/x", "git@github.com:mnunez/repo.git", "https://gitlab.com/ana-ruiz/x"],
+        zone="machine",
+        names=["Ana Ruiz"],
+    )
+    assert [a.value for a in reg.accounts] == ["mnunez", "ana-ruiz"]
+    assert reg.accounts[1].person == 0
+    run = Run(reg, Scrubber(detectors=[], stable_tokens=True))
+    assert run("git@github.com:mnunez/repo.git") == "git@github.com:{{USER_1}}/repo.git"
+    assert run("https://gitlab.com/ana-ruiz/x") == "https://gitlab.com/{{PERSON_1}}/x"
+
+
+def test_git_remote_owner_alias_of_existing_account() -> None:
+    reg = build(["/home/anaruiz/x", "https://github.com/Ana-Ruiz/x"], zone="machine")
+    assert [a.value for a in reg.accounts] == ["anaruiz"]
+    run = Run(reg, Scrubber(detectors=[], stable_tokens=True))
+    assert run("https://github.com/Ana-Ruiz/x") == "https://github.com/{{USER_1}}/x"
+
+
+def test_redact_remotes_registers_all_owners() -> None:
+    reg = build(["https://github.com/someorg/tool"], zone="machine", redact_remotes=True)
+    assert [a.value for a in reg.accounts] == ["someorg"]
+
+
+def test_windows_and_suffix_hosts_spread() -> None:
+    reg = build(["on DESKTOP-AB12CD3 and nas.home.arpa"], zone="machine")
+    run = Run(reg)
+    assert run("DESKTOP-AB12CD3 nas.home.arpa desktop-ab12cd3") == (
+        "{{HOST_1}} {{HOST_2}} {{HOST_1}}"
+    )
+
+
+def test_prompt_host_spread_rules() -> None:
+    reg = build(["mnunez@server:~$ ls", "mnunez@workbox:~$ ls"], zone="machine")
+    run = Run(reg)
+    assert {h.value: h.spread for h in reg.hosts} == {"server": False, "workbox": True}
+    assert run("server workbox") == "server {{HOST_1}}"
+    assert run("mnunez@server:~$ ls") == "{{USER_1}}@{{HOST_2}}:~$ ls"
+
+
+def test_suffix_host_shares_token_with_prompt_host() -> None:
+    reg = build(["mnunez@workbox:~$ ls", "ping workbox.local"], zone="machine")
+    run = Run(reg)
+    assert run("workbox.local and workbox") == "{{HOST_1}} and {{HOST_1}}"
+
+
+def test_excluded_hosts() -> None:
+    reg = build(
+        ["root@localhost:~# ls", "x@codespaces-abc123:~$ ls", "y@ubuntu:/# ls"], zone="machine"
+    )
+    assert reg.hosts == []
+
+
+# --- self identity -----------------------------------------------------------------------
+
+
+def test_self_identity_mocked(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        capture,
+        "read_self_identity",
+        lambda: SelfIdentity("Marta Núñez", "mnunez", "DESKTOP-AB12CD3", ()),
+    )
+    reg = build(["nothing here"], self_identity=True)
+    assert person_names(reg) == ["Marta Núñez"]
+    assert reg.persons[0].seed
+    assert reg.accounts[0].person == 0
+    assert reg.hosts[0].spread
+    run = Run(reg)
+    assert run(r"Marta at C:\Users\mnunez on DESKTOP-AB12CD3") == (
+        r"{{PERSON_1}} at C:\Users\{{PERSON_1}} on {{HOST_1}}"
+    )
+
+
+def test_self_identity_git_missing(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        capture,
+        "read_self_identity",
+        lambda: SelfIdentity(None, "root", "workbox", ("self: git is not available",)),
+    )
+    reg = build(["x"], self_identity=True)
+    assert reg.persons == []
+    assert reg.accounts == []
+    assert [h.value for h in reg.hosts] == ["workbox"]
+    assert "self: git is not available" in reg.notes
+    assert any("generic account" in n for n in reg.notes)
+
+
+def test_self_identity_off_reads_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    def boom() -> SelfIdentity:
+        raise AssertionError("must not be called")
+
+    monkeypatch.setattr(capture, "read_self_identity", boom)
+    assert build(["x"]).persons == []
+
+
+# --- regressions -------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "**Pros:** fast\n**Cons:** slow\n**Pros:** cheap\n**Cons:** ugly",
+        "Server: up\nClient: down\nServer: up\nClient: down",
+        "I'm Spanish.",
+        "I'm Using Windows",
+        "soy Programador.",
+        "Error: x\nError: y\nNote: z\nNote: w",
+        "write to info.sales@example.com, Info desk",
+        "git@github.com:org/repo",
+    ],
+)
+def test_regressions_register_nothing(text: str) -> None:
+    reg = build([text])
+    assert (reg.persons, reg.accounts, reg.hosts) == ([], [], [])
+
+
+def test_cue_inside_tool_result_registers_nothing() -> None:
+    reg = build(["my name is Marta Núñez", "Hi Ana,"], zone="machine")
+    assert reg.persons == []
+
+
+# --- audit -------------------------------------------------------------------------------
+
+
+def test_audit_counts_leaks_outside_tokens() -> None:
+    reg = build(["my name is Marta Núñez", "/home/mnunez/x", "on DESKTOP-AB12CD3"])
+    run = Run(reg)
+    raw = "Marta at /home/mnunez/x on DESKTOP-AB12CD3, DNI 12345678Z"
+    assert reg.audit(raw) == 3
+    out = run(raw)
+    assert reg.audit(raw) == 4
+    assert reg.audit(out) == 0
+    assert reg.audit(out + " Núñez") == 1
+
+
+def test_audit_without_scrubber() -> None:
+    reg = build(["my name is Marta Núñez"])
+    assert reg.audit("Marta 12345678Z") == 1
+    assert reg.audit("Marta 12345678Z", scrubber=Scrubber()) == 2
+
+
+def test_audit_zero_on_fixture_output() -> None:
+    text = "\n".join(
+        [
+            "my name is Marta Núñez",
+            r"C:\Users\mnunez\repo and c--Users-mnunez-repo",
+            "ana@Anas-MacBook-Pro ~ % ls",
+            "Marta_Nunez_CV.pdf marta.nunez@example.com MARTA mnunez",
+        ]
+    )
+    reg = Registry.build([seg(text)])
+    run = Run(reg)
+    assert reg.audit(run(text)) == 0
+
+
+# --- value store and token map -----------------------------------------------------------
+
+
+def test_value_store_map_shape() -> None:
+    reg = build(["my name is Marta Núñez", "/home/kpark9/x"])
+    run = Run(reg)
+    run("DNI 12345678Z, Marta, /home/kpark9/x, KPARK9, 12345678z")
+    m = run.values.to_map()
+    assert m["piigex_map"] == 1
+    assert m["warning"] == MAP_WARNING
+    assert list(m["tokens"]) == sorted(m["tokens"])
+    assert m["tokens"]["{{PERSON_1}}"] == {
+        "kind": "person",
+        "value": "Marta Núñez",
+        "aliases": ["Marta", "Núñez"],
+    }
+    assert m["tokens"]["{{USER_1}}"] == {"kind": "user", "value": "kpark9"}
+    assert m["tokens"]["{{ES_DNI_1}}"]["value"] == "12345678Z"
+    assert len(run.values) == 3
+    assert "{{USER_1}}" in run.values
+
+
+def test_registry_kinds_do_not_collide_with_detectors() -> None:
+    dets = get_registry()
+    assert not set(REGISTRY_KINDS) & set(dets)
+    assert not set(REGISTRY_KINDS.values()) & {d.token for d in dets.values()}
+
+
+def test_token_regex() -> None:
+    assert TOKEN_RE.fullmatch("{{PERSON_12}}")
+    assert not TOKEN_RE.fullmatch("{{person_1}}")
+
+
+# --- determinism and false positives -----------------------------------------------------
+
+
+def _redact_all(texts: Sequence[str]) -> tuple[list[str], str]:
+    reg = Registry.build(segs(*texts), names=["Ana Ruiz"])
+    run = Run(reg)
+    out = [run(t) for t in texts]
+    return out, json.dumps(run.values.to_map(), ensure_ascii=False, indent=2, sort_keys=True)
+
+
+def test_determinism() -> None:
+    texts = [
+        "my name is Marta Núñez",
+        "Hi Ana, /home/mnunez/x and C:\\Users\\bob\\y",
+        "ana@Anas-MacBook-Pro ~ % ls",
+        "DESKTOP-AB12CD3 Marta Ruiz Ana",
+    ]
+    assert _redact_all(texts) == _redact_all(texts)
+
+
+def test_false_positive_corpus() -> None:
+    text = FIXTURE.read_text(encoding="utf-8")
+    turns = [ln for ln in text.splitlines() if ln.startswith(("User:", "Assistant:"))]
+    assert len(turns) >= 50
+    reg = Registry.build(plain_segments(text))
+    assert reg.persons == []
+    assert [a.value for a in reg.accounts if a.spread] == []
+    run = Run(reg)
+    out = "\n".join(run(s.text) for s in plain_segments(text))
+    assert "PERSON_" not in out
+    assert "USER_" not in out
+
+
+# --- ReDoS -------------------------------------------------------------------------------
+
+
+def test_alias_patterns_are_linear() -> None:
+    seeds = [f"Name{chr(65 + i % 26)}x Surname{chr(65 + i // 26)}y" for i in range(60)]
+    reg = build(
+        ["/home/mnunez/x", "on DESKTOP-AB12CD3", "mnunez@workbox:~$ ls"],
+        names=["Marta Núñez", "Jo Park", *seeds],
+    )
+    assert reg.patterns
+    for pattern in reg.patterns:
+        for text in [
+            "Marta " * 8_333,
+            "a" * 50_000,
+            "Marta" * 10_000,
+            "Marta \t" * 7_142,
+            "Name" * 12_500,
+            "x-" * 25_000,
+        ]:
+            start = time.perf_counter()
+            for _ in pattern.finditer(text):
+                pass
+            assert time.perf_counter() - start < 1.0
+
+
+def test_redact_is_fast_on_adversarial_input() -> None:
+    reg = build(["/home/mnunez/x", "on DESKTOP-AB12CD3"], names=["Marta Núñez"])
+    run = Run(reg, Scrubber(detectors=[], stable_tokens=True))
+    text = "Marta mnunez " * 4_000
+    start = time.perf_counter()
+    out = run(text)
+    assert time.perf_counter() - start < 1.0
+    assert "Marta" not in out
