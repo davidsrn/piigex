@@ -239,6 +239,32 @@ tm.get("intl_iban", "de89370400440532013000")    # -> 2 (new input)
 tm.reset()  # counters and seen-set cleared
 ```
 
+## `TranscriptRedactor` and `restore`
+
+```python
+from piigex import TranscriptRedactor, restore
+
+r = TranscriptRedactor(
+    names=["Marta Núñez"], self_identity=False, redact_remotes=False,
+    detectors=None, exclude=None, regions=None, prefer=None, secrets=True,
+)
+result = r.redact_file("session.jsonl")  # or redact_text(s), redact_bytes(b), redact_json(obj)
+result.text        # redacted output in the input's format
+result.token_map   # the map file content as a dict
+result.report      # counts, audit failures and warnings, notes
+result.data        # redact_json only: the redacted Python object
+result.encoding    # redact_file and redact_bytes: the input encoding, for writing back
+result.map_json()  # the map serialized as the CLI writes it
+result.to_bytes()  # the output encoded like the input (cp1252, UTF-16, stray bytes kept)
+
+text = restore("Thanks {{PERSON_1}}", result.token_map)
+text.restored, text.unknown  # how many tokens were replaced and left alone
+```
+
+`restore` returns a `str` subclass with two counters. The API never raises on audit
+failures; check `result.report["audit"]["failures"]`. See [transcript.md](transcript.md)
+for what is redacted, the map format and the audit.
+
 ## Registry helpers
 
 ```python

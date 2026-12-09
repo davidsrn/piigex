@@ -1,0 +1,253 @@
+# Redacting AI transcripts
+
+`piigex transcript` and `TranscriptRedactor` redact a chat transcript on your own
+machine so you can share it. Only the redacted copy is meant to leave the machine.
+Who said what stays readable:
+
+- Roles (`user`, `assistant`, `system`, `tool`) and the file structure are not touched.
+- Each person gets one token for the whole file. `{{PERSON_1}}` is the same person in
+  turn 3 and turn 400, whether the text says "Marta Núñez", "Marta", "Núñez", "marta"
+  or "Marta's".
+- OS account names become `{{USER_n}}` and machine names `{{HOST_n}}`, in paths, shell
+  prompts and the folder names Claude Code writes.
+- Every default piigex detector runs too, with numbered tokens (`{{IBAN_1}}`,
+  `{{ES_DNI_2}}`). Pasted API keys and passwords are caught by the `secrets` detectors,
+  which are on by default here.
+
+A local map file records which original value each token stands for, so you can put
+the values back into an AI reply that quotes the tokens.
+
+All names, accounts and hosts on this page are fictional.
+
+## Quick start
+
+Command line:
+
+```sh
+piigex transcript session.jsonl -o session.redacted.jsonl --map session.map.json
+piigex restore reply.txt --map session.map.json
+```
+
+Python:
+
+```python
+from piigex import TranscriptRedactor, restore
+
+r = TranscriptRedactor(names=["Ana Ruiz"])
+result = r.redact_file("session.jsonl")
+result.text        # redacted transcript, same format as the input
+result.token_map   # the map, as a dict (keep it local)
+result.report      # counts per token kind and the audit result, never values
+
+print(restore("{{PERSON_1}} asked about {{IBAN_1}}", result.token_map))
+```
+
+`redact_text(text, format="auto")` takes a string and `redact_json(obj)` takes Python
+objects and returns them in `result.data`. See
+[examples/transcript_redact.py](../examples/transcript_redact.py) for a full run.
+
+## Formats
+
+`--format auto` (the default) picks one of these:
+
+| Format | Detected when | Examples |
+|---|---|---|
+| `jsonl` | the file ends in `.jsonl`, or most non-blank lines are JSON objects | Claude Code sessions, Codex CLI sessions |
+| `json` | the whole input is one JSON object or array | ChatGPT `conversations.json`, Claude.ai exports, a list of `{"role", "content"}` messages |
+| `text` | anything else | plain chat logs, markdown exports |
+
+JSON is edited in place: only string values that change are rewritten, so key order,
+spacing, numbers and the rest of the file stay byte for byte the same. The output is
+parsed again and compared with the input before anything is written. CRLF line
+endings are kept. A JSONL line that is not valid JSON is redacted as plain text and
+counted in the report.
+
+### Encodings
+
+- Input is read as UTF-8, with or without a byte order mark. UTF-16 and UTF-32 are read
+  when the file starts with their byte order mark (Windows PowerShell 5 writes UTF-16
+  this way). The output is written in the same encoding, with the same mark.
+- A file that is not valid UTF-8 is scored. When it decodes cleanly as Windows-1252
+  and has more bytes that are invalid in UTF-8 than valid UTF-8 multi-byte characters
+  (a leading UTF-8 byte order mark does not count), it is read as Windows-1252, which
+  is common for older Windows logs. A few valid-looking pairs such as "É" before a
+  no-break space or a curly quote do not change that. The note "input read as
+  Windows-1252" is printed and the output is written as Windows-1252, after the byte
+  order mark if there was one. When such a file also holds valid UTF-8 characters, the
+  audit reads the output back as UTF-8 too: a name or identifier there that touches one
+  of those characters is a `stray_bytes` failure, so a UTF-8 name in a mostly
+  Windows-1252 file fails closed instead of passing unredacted.
+- Otherwise the file is treated as mixed: mostly UTF-8 with some stray bytes. The
+  stray bytes are kept unchanged in the output, the rest is scanned as UTF-8, and a
+  note gives the number of bytes. The audit then fails closed: it reads every value
+  and key that holds stray bytes as Windows-1252 and looks for names (including
+  `--name` values and names found in that reading), accounts, hosts and identifiers.
+  Any match that touches a stray byte is an audit failure of kind `stray_bytes`. The
+  CLI then exits 1, writes nothing and asks you to convert the file to UTF-8;
+  `--no-strict` writes the output anyway with a warning. Stray bytes that hold
+  nothing sensitive pass.
+- When the input was not plain UTF-8, the map records it in `source_encoding`
+  (`cp1252`, `utf-8+surrogateescape` for the mixed case, or `utf-16-le`,
+  `utf-16-be`, `utf-32-le`, `utf-32-be`), and `report["encoding"]` has the same value. `piigex restore` then reads and writes the
+  reply in exactly that encoding, so restoring the redacted file gives back the
+  original bytes when every token stands for one written form. A reply that is
+  clearly in another encoding (it does not decode in the recorded one, its byte order
+  mark differs, or it is UTF-8 with characters such as "é" or "¿" that Windows-1252
+  text does not produce while the map says Windows-1252) is detected as usual, with a
+  note. When a restored value has a
+  character that Windows-1252 lacks, the output is written as UTF-8 with a note. The
+  Python `restore()` works on text and ignores this key.
+- Input that contains NUL characters is refused with exit status 2 and nothing is
+  written. This is usually UTF-16 or UTF-32 without a byte order mark, or a binary
+  file. A UTF-16 or UTF-32 file whose length does not fit the encoding is refused
+  the same way.
+
+## What is redacted
+
+- Names, once a name has been found (see below), in every form: full name, first or last
+  name alone, any case, with accents removed, ALL CAPS, joined by `_`, `-` or `.`
+  (`Marta_Nunez_CV.pdf`), and inside JSON or URL escapes.
+- Account names in `C:\Users\<name>\`, `/home/<name>/`, `/Users/<name>/`, shell prompts
+  such as `mnunez@workbox:~$` and GitHub noreply addresses, and in Claude Code project
+  folder names (`C--Users-mnunez-repo`) once the account is known. An account that matches a person (`mnunez` for Marta
+  Núñez) gets that person's token.
+- Host names from shell prompts, Windows default names (`DESKTOP-AB12CD3`) and names
+  ending in `.local`, `.lan`, `.internal`, `.corp` or `.home.arpa`.
+- Every identifier the default `Scrubber` finds, plus the `secrets` detectors. A JSON
+  value under a key such as `password`, `token` or `api_key` is replaced as a whole.
+- Large integers (6 or more digits) stored as JSON numbers. A replaced number becomes a
+  JSON string holding the token.
+
+## What is not redacted
+
+- Names with no anchor. A name is found from a self-introduction ("my name is", "me
+  llamo", "je m'appelle" and so on in seven languages), a greeting or sign-off, an
+  honorific, a speaker label in a plain-text log, a git `Author:` line, a name field in
+  JSON, or `--name`. A name that is only mentioned ("Ana Ruiz asked me") is not found
+  unless you pass it with `--name`. Finding names without an anchor needs a language
+  model, which piigex does not use.
+- Conversational cues inside tool output, code blocks, system prompts and injected
+  reminders. "my name is" inside a file the assistant read does not register a person,
+  but a git `Author:` line there does.
+- A first or last name that is also a common word (Will, Mark, Rosa) is not redacted on
+  its own unless you pass the name with `--name`. The full name is still redacted.
+- JSON keys. They are schema, not content. The audit warns when a known name or a
+  valid identifier appears in a key.
+- Opaque values: UUIDs, timestamps, long base64 blobs such as thinking signatures and
+  images, and base64 `data:` URIs. They stay byte for byte the same. The audit warns
+  when a known name or a valid identifier appears inside a blob.
+- Names inside `type` and `role` values that look like schema words (`"type": "ana_report"`),
+  unless the whole value is a known name, account or host. Identifiers in them are
+  still redacted.
+
+## The map and restore
+
+With `--map FILE` (or `result.token_map` in Python) you get a JSON file like this:
+
+```json
+{
+  "piigex_map": 1,
+  "tokens": {
+    "{{ES_DNI_1}}": {"kind": "es_dni", "value": "12345678Z"},
+    "{{PERSON_1}}": {"kind": "person", "value": "Marta Núñez", "aliases": ["Marta", "Núñez"]},
+    "{{USER_1}}": {"kind": "user", "value": "mnunez"}
+  },
+  "warning": "Contains the original values. Keep it local."
+}
+```
+
+Each token records the first form it was seen in. `restore` replaces every token in the
+map with that value and works on any text, so you can restore a reply from an AI that
+quotes the tokens. Tokens that are not in the map are left alone and counted. A person
+token restores to the full name, so "Marta" becomes "Marta Núñez"; a restored file is
+not always identical to the original, which is still on disk anyway.
+
+If the input already contains strings shaped like tokens (for example a transcript that
+was redacted before), their numbers are reserved: the first new person is
+`{{PERSON_2}}` when `{{PERSON_1}}` is already in the text, and `restore` leaves the old
+literal alone.
+
+When the input was not plain UTF-8 the map also has a `source_encoding` key (see
+[Encodings](#encodings)).
+
+Without `--map`, no map is written and piigex says on stderr that the output cannot be
+restored.
+
+## The leak audit and strict mode
+
+After redacting, piigex runs the same matchers again over every output string. Any match
+outside a token is an audit failure. This should never happen; a failure means a bug in
+how the pieces were put together.
+
+- The CLI is strict by default: on an audit failure it exits with status 1 and writes
+  nothing, neither the output nor the map. `--no-strict` writes the output anyway and
+  prints a warning.
+- The Python API is not strict. Check `result.report["audit"]["failures"]`.
+
+Audit warnings are never fatal. They count known names found in JSON keys or inside
+opaque blobs, valid identifiers inside blobs, and common-word names or short accounts
+that were deliberately left in place. `--report` prints the full report as JSON on
+stderr. It holds counts and kinds only, never the values.
+
+## Command-line reference
+
+```
+piigex transcript IN [-o OUT] [--map MAP] [--format auto|text|json|jsonl]
+                     [--name "Full Name"]... [--self] [--redact-remotes] [--no-secrets]
+                     [--no-strict] [--report] [--regions ..] [--prefer ..]
+                     [--detectors ..] [--exclude ..]
+piigex restore IN --map MAP [-o OUT]
+```
+
+- `IN` can be `-` for stdin. Without `-o` the output goes to stdout.
+- `--name` adds a person. Repeat it for more people.
+- `--self` also redacts this machine's identity: the git user name, the OS account name
+  and the host name.
+- `--redact-remotes` redacts every owner in git remote URLs. By default only owners that
+  match a known person or account are redacted.
+- `--no-secrets` turns the `secrets` detectors off.
+- `--regions`, `--detectors`, `--exclude` and `--prefer` choose detectors as for
+  `piigex scrub`. The `secrets` detectors are still added on top of `--regions` or
+  `--detectors` unless you pass `--no-secrets`; use `--exclude` to drop single ones.
+
+Exit status: `0` on success, `1` when the strict audit fails, `2` for bad arguments,
+unreadable input, malformed JSON in forced `--format json` mode, or a refused path.
+`transcript` refuses when `OUT` or `MAP` is the same file as `IN`, or `MAP` is the same
+file as `OUT`. `restore` refuses when `OUT` is the same file as `IN` or `MAP`. Output
+and map are written to temporary files first and renamed into place only when both
+were written, the map first. If the second rename fails, the first file gets its old
+content back (or is removed if it did not exist), so a failed run never leaves half a
+file, or an output next to a map from another run. If even that fails, the CLI names
+the file that no longer matches and asks you to delete it. Output to stdout is written
+only after the map.
+
+## Privacy notes
+
+- The map contains the original values. Keep it on your machine and do not attach it to
+  a bug report or share it with the AI you are asking.
+- On POSIX systems the map file is created readable by you only.
+- `--self` reads the git user name (`git config user.name`), the OS account name and
+  the host name. It never reads your git email address: every email address in the
+  transcript is already redacted by the email detector.
+- Nothing is sent anywhere. piigex makes no network calls.
+
+## Known limits
+
+- Names need an anchor (see above). Pass people who are only mentioned with `--name`.
+- An account that only appears in Claude Code's encoded folder form
+  (`C--Users-mnunez-repo`) and never in a real path is not registered, because the
+  encoded form cannot tell where a name with a dash ends. The report has a note when
+  this happens. `--self` or a path elsewhere in the file fixes it.
+- A bare handle such as "account mnunez" in prose, with no path or prompt around it, is
+  only redacted when the same account was seen in a path or prompt.
+- Over-redaction is preferred to leaks: a name that is also used in code
+  (`class Marta`) is replaced there too.
+- `restore` under a Windows-1252 map takes a UTF-8 reply as UTF-8 only when it has a
+  character Windows-1252 text almost never produces: one written with a C2 or C3 lead
+  byte (such as "é" or "¿") or any 3- or 4-byte character. A UTF-8 reply whose only
+  non-ASCII characters have lead bytes C4 to DF (such as "ő", "ł" or Cyrillic) is read
+  as Windows-1252. Its own bytes come back unchanged, but restored values are written
+  in Windows-1252, so the result mixes encodings. Convert such a reply to Windows-1252
+  first, or redact UTF-8 input.
+- `restore` works on text. Restoring a value that contains quotes or backslashes into a
+  JSON file can make the JSON invalid.

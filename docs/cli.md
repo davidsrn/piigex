@@ -82,6 +82,17 @@ echo '{"user": {"iban": "GB29NWBK60161331926819"}}' | piigex scan --json
 # [{"name": "intl_iban", ..., "path": "user.iban"}]
 ```
 
+## `piigex transcript` and `piigex restore`
+
+Redact an AI chat transcript file and restore replies from the local map:
+
+```sh
+piigex transcript session.jsonl -o shared.jsonl --map session.map.json
+piigex restore reply.txt --map session.map.json
+```
+
+Options, refusal rules and exit codes are in [transcript.md](transcript.md).
+
 ## Exit codes
 
 `0` on success. Argparse-driven argument errors return `2`. Validation

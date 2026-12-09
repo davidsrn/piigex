@@ -12,6 +12,26 @@ addresses) and API keys and other secrets, for 44 regions in total.
 
 ---
 
+## Redacting AI transcripts
+
+The main use case: share a Claude Code, Codex, ChatGPT or Claude.ai transcript without
+sharing who you are. `piigex transcript` runs on your machine and keeps roles and
+structure intact. The same person gets the same `{{PERSON_n}}` token in every turn, OS
+accounts and host names in paths and prompts become `{{USER_n}}` and `{{HOST_n}}`, and
+IDs and pasted API keys get numbered tokens. A local map lets you put the values back
+into an AI reply.
+
+```sh
+piigex transcript session.jsonl -o shared.jsonl --map session.map.json
+piigex restore reply.txt --map session.map.json
+```
+
+Names are found from anchors such as "my name is", greetings, speaker labels, git
+author lines and `--name`, not by a language model. See
+[docs/transcript.md](docs/transcript.md) for what is and is not redacted.
+
+---
+
 ## Quickstart
 
 ```python
@@ -248,6 +268,7 @@ or a spaCy-based NER pipeline. Those tools require ML models. piigex deliberatel
 - [docs/coverage.md](docs/coverage.md): every detector grouped by region
 - [docs/api.md](docs/api.md): Python API reference
 - [docs/cli.md](docs/cli.md): command-line usage
+- [docs/transcript.md](docs/transcript.md): redacting AI chat transcripts
 - [docs/extending.md](docs/extending.md): how to add a new detector
 - [docs/benchmarks.md](docs/benchmarks.md): how to measure throughput, with measured numbers
 
