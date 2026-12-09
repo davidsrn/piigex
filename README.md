@@ -115,7 +115,7 @@ Opt-in detectors (default disabled, `feasibility="medium"`):
   `secrets_url_credentials` replaces only `user:password`, and `secrets_assignment`
   replaces only the value, so `DB_PASSWORD=hunter22` becomes
   `DB_PASSWORD={{SECRETS_ASSIGNMENT}}`. With `secrets_assignment` on, `clean_json` and
-  `scan_json` also treat a whole string under a credential-named dict key as a secret,
+  `scan_json` also treat a whole value under a credential-named dict key as a secret,
   so `{"password": "hunter 22"}` becomes `{"password": "{{SECRETS_ASSIGNMENT}}"}`. The
   full list is in `piigex.presets.SECRET_DETECTORS`:
   `Scrubber(detectors=list(SECRET_DETECTORS))`.

@@ -38,32 +38,50 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     user may be empty (`redis://:pw@host`), and the password runs to the last
     `@` before the path, so an unencoded `@` in it is still covered.
   - `secrets_assignment`: `KEY=value`, `KEY: value`, `"key": "value"`,
-    `'key' => 'value'` and `key := "value"` where the key contains password,
-    secret, token, api key, access key, private key, client secret, auth or
-    credential, or has `pass` as a whole segment (`DB_PASS`, `redisPass`, but
-    not `passport` or `bypass`). Only the value is replaced, so
+    `'key' => 'value'` and `key := "value"` where a word of the key is
+    password, passwd, pwd, pass, secret, token, api key, access key, private
+    key, auth, authorization, credential or pin. Words are split on `_`, `-`,
+    `.` and camelCase, so `DB_PASS`, `redisPass` and `card_pin` match while
+    `passport`, `secretary`, `spinner` and `max_tokens` do not. A key whose
+    last word is a qualifier (count, limit, length, size, max, min, type,
+    kind, usage, used, expiry, expires, ttl, url) is skipped, so
+    `token_count: 4096` stays. Only the value is replaced, so
     `DB_PASSWORD=hunter22` becomes `DB_PASSWORD={{SECRETS_ASSIGNMENT}}`. A
-    quoted value runs to its closing quote, spaces included, up to 512
-    characters on one line. Values need at least 4 characters. Keys such as
-    `max_tokens`, `tokenizer`, `author`, `PWD` and `OLDPWD` are skipped.
+    quoted value runs to its closing quote, spaces included, or to the end of
+    the line when the quote is never closed. Values need 4 to 4096
+    characters; keys may be up to about 256 characters.
   - URL credentials and assignments reject placeholders (`***`, `xxxx`,
     `<password>`, `${VAR}`, `$VAR`, `%VAR%`, `null`, `changeme`, an existing
-    `{{TOKEN}}`, a single repeated character). Assignments also reject code
-    such as `os.environ[...]`, `getenv(...)`, `process.env.X`, `ENV[...]` and
-    `get_secret(...)`. Brackets inside a real password are fine.
-  - With `secrets_assignment` on, `clean_json` and `scan_json` treat a string
-    under a credential-named dict key as a secret as a whole, with the same
-    placeholder rules. The key rule is `is_secret_key()` in
-    `piigex.detectors.secrets._keys`.
+    `{{TOKEN}}`, a single repeated character). Assignments in text also skip
+    values that are plainly code: a call such as `get_password()` or
+    `os.getenv("X")`, an index such as `os.environ["X"]` or
+    `request.json[key]`, or a config path such as `process.env.X` or
+    `config.password`. Anything else is redacted, so `Summer(2024)!` and
+    `Ab3[k2]Lm9q` count as passwords.
+  - With `secrets_assignment` on, `clean_json` and `scan_json` treat a value
+    under a credential-named dict key as a secret as a whole. Every string is
+    redacted except pure placeholders (`${...}`, `{{...}}`, `<...>`,
+    `%(...)s`, `$VAR`, empty strings, `***` or `xxx` masks and words such as
+    `changeme`); the code rule above does not apply there. Lists and tuples
+    under such a key are redacted element by element, and an integer with 4
+    or more digits becomes the token string, so `{"pin": 1234}` turns into
+    `{"pin": "{{SECRETS_ASSIGNMENT}}"}`.
   - `piigex.presets.SECRET_DETECTORS` lists every secrets detector:
-    `Scrubber(detectors=list(SECRET_DETECTORS))`.
+    `Scrubber(detectors=list(SECRET_DETECTORS))`. `piigex.presets.is_secret_key()`
+    is the key rule used for JSON, for callers that need the same test.
 - `Detector.value_group`: an optional named group in the detector pattern. When
   set, the match span, value and validator input come from that group, so a
   detector can redact part of what it matches. These detectors run in a second
   pass after the main scan, so PII inside the key text or inside a rejected
-  value is still found. The main-scan match keeps its label on an overlap
-  unless the value covers it with room to spare or `prefer` breaks an
-  identical-span tie. `Scrubber` raises `ValueError` if the group is missing.
+  value is still found, and a rejected value is searched again for a nested
+  assignment. The main-scan match keeps its label on an overlap unless the
+  value covers it with room to spare or `prefer` breaks an identical-span tie.
+  When the main match keeps its label, the rest of the value is still replaced,
+  so no character of it stays visible. `Scrubber` raises `ValueError` if the
+  group is missing.
+- `Detector.key_aware`, `Detector.match_key()` and `Detector.validate_keyed()`:
+  hooks that let a detector claim JSON values by their dict key. The engine
+  finds the key-aware detector through the class variable, not by name.
 - **UK region** with four Tier-1 detectors, all default-on with `feasibility="high"`:
   - `gb_nhs`: NHS Number. Uses `stdnum.gb.nhs`. Weighted mod-11 checksum:
     weights (10, 9, 8, 7, 6, 5, 4, 3, 2) over the first 9 digits; check digit
