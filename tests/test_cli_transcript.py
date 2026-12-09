@@ -399,7 +399,9 @@ def test_mixed_encoding_round_trips_bytes_and_prints_note(cli: Any, tmp_path: Pa
     assert "note: 1 byte(s) are not valid UTF-8" in r.err
     back = tmp_path / "b.txt"
     assert cli(["restore", str(out), "--map", str(mp), "-o", str(back)]).code == 0
-    assert back.read_bytes() == "Marta Núñez approved it. Marta Núñez too.".encode() + b"\xe9\n"
+    # The redacted copy lost its only multi-byte characters with the names, so restore
+    # reads it as Windows-1252 and writes the names back in that encoding.
+    assert back.read_bytes() == b"Marta N\xfa\xf1ez approved it. Marta N\xfa\xf1ez too.\xe9\n"
 
 
 def test_notes_printed_without_report(cli: Any, tmp_path: Path) -> None:
@@ -437,7 +439,7 @@ def test_restore_non_utf8_reply_with_non_latin1_value(cli: Any, tmp_path: Path) 
     )
     r = cli(["restore", str(reply), "--map", str(mp)])
     assert r.code == 0
-    assert r.out == b"caf\xe9 Ana Ruiz\xe2\x80\x93Gil"
+    assert r.out == b"caf\xe9 Ana Ruiz\x96Gil"
 
 
 def test_restore_unencodable_value_exit_2(cli: Any, tmp_path: Path) -> None:
@@ -467,3 +469,34 @@ def test_map_with_utf8_bom_is_accepted(cli: Any, tmp_path: Path) -> None:
     mp.write_bytes(b"\xef\xbb\xbf" + body.encode())
     r = cli(["restore", "-", "--map", str(mp)], b"hi {{PERSON_1}}")
     assert (r.code, r.text) == (0, "hi Jo Park")
+
+
+def test_cp1252_file_round_trip_through_cli(cli: Any, tmp_path: Path) -> None:
+    original = b"my name is Marta N\xfa\xf1ez, IBAN " + IBAN.encode() + b"\r\n"
+    src = tmp_path / "legacy.txt"
+    src.write_bytes(original)
+    out = tmp_path / "o.txt"
+    mp = tmp_path / "m.json"
+    r = cli(["transcript", str(src), "-o", str(out), "--map", str(mp)])
+    assert r.code == 0
+    assert "note: input read as Windows-1252" in r.err
+    assert out.read_bytes() == b"my name is {{PERSON_1}}, IBAN {{IBAN_1}}\r\n"
+    back = cli(["restore", str(out), "--map", str(mp)])
+    assert back.code == 0
+    assert back.out == original
+    assert json.loads(mp.read_text(encoding="utf-8"))["source_encoding"] == "cp1252"
+    assert back.err == ""
+
+
+def test_restore_cp1252_reply_falls_back_to_utf8(cli: Any, tmp_path: Path) -> None:
+    reply = tmp_path / "reply.txt"
+    reply.write_bytes(b"caf\xe9 {{PERSON_1}}")
+    mp = tmp_path / "m.json"
+    mp.write_text(
+        json.dumps({"piigex_map": 1, "tokens": {"{{PERSON_1}}": {"value": "\u0141ukasz"}}}),
+        encoding="utf-8",
+    )
+    r = cli(["restore", str(reply), "--map", str(mp)])
+    assert r.code == 0
+    assert r.out == "caf\xe9 \u0141ukasz".encode()
+    assert "written as UTF-8" in r.err

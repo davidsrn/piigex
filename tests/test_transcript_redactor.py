@@ -828,3 +828,40 @@ def test_reservation_reads_json_escaped_tokens() -> None:
     assert out[0]["content"] == "{{PERSON_1}} said: my name is {{PERSON_2}}"
     assert out[1]["v"] == "{{IBAN_4}}"
     assert res.report["reserved"] == {"IBAN": 3, "PERSON": 1}
+
+
+CP1252_BYTES = b"my name is Marta N\xfa\xf1ez, IBAN GB29NWBK60161331926819 \x80 5\n"
+
+
+def test_pure_cp1252_file_is_read_as_windows_1252() -> None:
+    res = TranscriptRedactor().redact_bytes(CP1252_BYTES)
+    assert res.encoding == "cp1252"
+    assert res.report["encoding"] == "cp1252"
+    assert "input read as Windows-1252" in res.report["notes"]
+    assert res.to_bytes() == b"my name is {{PERSON_1}}, IBAN {{IBAN_1}} \x80 5\n"
+    assert restore(res.text, res.token_map).encode("cp1252") == CP1252_BYTES
+
+
+def test_mixed_file_with_stray_ff_keeps_surrogateescape() -> None:
+    data = "Núñez approved it.".encode() + b"\xff\n"
+    res = TranscriptRedactor(names=["Marta Núñez"]).redact_bytes(data)
+    assert res.encoding == "utf-8"
+    assert res.to_bytes() == b"{{PERSON_1}} approved it.\xff\n"
+
+
+@pytest.mark.parametrize("byte", [0x81, 0x8D, 0x8F, 0x90, 0x9D])
+def test_bytes_undefined_in_cp1252_keep_surrogateescape(byte: int) -> None:
+    data = b"IBAN GB29NWBK60161331926819 " + bytes([byte]) + b"\n"
+    text, encoding = decode_bytes(data)
+    assert encoding == "utf-8"
+    res = TranscriptRedactor().redact_bytes(data)
+    assert res.to_bytes() == b"IBAN {{IBAN_1}} " + bytes([byte]) + b"\n"
+
+
+def test_encode_output_falls_back_to_utf8() -> None:
+    assert redactor.encode_output("caf\xe9", "cp1252") == (b"caf\xe9", None)
+    data, note = redactor.encode_output("caf\xe9 \u0141ukasz", "cp1252")
+    assert data == "caf\xe9 \u0141ukasz".encode()
+    assert note is not None and "UTF-8" in note
+    result = TranscriptResult("\u0141", {}, {}, None, "cp1252")
+    assert result.to_bytes() == "\u0141".encode()

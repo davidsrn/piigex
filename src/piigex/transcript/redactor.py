@@ -28,6 +28,15 @@ _TOKEN_PARTS = re.compile(r"\{\{([A-Z][A-Z0-9_]*)_(\d+)\}\}")
 _MEMO_CHARS = 32_000_000
 _ESCAPED = re.compile("[\udc80-\udcff]")
 _ESCAPED_BRACE = re.compile(r"\\u007[bB]")
+_UTF8_MULTIBYTE = re.compile(
+    rb"[\xc2-\xdf][\x80-\xbf]|\xe0[\xa0-\xbf][\x80-\xbf]|[\xe1-\xec\xee\xef][\x80-\xbf]{2}"
+    rb"|\xed[\x80-\x9f][\x80-\xbf]|\xf0[\x90-\xbf][\x80-\xbf]{2}"
+    rb"|[\xf1-\xf3][\x80-\xbf]{3}|\xf4[\x80-\x8f][\x80-\xbf]{2}"
+)
+_CP1252_NOTE = "input read as Windows-1252"
+_CP1252_FALLBACK_NOTE = (
+    "output has characters that do not exist in Windows-1252, so it was written as UTF-8"
+)
 _NUL_ERROR = (
     "input contains NUL characters: it is probably UTF-16 or UTF-32 without a byte "
     "order mark, or binary. Convert it to UTF-8 first"
@@ -57,11 +66,33 @@ def decode_bytes(data: bytes) -> tuple[str, str]:
                 raise TranscriptFormatError(
                     f"input is not valid {encoding.upper()} at byte {exc.start}"
                 ) from exc
+    try:
+        return data.decode("utf-8"), "utf-8"
+    except UnicodeDecodeError:
+        pass
+    # Invalid UTF-8 with no valid multi-byte sequence at all, that decodes cleanly
+    # as Windows-1252, is a legacy file: read it as such so accented names match.
+    if _UTF8_MULTIBYTE.search(data) is None:
+        try:
+            return data.decode("cp1252"), "cp1252"
+        except UnicodeDecodeError:
+            pass
     return data.decode("utf-8", errors="surrogateescape"), "utf-8"
 
 
 def encode_text(text: str, encoding: str) -> bytes:
     return text.encode(encoding, errors="surrogateescape" if encoding == "utf-8" else "strict")
+
+
+def encode_output(text: str, encoding: str) -> tuple[bytes, str | None]:
+    # Windows-1252 output falls back to UTF-8 when a character does not fit, which
+    # can only come from a restored value: tokens are ASCII.
+    if encoding == "cp1252":
+        try:
+            return text.encode("cp1252"), None
+        except UnicodeEncodeError:
+            return encode_text(text, "utf-8"), _CP1252_FALLBACK_NOTE
+    return encode_text(text, encoding), None
 
 
 def _check_text(text: str) -> None:
@@ -85,7 +116,7 @@ class TranscriptResult:
         return dump_map(self.token_map)
 
     def to_bytes(self) -> bytes:
-        return encode_text(self.text, self.encoding)
+        return encode_output(self.text, self.encoding)[0]
 
 
 class RestoredText(str):
@@ -292,8 +323,18 @@ class TranscriptRedactor:
                 f"{stray} byte(s) are not valid UTF-8 and were kept unchanged; a name or "
                 "value that contains them is not matched"
             )
+        if encoding == "cp1252":
+            result.report["notes"].append(_CP1252_NOTE)
+            if encode_output(result.text, encoding)[1] is not None:
+                result.report["notes"].append(_CP1252_FALLBACK_NOTE)
+                encoding = "utf-8"
         result.report["encoding"] = encoding
-        return TranscriptResult(result.text, result.token_map, result.report, None, encoding)
+        token_map = result.token_map
+        if encoding == "cp1252":
+            # An all-ASCII redacted copy carries no hint of its encoding, so the
+            # map remembers it for restore.
+            token_map = {**token_map, "source_encoding": "cp1252"}
+        return TranscriptResult(result.text, token_map, result.report, None, encoding)
 
     def redact_text(
         self, text: str, *, format: FormatOption = "auto", filename: str | None = None
@@ -562,5 +603,7 @@ __all__ = [
     "TranscriptResult",
     "decode_bytes",
     "dump_map",
+    "encode_output",
+    "encode_text",
     "restore",
 ]

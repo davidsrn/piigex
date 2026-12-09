@@ -38,7 +38,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     git email address.
   - Output and map files are written atomically. CRLF line endings and the byte
     order mark are kept. UTF-16 and UTF-32 are read when they start with a byte
-    order mark; stray non-UTF-8 bytes are kept unchanged and noted; input with NUL
+    order mark; a legacy file is read and written back as Windows-1252; stray
+    non-UTF-8 bytes are kept unchanged and noted; input with NUL
     characters is refused. The transcript code loads on first use, so
     `import piigex` is not slower.
   - See `docs/transcript.md` and `examples/transcript_redact.py`.

@@ -122,7 +122,12 @@ def _emit(path: str | None, text: str, data: bytes) -> None:
 
 
 def _cmd_transcript(args: argparse.Namespace) -> int:
-    from piigex.transcript.redactor import TranscriptRedactor, dump_map, encode_text
+    from piigex.transcript.redactor import (
+        TranscriptRedactor,
+        dump_map,
+        encode_output,
+        encode_text,
+    )
     from piigex.transcript.segments import TranscriptFormatError
 
     if args.map_path == "-":
@@ -172,7 +177,7 @@ def _cmd_transcript(args: argparse.Namespace) -> int:
         )
         return 1
     try:
-        out = encode_text(result.text, result.encoding)
+        out, _ = encode_output(result.text, result.encoding)
         if args.map_path:
             data = encode_text(dump_map(result.token_map), "utf-8")
             _atomic_write(args.map_path, data, private=True)
@@ -194,7 +199,7 @@ def _cmd_transcript(args: argparse.Namespace) -> int:
 
 
 def _cmd_restore(args: argparse.Namespace) -> int:
-    from piigex.transcript.redactor import decode_bytes, encode_text, restore
+    from piigex.transcript.redactor import decode_bytes, encode_output, restore
     from piigex.transcript.segments import TranscriptFormatError
 
     if args.map_path == "-":
@@ -218,6 +223,9 @@ def _cmd_restore(args: argparse.Namespace) -> int:
         return 2
     try:
         text, encoding = decode_bytes(data)
+        source = token_map.get("source_encoding") if isinstance(token_map, dict) else None
+        if encoding == "utf-8" and source == "cp1252" and data.isascii():
+            encoding = "cp1252"
         restored = restore(text, token_map)
     except TranscriptFormatError as exc:
         _err(f"{exc}; nothing written")
@@ -226,7 +234,10 @@ def _cmd_restore(args: argparse.Namespace) -> int:
         _err(str(exc))
         return 2
     try:
-        _emit(args.output, str(restored), encode_text(restored, encoding))
+        data, note = encode_output(str(restored), encoding)
+        _emit(args.output, str(restored), data)
+        if note:
+            _err(f"note: {note}")
     except UnicodeEncodeError:
         _err(f"a restored value cannot be written as {encoding}; nothing written")
         return 2

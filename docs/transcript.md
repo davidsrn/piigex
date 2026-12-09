@@ -67,10 +67,17 @@ counted in the report.
 - Input is read as UTF-8, with or without a byte order mark. UTF-16 and UTF-32 are read
   when the file starts with their byte order mark (Windows PowerShell 5 writes UTF-16
   this way). The output is written in the same encoding, with the same mark.
-- Bytes that are not valid UTF-8 are kept unchanged in the output, and the rest of the
-  file is still scanned. A name or value that contains such a byte is not matched, so
-  the report and stderr carry a note with the number of bytes. Convert legacy
-  encodings such as Windows-1252 to UTF-8 first.
+- A file that is not valid UTF-8, has no UTF-8 multi-byte character anywhere and
+  decodes cleanly as Windows-1252 is read as Windows-1252 (common for older Windows
+  logs). The note "input read as Windows-1252" is printed, the output is written as
+  Windows-1252, and the map records `"source_encoding": "cp1252"` so `restore` writes
+  the values back in that encoding. When a restored value has a character that
+  Windows-1252 lacks, the output is written as UTF-8 and a note says so.
+- Otherwise, bytes that are not valid UTF-8 (a mostly UTF-8 file with a few stray
+  bytes) are kept unchanged in the output, and the rest of the file is still scanned.
+  A name or value that contains such a byte is not matched, so the report and stderr
+  carry a note with the number of bytes. Converting such a file to UTF-8 first gives
+  the best result.
 - Input that contains NUL characters is refused with exit status 2 and nothing is
   written. This is usually UTF-16 or UTF-32 without a byte order mark, or a binary
   file. A UTF-16 or UTF-32 file whose length does not fit the encoding is refused
