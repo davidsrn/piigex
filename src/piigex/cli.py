@@ -108,18 +108,46 @@ def _stage(path: str, data: bytes, *, private: bool = False) -> str:
     return tmp
 
 
+class PartialWriteError(OSError):
+    def __init__(self, path: str, cause: OSError) -> None:
+        super().__init__(cause.errno, cause.strerror or str(cause))
+        self.path = path
+
+
 def _publish(staged: list[tuple[str, str]]) -> None:
     # Every file is fully written to a temporary file first; they are renamed into
-    # place only after all of them were written, so a failure leaves none behind.
+    # place only after all of them were written. If a later rename fails, the
+    # files already renamed get their old content back (or are removed when they
+    # did not exist), so an output never sits next to a map from another run.
+    done: list[tuple[str, bytes | None]] = []
     try:
         while staged:
             tmp, path = staged[0]
+            old = None
+            if len(staged) > 1:
+                with contextlib.suppress(FileNotFoundError):
+                    old = Path(path).read_bytes()
             os.replace(tmp, path)
             staged.pop(0)
+            done.append((path, old))
+    except OSError:
+        _roll_back(done)
+        raise
     finally:
         for tmp, _ in staged:
             with contextlib.suppress(OSError):
                 os.unlink(tmp)
+
+
+def _roll_back(done: list[tuple[str, bytes | None]]) -> None:
+    for path, old in reversed(done):
+        try:
+            if old is None:
+                os.unlink(path)
+            else:
+                _publish([(_stage(path, old, private=True), path)])
+        except OSError as exc:
+            raise PartialWriteError(path, exc) from exc
 
 
 def _atomic_write(path: str, data: bytes, *, private: bool = False) -> None:
@@ -204,18 +232,25 @@ def _cmd_transcript(args: argparse.Namespace) -> int:
     try:
         out, _ = encode_output(result.text, result.encoding)
         to_file = bool(args.output) and args.output != "-"
-        if to_file:
-            staged.append((_stage(args.output, out), args.output))
+        # The map goes first: when it cannot be replaced, the output is untouched.
         if args.map_path:
             data = encode_text(dump_map(result.token_map), "utf-8")
             staged.append((_stage(args.map_path, data, private=True), args.map_path))
+        if to_file:
+            staged.append((_stage(args.output, out), args.output))
+        _publish(staged)
         if not to_file:
             _emit(None, result.text, out)
-        _publish(staged)
     except UnicodeEncodeError:  # pragma: no cover
         # Defensive: the input was decoded strictly in this encoding (or with
         # surrogateescape) and tokens are ASCII, so the output always encodes.
         _err(f"the output cannot be written as {result.encoding}; nothing written")
+        return 2
+    except PartialWriteError as exc:
+        _err(
+            f"cannot write: {exc.strerror}; {exc.path} could not be put back and does not "
+            "match the other files of this run; delete it"
+        )
         return 2
     except OSError as exc:
         _err(f"cannot write: {exc.strerror or exc}; nothing written")

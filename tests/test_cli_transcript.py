@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -670,6 +671,79 @@ def test_output_write_failure_leaves_no_map(cli: Any, tmp_path: Path) -> None:
 def test_stdout_output_with_map_failure_writes_nothing(cli: Any, tmp_path: Path) -> None:
     src = write(tmp_path / "in.txt", "my name is Jo Park")
     r = cli(["transcript", str(src), "--map", str(tmp_path / "no" / "m.json")])
+    assert (r.code, r.out) == (2, b"")
+
+
+def _fail_replace(monkeypatch: pytest.MonkeyPatch, dst: Path) -> None:
+    real = os.replace
+
+    def replace(src: str, target: str) -> None:
+        if Path(target) == dst:
+            raise OSError(13, "Access is denied")
+        real(src, target)
+
+    monkeypatch.setattr("piigex.cli.os.replace", replace)
+
+
+def test_output_rename_failure_restores_old_map(
+    cli: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out, mp = tmp_path / "o.txt", tmp_path / "m.json"
+    first = write(tmp_path / "a.txt", "my name is Ana Ruiz")
+    assert cli(["transcript", str(first), "-o", str(out), "--map", str(mp)]).code == 0
+    old_out, old_map = out.read_bytes(), mp.read_bytes()
+    second = write(tmp_path / "b.txt", "my name is Marta Nunez, hi")
+    _fail_replace(monkeypatch, out)
+    r = cli(["transcript", str(second), "-o", str(out), "--map", str(mp)])
+    assert r.code == 2 and "nothing written" in r.err
+    assert (out.read_bytes(), mp.read_bytes()) == (old_out, old_map)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["a.txt", "b.txt", "m.json", "o.txt"]
+
+
+def test_output_rename_failure_removes_new_map(
+    cli: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    src = write(tmp_path / "in.txt", "my name is Jo Park")
+    out = tmp_path / "o.txt"
+    _fail_replace(monkeypatch, out)
+    r = cli(["transcript", str(src), "-o", str(out), "--map", str(tmp_path / "m.json")])
+    assert r.code == 2 and "nothing written" in r.err
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["in.txt"]
+
+
+def test_failed_rollback_names_the_stale_file(
+    cli: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out, mp = tmp_path / "o.txt", tmp_path / "m.json"
+    first = write(tmp_path / "a.txt", "my name is Ana Ruiz")
+    assert cli(["transcript", str(first), "-o", str(out), "--map", str(mp)]).code == 0
+    second = write(tmp_path / "b.txt", "my name is Marta Nunez, hi")
+    real = os.replace
+    seen = {"map": 0}
+
+    def replace(src: str, target: str) -> None:
+        if Path(target) == out:
+            raise OSError(13, "Access is denied")
+        if Path(target) == mp:
+            seen["map"] += 1
+            if seen["map"] == 2:
+                raise OSError(13, "Access is denied")
+        real(src, target)
+
+    monkeypatch.setattr("piigex.cli.os.replace", replace)
+    r = cli(["transcript", str(second), "-o", str(out), "--map", str(mp)])
+    assert r.code == 2
+    assert str(mp) in r.err and "delete it" in r.err and "nothing written" not in r.err
+    assert not [p for p in tmp_path.iterdir() if p.suffix == ".tmp"]
+
+
+def test_stdout_is_written_after_the_map(
+    cli: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    src = write(tmp_path / "in.txt", "my name is Jo Park")
+    mp = tmp_path / "m.json"
+    _fail_replace(monkeypatch, mp)
+    r = cli(["transcript", str(src), "--map", str(mp)])
     assert (r.code, r.out) == (2, b"")
 
 
