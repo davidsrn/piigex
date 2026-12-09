@@ -185,6 +185,48 @@ for m in piigex.scan_json(payload):
 Keys that contain `.`, `[`, or `]` are bracket-quoted in the path
 (`segment["weird.key"]`) so the segments stay unambiguous.
 
+When `secrets_assignment` is enabled, a value whose dict key names a
+credential (`password`, `DB_PASS`, `apiKey`, `client_secret`, `pin` and so on)
+is treated as a secret as a whole. `clean_json` replaces a string with
+`{{SECRETS_ASSIGNMENT}}` and `scan_json` reports one match covering it. Only
+pure placeholders are left alone and scanned as usual: `${...}`, `{{...}}`,
+`<...>`, `%(...)s`, `$VAR`, empty strings, `***` or `xxx` masks and words such
+as `changeme`. Lists and tuples under such a key are handled element by
+element. An integer with 4 or more digits is replaced too, and since the
+token is a string, `{"pin": 1234}` becomes `{"pin": "{{SECRETS_ASSIGNMENT}}"}`.
+
+## Secrets preset
+
+The `secrets` region (API keys, tokens, private keys, credentials in URLs and
+assignments) is off by default. `piigex.presets.SECRET_DETECTORS` is a tuple
+of every secrets detector name and is the supported way to turn the region on:
+
+```python
+from piigex import Scrubber
+from piigex.presets import SECRET_DETECTORS
+
+s = Scrubber(detectors=list(SECRET_DETECTORS))
+```
+
+`piigex.presets.is_secret_key(name)` returns whether a key name counts as a
+credential. It is the same rule `secrets_assignment` applies to keys in text
+and to dict keys in `clean_json`.
+
+### Known limits of `secrets_assignment`
+
+- Values must be 4 to 4096 characters. A longer value is not matched at all.
+- The key text before and after the keyword is capped at 128 characters each.
+- A quoted value stays on one line. When the closing quote is missing, the
+  value runs to the end of the line.
+- An unquoted value ends at whitespace or a quote, so `password=correct horse`
+  redacts only `correct`.
+- Short keywords (`pass`, `pwd`, `auth`, `pin`, access and private keys) count only
+  at the start of a key word, so `DB_PASS` and `redisPass` match but `bypass` does
+  not. Long keywords (password, passwd, secret, token, api key, credentials) also match
+  when glued to letters in front, as in `PGPASSWORD` or `clientsecret`.
+- Keys whose last word is a setting such as `timeout`, `port`, `count`, `type` or
+  `endpoint` are not credentials (`auth_timeout`, `token_endpoint`).
+
 ## `TokenMap`
 
 ```python

@@ -65,10 +65,10 @@ cat payload.json | piigex scan  --json    # match list with "path" field
 
 ## Coverage
 
-102 detectors across 33 regions. 81 are on by default. The other 21
-(phone numbers, low-risk shape-only IDs and bare digit IDs with a weak check digit)
-are off, since they produce more false positives. Turn them on by name with
-`detectors=[...]`.
+114 detectors across 34 regions. 81 are on by default. The other 33
+(phone numbers, low-risk shape-only IDs, bare digit IDs with a weak check digit
+and secrets) are off, since they produce more false positives. Turn them on by name
+with `detectors=[...]`.
 
 | Region | Default-on detectors |
 |--------|---------------------|
@@ -113,6 +113,19 @@ Opt-in detectors (default disabled, `feasibility="medium"`):
 - Shape-only IDs: `es_passport`, `es_matricula`, `fr_cni`, `pt_passport`, `nl_passport`, `be_ogm_vcs_delimited`, `us_passport`
 - Canada: `ca_bn`, `ca_bc_phn`
 - Bare digit IDs with a weak check digit: `au_tfn`, `au_acn`, `no_orgnr`
+- Secrets (`feasibility="high"`): `secrets_aws_access_key`, `secrets_github_token`,
+  `secrets_gitlab_token`, `secrets_slack_token`, `secrets_stripe_key`,
+  `secrets_anthropic_key`, `secrets_openai_key`, `secrets_google_api_key`, `secrets_jwt`,
+  `secrets_private_key`, `secrets_url_credentials`, `secrets_assignment`. These catch API
+  keys, tokens, PEM and PGP private keys, passwords in URLs and assignments whose key
+  names a credential (`KEY=value`, `KEY: value`, `"key": "value"`, `'key' => 'value'`).
+  `secrets_url_credentials` replaces only `user:password`, and `secrets_assignment`
+  replaces only the value, so `DB_PASSWORD=hunter22` becomes
+  `DB_PASSWORD={{SECRETS_ASSIGNMENT}}`. With `secrets_assignment` on, `clean_json` and
+  `scan_json` also treat a whole value under a credential-named dict key as a secret,
+  so `{"password": "hunter 22"}` becomes `{"password": "{{SECRETS_ASSIGNMENT}}"}`. The
+  full list is in `piigex.presets.SECRET_DETECTORS`:
+  `Scrubber(detectors=list(SECRET_DETECTORS))`.
 
 Enable them by name: `Scrubber(detectors=["us_phone", "us_passport", ...])`. They
 stay off by default because phone numbers and shape-only IDs are noisier, and a
@@ -134,7 +147,7 @@ adds a further 560 MB.
 
 | Library | Approach | Net install size | Structured IDs | Requires ML |
 |---------|----------|------------------|----------------|-------------|
-| **piigex** | regex + checksum | **~6 MB** | 102 (81 default + 21 opt-in) | No |
+| **piigex** | regex + checksum | **~6 MB** | 114 (81 default + 33 opt-in) | No |
 | commonregex | regex only | ~6 KB | None | No |
 | piiregex | regex only | ~4 KB | None | No |
 | scrubadub | regex + optional NLP | ~335 MB | Limited (IBAN only) | Optional |

@@ -19,6 +19,7 @@ REGION_NAMES = {
     "it": "Italy", "lt": "Lithuania", "lv": "Latvia", "nl": "Netherlands", "no": "Norway",
     "nz": "New Zealand", "pl": "Poland", "pt": "Portugal", "ro": "Romania", "se": "Sweden",
     "si": "Slovenia", "sk": "Slovakia", "us": "United States", "intl": "International",
+    "secrets": "Secrets (API keys, tokens)",
 }
 
 DETECTOR_NOTES: dict[str, str] = {
@@ -74,8 +75,8 @@ def main() -> None:
     out.write(
         f"piigex has {total} detectors across {len(by_region)} regions. "
         f"{default_on} of them are on by default. The other {opt_in} are opt-in: "
-        "phone numbers, shape-only identifiers and bare digit IDs with a weak check "
-        "digit, kept off because they produce "
+        "phone numbers, shape-only identifiers, bare digit IDs with a weak check "
+        "digit and secrets, kept off because they produce "
         "more false positives.\n\n"
     )
     out.write(
@@ -143,6 +144,16 @@ def main() -> None:
         "`min_feasibility` and `regions` only narrow the default set; they do not "
         "promote a `default_enabled=False` detector into the active set. Always pass "
         "opt-in detectors by name.\n\n"
+        "The `secrets` region covers API keys, access tokens, PEM private keys, passwords "
+        "in URLs and `KEY=value` lines whose key names a credential. These detectors are "
+        "`high` feasibility but stay off by default, because they target pasted "
+        "credentials (chat transcripts, logs, env dumps) rather than personal data. "
+        "`piigex.presets.SECRET_DETECTORS` lists them all:\n\n"
+        "```python\n"
+        "from piigex import Scrubber\n"
+        "from piigex.presets import SECRET_DETECTORS\n\n"
+        "s = Scrubber(detectors=list(SECRET_DETECTORS))\n"
+        "```\n\n"
         "## Regenerating this page\n\n"
         "This file is generated from the live detector registry. After you add or modify "
         "a detector, regenerate it with:\n\n"

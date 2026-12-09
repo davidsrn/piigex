@@ -1,0 +1,131 @@
+[
+  {
+    "title": "Report help",
+    "create_time": 1793000000.1,
+    "mapping": {
+      "root": {
+        "id": "root",
+        "message": null,
+        "parent": null,
+        "children": []
+      },
+      "sys": {
+        "id": "sys",
+        "message": {
+          "id": "sys",
+          "author": {
+            "role": "system",
+            "name": null,
+            "metadata": {}
+          },
+          "create_time": 1793000000.5,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "You are a helpful assistant."
+            ]
+          },
+          "status": "finished_successfully",
+          "metadata": {}
+        },
+        "parent": null,
+        "children": []
+      },
+      "ctx": {
+        "id": "ctx",
+        "message": {
+          "id": "ctx",
+          "author": {
+            "role": "user",
+            "name": null,
+            "metadata": {}
+          },
+          "create_time": 1793000000.5,
+          "content": {
+            "content_type": "text",
+            "parts": []
+          },
+          "status": "finished_successfully",
+          "metadata": {
+            "user_context_message_data": {
+              "about_user_message": "I am Marta Núñez from Sevilla.",
+              "about_model_message": "Call me Marta."
+            }
+          }
+        },
+        "parent": null,
+        "children": []
+      },
+      "u1": {
+        "id": "u1",
+        "message": {
+          "id": "u1",
+          "author": {
+            "role": "user",
+            "name": null,
+            "metadata": {}
+          },
+          "create_time": 1793000000.5,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Hi, I'm Marta Núñez.",
+              {
+                "asset_pointer": "file-service://x"
+              }
+            ]
+          },
+          "status": "finished_successfully",
+          "metadata": {}
+        },
+        "parent": null,
+        "children": []
+      },
+      "a1": {
+        "id": "a1",
+        "message": {
+          "id": "a1",
+          "author": {
+            "role": "assistant",
+            "name": null,
+            "metadata": {}
+          },
+          "create_time": 1793000000.5,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Hello Marta!"
+            ]
+          },
+          "status": "finished_successfully",
+          "metadata": {}
+        },
+        "parent": null,
+        "children": []
+      },
+      "t1": {
+        "id": "t1",
+        "message": {
+          "id": "t1",
+          "author": {
+            "role": "tool",
+            "name": null,
+            "metadata": {}
+          },
+          "create_time": 1793000000.5,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "my name is Search Result"
+            ]
+          },
+          "status": "finished_successfully",
+          "metadata": {}
+        },
+        "parent": null,
+        "children": []
+      }
+    },
+    "conversation_id": "6a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+  }
+]
