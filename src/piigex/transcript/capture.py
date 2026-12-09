@@ -465,7 +465,7 @@ _USER_GUARDS: tuple[tuple[str, ...], ...] = (
 
 def iter_contexts(text: str) -> Iterator[ContextHit]:
     low = text.lower()
-    for pat, guards in zip(USER_CONTEXTS, _USER_GUARDS):
+    for pat, guards in zip(USER_CONTEXTS, _USER_GUARDS, strict=True):
         if not any(g in low for g in guards):
             continue
         for m in pat.finditer(text):
