@@ -15,6 +15,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `1234567893` as `us_npi` instead of `bg_pnf`. It never enables a detector
   and never lets a shorter match win. Unknown entries are ignored, and the
   default `None` keeps the alphabetical tie-break.
+- **Secrets region** (`secrets`) with twelve opt-in detectors, all hand-rolled,
+  `feasibility="high"` and `default_enabled=False`. The default `Scrubber()` is
+  unchanged. They target credentials pasted into AI chat transcripts, logs and
+  env dumps:
+  - Prefix-shaped keys: `secrets_aws_access_key`, `secrets_github_token`,
+    `secrets_gitlab_token`, `secrets_slack_token` (including Slack webhook
+    URLs), `secrets_stripe_key` (secret and restricted keys only; publishable
+    `pk_` keys are public), `secrets_anthropic_key`, `secrets_openai_key` and
+    `secrets_google_api_key`. OpenAI keys exclude `sk-ant-` and must contain a
+    digit, which keeps kebab-case words like `sk-some-long-name` out.
+  - `secrets_jwt`: three base64url segments. The header must decode to a JSON
+    object with an `alg` key.
+  - `secrets_private_key`: a PEM `PRIVATE KEY` block whose BEGIN and END labels
+    match. Literal `\n` escapes from undecoded JSON are accepted. The body stops
+    at a nested BEGIN line so a truncated block cannot swallow the next one.
+  - `secrets_url_credentials`: replaces only `user:password` in
+    `scheme://user:password@host`, so the scheme and host stay readable.
+  - `secrets_assignment`: `KEY=value`, `KEY: value` and `"key": "value"` where
+    the key contains password, secret, token, api key, access key, private key,
+    client secret, auth or credential. Only the value is replaced, so
+    `DB_PASSWORD=hunter22` becomes `DB_PASSWORD={{SECRETS_ASSIGNMENT}}`. Keys
+    such as `max_tokens`, `tokenizer`, `author`, `PWD` and `OLDPWD` are skipped.
+  - URL credentials and assignments reject placeholders (`***`, `xxxx`,
+    `<password>`, `${VAR}`, `$VAR`, `%VAR%`, `null`, `changeme`, an existing
+    `{{TOKEN}}`, a single repeated character) and code expressions such as
+    `os.environ[...]`, `getenv(...)` and `process.env.X`.
+  - `piigex.presets.SECRET_DETECTORS` lists every secrets detector:
+    `Scrubber(detectors=list(SECRET_DETECTORS))`.
+- `Detector.value_group`: an optional named group in the detector pattern. When
+  set, the match span, value and validator input come from that group, so a
+  detector can redact part of what it matches. The group name must start with
+  the detector name and an underscore; `Scrubber` raises `ValueError` otherwise.
 - **UK region** with four Tier-1 detectors, all default-on with `feasibility="high"`:
   - `gb_nhs`: NHS Number. Uses `stdnum.gb.nhs`. Weighted mod-11 checksum:
     weights (10, 9, 8, 7, 6, 5, 4, 3, 2) over the first 9 digits; check digit

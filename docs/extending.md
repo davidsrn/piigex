@@ -82,6 +82,18 @@ register(ExampleDetector())
 - Validators must never raise on shape-conforming input. Catch `ValueError`
   inside `int()` calls and return `False` instead.
 
+### Redacting part of a match with `value_group`
+
+Python's `re` only allows fixed-width lookbehind, so a pattern sometimes has
+to consume context it should not redact, such as the key in `DB_PASSWORD=...`.
+Set `value_group` to the name of a group in your pattern and the engine
+reports only that group: `Match.start`, `Match.end` and `Match.value` cover
+the group, `validate` receives the group text, and `clean()` keeps the rest
+of the match as written. The group name must start with the detector name
+plus an underscore (for example `secrets_assignment_value`), because all
+patterns share one group namespace in the combined regex. `Scrubber` raises
+`ValueError` if the group is missing or not prefixed.
+
 ### `feasibility` and `default_enabled`
 
 | Feasibility | Default | Examples |

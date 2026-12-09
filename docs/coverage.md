@@ -1,6 +1,6 @@
 # Coverage
 
-piigex has 91 detectors across 28 regions. 73 of them are on by default. The other 18 are opt-in: phone numbers and shape-only identifiers, kept off because they produce more false positives.
+piigex has 103 detectors across 29 regions. 73 of them are on by default. The other 30 are opt-in: phone numbers, shape-only identifiers and secrets, kept off because they produce more false positives.
 
 Each detector pairs a pre-compiled regex with a checksum validator. Validators delegate to `python-stdnum` where possible and are hand-rolled otherwise. With `validate=True` (the default), only checksum-valid matches are redacted.
 
@@ -39,6 +39,7 @@ Each detector pairs a pre-compiled regex with a checksum validator. Validators d
 | Portugal (`pt`) | 5 | 3 | 2 |
 | Romania (`ro`) | 2 | 2 | 0 |
 | Sweden (`se`) | 2 | 2 | 0 |
+| Secrets (API keys, tokens) (`secrets`) | 12 | 0 | 12 |
 | Slovenia (`si`) | 2 | 2 | 0 |
 | Slovakia (`sk`) | 1 | 1 | 0 |
 | United States (`us`) | 11 | 9 | 2 |
@@ -247,6 +248,23 @@ Each detector pairs a pre-compiled regex with a checksum validator. Validators d
 | `se_orgnr` | `{{SE_ORGNR}}` | high | on |
 | `se_personnummer` | `{{SE_PERSONNUMMER}}` | high | on |
 
+### Secrets (API keys, tokens) (`secrets`)
+
+| Detector name | Token | Feasibility | Default |
+|---|---|---|---|
+| `secrets_anthropic_key` | `{{SECRETS_ANTHROPIC_KEY}}` | high | off |
+| `secrets_assignment` | `{{SECRETS_ASSIGNMENT}}` | high | off |
+| `secrets_aws_access_key` | `{{SECRETS_AWS_ACCESS_KEY}}` | high | off |
+| `secrets_github_token` | `{{SECRETS_GITHUB_TOKEN}}` | high | off |
+| `secrets_gitlab_token` | `{{SECRETS_GITLAB_TOKEN}}` | high | off |
+| `secrets_google_api_key` | `{{SECRETS_GOOGLE_API_KEY}}` | high | off |
+| `secrets_jwt` | `{{SECRETS_JWT}}` | high | off |
+| `secrets_openai_key` | `{{SECRETS_OPENAI_KEY}}` | high | off |
+| `secrets_private_key` | `{{SECRETS_PRIVATE_KEY}}` | high | off |
+| `secrets_slack_token` | `{{SECRETS_SLACK_TOKEN}}` | high | off |
+| `secrets_stripe_key` | `{{SECRETS_STRIPE_KEY}}` | high | off |
+| `secrets_url_credentials` | `{{SECRETS_URL_CREDENTIALS}}` | high | off |
+
 ### Slovenia (`si`)
 
 | Detector name | Token | Feasibility | Default |
@@ -299,6 +317,15 @@ s = Scrubber(detectors=["us_phone", "us_passport", "intl_phone_e164"])
 ```
 
 `min_feasibility` and `regions` only narrow the default set; they do not promote a `default_enabled=False` detector into the active set. Always pass opt-in detectors by name.
+
+The `secrets` region covers API keys, access tokens, PEM private keys, passwords in URLs and `KEY=value` lines whose key names a credential. These detectors are `high` feasibility but stay off by default, because they target pasted credentials (chat transcripts, logs, env dumps) rather than personal data. `piigex.presets.SECRET_DETECTORS` lists them all:
+
+```python
+from piigex import Scrubber
+from piigex.presets import SECRET_DETECTORS
+
+s = Scrubber(detectors=list(SECRET_DETECTORS))
+```
 
 ## Regenerating this page
 

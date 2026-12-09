@@ -65,9 +65,9 @@ cat payload.json | piigex scan  --json    # match list with "path" field
 
 ## Coverage
 
-91 detectors across 28 regions. 73 are on by default. The other 18
-(phone numbers and low-risk shape-only IDs) are off, since they produce more false
-positives. Turn them on by name with `detectors=[...]`.
+103 detectors across 29 regions. 73 are on by default. The other 30
+(phone numbers, low-risk shape-only IDs and secrets) are off, since they produce more
+false positives. Turn them on by name with `detectors=[...]`.
 
 | Region | Default-on detectors |
 |--------|---------------------|
@@ -106,6 +106,15 @@ Opt-in detectors (default disabled, `feasibility="medium"`):
 - Phone: `intl_phone_e164`, `es_phone`, `it_phone`, `fr_phone`, `de_phone`, `pt_phone`, `nl_phone`, `be_phone`, `us_phone`
 - Shape-only IDs: `es_passport`, `es_matricula`, `fr_cni`, `pt_passport`, `nl_passport`, `be_ogm_vcs_delimited`, `us_passport`
 - Canada: `ca_bn`, `ca_bc_phn`
+- Secrets (`feasibility="high"`): `secrets_aws_access_key`, `secrets_github_token`,
+  `secrets_gitlab_token`, `secrets_slack_token`, `secrets_stripe_key`,
+  `secrets_anthropic_key`, `secrets_openai_key`, `secrets_google_api_key`, `secrets_jwt`,
+  `secrets_private_key`, `secrets_url_credentials`, `secrets_assignment`. These catch API
+  keys, tokens, PEM private keys, passwords in URLs and `KEY=value` lines whose key names
+  a credential. `secrets_url_credentials` replaces only `user:password`, and
+  `secrets_assignment` replaces only the value, so `DB_PASSWORD=hunter22` becomes
+  `DB_PASSWORD={{SECRETS_ASSIGNMENT}}`. The full list is in
+  `piigex.presets.SECRET_DETECTORS`: `Scrubber(detectors=list(SECRET_DETECTORS))`.
 
 Enable them by name: `Scrubber(detectors=["us_phone", "us_passport", ...])`. They
 stay off by default because phone numbers and shape-only IDs are noisier. The
@@ -125,7 +134,7 @@ adds a further 560 MB.
 
 | Library | Approach | Net install size | Structured IDs | Requires ML |
 |---------|----------|------------------|----------------|-------------|
-| **piigex** | regex + checksum | **~6 MB** | 90 (72 default + 18 opt-in) | No |
+| **piigex** | regex + checksum | **~6 MB** | 103 (73 default + 30 opt-in) | No |
 | commonregex | regex only | ~6 KB | None | No |
 | piiregex | regex only | ~4 KB | None | No |
 | scrubadub | regex + optional NLP | ~335 MB | Limited (IBAN only) | Optional |
