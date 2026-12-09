@@ -4,9 +4,11 @@ A small PII detection and redaction library for structured identifiers. It uses 
 plus checksum validation. There is no ML model, no NLP pipeline, and no large dependency tree.
 
 Use it to sanitize chatbot input before it hits an LLM, scrub logs, or redact customer
-support transcripts. Coverage spans 24 EU member states, the United Kingdom, the United States,
-Canada, and international identifiers including IBAN, BIC, credit cards, email, IP addresses, and
-MAC addresses, covering 28 regions in total.
+support transcripts. It covers identifiers from 42 countries: 24 EU member states, the United
+Kingdom, Iceland, Norway, Switzerland, the United States, Canada, Australia, New Zealand,
+Argentina, Brazil, Chile, Mexico, China, India, Israel, South Korea, Turkey and South Africa.
+Two more regions hold international identifiers (IBAN, BIC, credit cards, email, IP and MAC
+addresses) and API keys and other secrets, for 44 regions in total.
 
 ---
 
@@ -65,7 +67,7 @@ cat payload.json | piigex scan  --json    # match list with "path" field
 
 ## Coverage
 
-114 detectors across 34 regions. 81 are on by default. The other 33
+127 detectors across 44 regions. 93 are on by default. The other 34
 (phone numbers, low-risk shape-only IDs, bare digit IDs with a weak check digit
 and secrets) are off, since they produce more false positives. Turn them on by name
 with `detectors=[...]`.
@@ -80,9 +82,13 @@ with `detectors=[...]`.
 | PT | `pt_nif`, `pt_cc`, `pt_niss` |
 | NL | `nl_bsn`, `nl_btw` |
 | BE | `be_nn`, `be_bis`, `be_vat`, `be_eid` |
+| AR | `ar_cuit` |
 | AU | `au_abn` |
 | AT | `at_vnr` |
+| BR | `br_cpf`, `br_cnpj` |
 | BG | `bg_egn`, `bg_pnf` |
+| CL | `cl_rut` |
+| CN | `cn_ric` |
 | HR | `hr_oib` |
 | CZ | `cz_rc`, `cz_dic` |
 | DK | `dk_cpr`, `dk_cvr` |
@@ -92,17 +98,22 @@ with `detectors=[...]`.
 | GR | `gr_amka` |
 | HU | `hu_anum` |
 | IS | `is_kennitala` |
+| IN | `in_aadhaar`, `in_pan` |
 | IE | `ie_pps` |
 | LT | `lt_asmens` |
 | LV | `lv_pk` |
+| MX | `mx_curp`, `mx_rfc` |
 | NZ | `nz_ird` |
 | NO | `no_fodselsnummer`, `no_mva` |
 | PL | `pl_pesel`, `pl_nip`, `pl_regon` |
 | RO | `ro_cnp`, `ro_cf` |
 | SK | `sk_rc` |
 | SI | `si_emso`, `si_maticna` |
+| ZA | `za_idnr` |
+| KR | `kr_rrn` |
 | SE | `se_personnummer`, `se_orgnr` |
 | CH | `ch_ahv`, `ch_uid`, `ch_vat` |
+| TR | `tr_tckimlik` |
 | US | `us_ssn`, `us_ein`, `us_itin`, `us_atin`, `us_ptin`, `us_rtn`, `us_npi`, `us_dea`, `us_mbi` |
 | intl | `intl_iban`, `intl_eu_vat`, `intl_bic`, `intl_credit_card`, `intl_email`, `intl_ipv4`, `intl_ipv6`, `intl_mac` |
 
@@ -112,7 +123,7 @@ Opt-in detectors (default disabled, `feasibility="medium"`):
 - Phone: `intl_phone_e164`, `es_phone`, `it_phone`, `fr_phone`, `de_phone`, `pt_phone`, `nl_phone`, `be_phone`, `us_phone`
 - Shape-only IDs: `es_passport`, `es_matricula`, `fr_cni`, `pt_passport`, `nl_passport`, `be_ogm_vcs_delimited`, `us_passport`
 - Canada: `ca_bn`, `ca_bc_phn`
-- Bare digit IDs with a weak check digit: `au_tfn`, `au_acn`, `no_orgnr`
+- Bare digit IDs with a weak check digit: `au_tfn`, `au_acn`, `no_orgnr`, `il_idnr`
 - Secrets (`feasibility="high"`): `secrets_aws_access_key`, `secrets_github_token`,
   `secrets_gitlab_token`, `secrets_slack_token`, `secrets_stripe_key`,
   `secrets_anthropic_key`, `secrets_openai_key`, `secrets_google_api_key`, `secrets_jwt`,
@@ -130,7 +141,8 @@ Opt-in detectors (default disabled, `feasibility="medium"`):
 Enable them by name: `Scrubber(detectors=["us_phone", "us_passport", ...])`. They
 stay off by default because phone numbers and shape-only IDs are noisier, and a
 bare 8- or 9-digit number with a mod-10 or mod-11 check passes by chance far too
-often: about 45% of valid TFNs and ACNs also pass `us_ssn`. The
+often: about 45% of valid TFNs and ACNs also pass `us_ssn`, and every valid
+compact Israeli ID number is also a valid `fr_siren`. The
 `regions` and `min_feasibility` parameters only narrow the default set, so they
 cannot enable a `default_enabled=False` detector on their own.
 
@@ -147,7 +159,7 @@ adds a further 560 MB.
 
 | Library | Approach | Net install size | Structured IDs | Requires ML |
 |---------|----------|------------------|----------------|-------------|
-| **piigex** | regex + checksum | **~6 MB** | 114 (81 default + 33 opt-in) | No |
+| **piigex** | regex + checksum | **~6 MB** | 127 (93 default + 34 opt-in) | No |
 | commonregex | regex only | ~6 KB | None | No |
 | piiregex | regex only | ~4 KB | None | No |
 | scrubadub | regex + optional NLP | ~335 MB | Limited (IBAN only) | Optional |
