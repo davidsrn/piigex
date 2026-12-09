@@ -1,0 +1,762 @@
+from __future__ import annotations
+
+import getpass
+import re
+import socket
+import subprocess
+from collections.abc import Iterable, Iterator, Sequence
+from dataclasses import dataclass, field
+from typing import Literal
+
+from piigex.transcript import lexicon as lx
+from piigex.transcript.segments import Segment
+
+Strength = Literal["seed", "strong", "weak", "confirm"]
+Order = tuple[int, int, int]
+ContextKind = Literal["user", "host", "remote"]
+
+NAME_KEYS = frozenset(
+    {
+        "full_name",
+        "display_name",
+        "author_name",
+        "user_name",
+        "sender_name",
+        "given_name",
+        "family_name",
+    }
+)
+NAME_PARENT_KEYS = frozenset({"author", "user", "sender", "account", "owner", "creator"})
+
+_CAMEL_PREFIXES = frozenset({"mc", "mac", "de", "di", "da", "du", "la", "le", "van", "von"})
+
+
+@dataclass(frozen=True)
+class NameCandidate:
+    tokens: tuple[str, ...]
+    words: tuple[str, ...]
+    strength: Strength
+    order: Order
+    rule: str
+
+    @property
+    def name(self) -> str:
+        return " ".join(self.tokens)
+
+
+@dataclass(frozen=True)
+class AccountCandidate:
+    value: str
+    order: Order
+    rule: str
+    tail: str = ""
+
+
+@dataclass(frozen=True)
+class HostCandidate:
+    value: str
+    order: Order
+    always_spread: bool
+    rule: str
+
+
+@dataclass(frozen=True)
+class MailboxCandidate:
+    first: str
+    last: str
+    order: Order
+
+
+@dataclass(frozen=True)
+class ContextHit:
+    kind: ContextKind
+    value: str
+    start: int
+    end: int
+    register: bool = True
+    tail: str = ""
+    encoded: bool = False
+
+
+@dataclass
+class Captures:
+    names: list[NameCandidate] = field(default_factory=list)
+    accounts: list[AccountCandidate] = field(default_factory=list)
+    hosts: list[HostCandidate] = field(default_factory=list)
+    remotes: list[AccountCandidate] = field(default_factory=list)
+    mailboxes: list[MailboxCandidate] = field(default_factory=list)
+    capitalized: frozenset[str] = frozenset()
+
+
+@dataclass(frozen=True)
+class SelfIdentity:
+    git_name: str | None
+    account: str | None
+    host: str | None
+    notes: tuple[str, ...] = ()
+
+
+def read_self_identity() -> SelfIdentity:
+    notes: list[str] = []
+    git_name: str | None = None
+    try:
+        proc = subprocess.run(
+            ["git", "config", "user.name"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        notes.append("self: git is not available, git user name skipped")
+    else:
+        value = (proc.stdout or "").strip()
+        if proc.returncode == 0 and value:
+            git_name = value
+        else:
+            notes.append("self: git user name is not set")
+    account: str | None = None
+    try:
+        account = getpass.getuser() or None
+    except Exception:
+        notes.append("self: OS account name could not be read")
+    host: str | None = None
+    try:
+        host = socket.gethostname() or None
+    except OSError:
+        notes.append("self: host name could not be read")
+    return SelfIdentity(git_name, account, host, tuple(notes))
+
+
+# --- name shape -----------------------------------------------------------------------------
+
+_WORD = re.compile(r"[^\W\d_](?:[^\W\d_]|['’-](?=[^\W\d_])){0,63}")
+
+
+def _is_camel(word: str) -> bool:
+    for i in range(len(word) - 1):
+        if word[i].islower() and word[i + 1].isupper():
+            return word[: i + 1].casefold() not in _CAMEL_PREFIXES
+    return False
+
+
+def is_name_word(word: str, *, strict: bool) -> bool:
+    if len(word) < 2 or not word[0].isupper():
+        return False
+    return not (strict and (word.isupper() or _is_camel(word)))
+
+
+def read_tokens(text: str, pos: int, limit: int = 8) -> list[tuple[str, int, int]]:
+    out: list[tuple[str, int, int]] = []
+    n = len(text)
+    while len(out) < limit:
+        m = _WORD.match(text, pos)
+        if m is None:
+            break
+        end = m.end()
+        if end < n and text[end].isalnum():
+            break
+        word = m.group()
+        possessive = len(word) > 3 and word[-2] in "'’" and word[-1] in "sS"
+        if possessive:
+            word = word[:-2]
+            end -= 2
+        out.append((word, m.start(), end))
+        if possessive:
+            break
+        q = end
+        while q < n and q - end < 3 and text[q] in " \t":
+            q += 1
+        if q == end or q >= n or text[q] in " \t":
+            break
+        pos = q
+    return out
+
+
+@dataclass(frozen=True)
+class ParsedName:
+    tokens: tuple[str, ...]
+    words: tuple[str, ...]
+    end: int
+
+
+_INTRO_PARTICLES = lx.PARTICLES | {"y", "e"}
+_INTRO_STOP = frozenset({"i", "is", "am", "and", "but", "or", "the"})
+_STARTER_WORDS = (
+    "i is am are and but or the this that these those just not only really very so then "
+    "also thanks thank hi hello hey today tomorrow yesterday here there now please yes no "
+    "ok okay well we you it my our your let can could will would should what when where "
+    "why how "
+    "soy es estoy pero hola gracias hoy aquí ahora "
+    "je et mais bonjour merci salut ici oui non "
+    "ich und aber hallo danke heute hier ja nein bitte "
+    "sono ciao grazie oggi qui "
+    "sou mas olá oi obrigado obrigada hoje aqui "
+    "ik en maar hoi dank bedankt vandaag"
+)
+_SENTENCE_STARTERS = frozenset(lx.key(w) for w in _STARTER_WORDS.split())
+
+
+def parse_name(
+    toks: Sequence[tuple[str, int, int]],
+    *,
+    strict: bool,
+    stop_function: bool = False,
+    stop_starters: bool = False,
+    max_words: int | None = None,
+    particles: frozenset[str] = lx.PARTICLES,
+) -> ParsedName | None:
+    used: list[str] = []
+    words: list[str] = []
+    pending: list[str] = []
+    end = -1
+    for word, _start, wend in toks:
+        folded = word.casefold()
+        if words and folded in particles and len(pending) < 3:
+            pending.append(word)
+            continue
+        if max_words is not None and len(words) >= max_words:
+            break
+        if is_name_word(word, strict=strict):
+            if stop_function and not words and (folded in _INTRO_STOP or lx.is_function_word(word)):
+                break
+            if stop_starters and words and lx.key(word) in _SENTENCE_STARTERS:
+                break
+            used.extend(pending)
+            pending = []
+            used.append(word)
+            words.append(word)
+            end = wend
+            continue
+        break
+    if not words:
+        return None
+    return ParsedName(tuple(used), tuple(words), end)
+
+
+def acceptable(
+    words: Sequence[str], *, lexicon: bool, plurals: bool = False, max_words: int = 4
+) -> bool:
+    if not 1 <= len(words) <= max_words:
+        return False
+    if lx.is_stop(words[0]) or lx.is_stop(" ".join(words)):
+        return False
+    if any(lx.is_hard_stop(w) for w in words):
+        return False
+    common = lx.is_common_like if plurals else lx.is_common
+    return not (lexicon and any(common(w) for w in words))
+
+
+def full_name(text: str, *, strict: bool) -> ParsedName | None:
+    stripped = text.strip()
+    if not stripped or len(stripped) > 120:
+        return None
+    toks = read_tokens(stripped, 0)
+    parsed = parse_name(toks, strict=strict)
+    if parsed is None or parsed.end != len(stripped):
+        return None
+    if len(parsed.tokens) != len(toks):
+        return None
+    return parsed
+
+
+# --- conversational cue patterns ------------------------------------------------------------
+
+
+def _cues(phrases: Iterable[str]) -> str:
+    parts = sorted(phrases, key=lambda p: (-len(p), p))
+    return "|".join(re.escape(p).replace(r"\ ", "[ \\t]") for p in parts)
+
+
+STRONG_INTRO = re.compile(
+    r"(?<![^\W_])(?i:"
+    + _cues(
+        [
+            "my name is",
+            "call me",
+            "me llamo",
+            "mi nombre es",
+            "je m'appelle",
+            "je m’appelle",
+            "mon nom est",
+            "mon prénom est",
+            "ich heiße",
+            "ich heisse",
+            "mein name ist",
+            "mi chiamo",
+            "il mio nome è",
+            "meu nome é",
+            "me chamo",
+            "chamo-me",
+            "mijn naam is",
+            "ik heet",
+        ]
+    )
+    + r")[ \t]{1,3}"
+)
+
+WEAK_INTRO = re.compile(
+    r"(?<![^\W_])(?i:"
+    + _cues(["i'm", "i’m", "i am", "soy", "je suis", "ich bin", "sono", "sou", "ik ben"])
+    + r")[ \t]{1,3}"
+)
+
+HONORIFIC = re.compile(
+    r"(?<![^\W_])(?:Sig\.ra|Dott\.ssa|(?:Srta|Sra|Sr|Sig|Dott|Dhr|Mevr)\."
+    r"|(?:Mrs|Mr|Ms|Miss|Dr|Prof)\.?|Doña|Mme|Mlle|Herr|Frau)[ \t]{1,3}"
+)
+
+SALUTATION = re.compile(
+    r"^[ \t]{0,8}(?i:"
+    + _cues(
+        [
+            "thank you",
+            "thanks",
+            "hello",
+            "hey",
+            "hi",
+            "dear",
+            "hola",
+            "estimado",
+            "estimada",
+            "gracias",
+            "bonjour",
+            "salut",
+            "cher",
+            "chère",
+            "merci",
+            "hallo",
+            "lieber",
+            "liebe",
+            "danke",
+            "ciao",
+            "caro",
+            "cara",
+            "gentile",
+            "grazie",
+            "olá",
+            "oi",
+            "obrigado",
+            "obrigada",
+            "beste",
+            "hoi",
+            "bedankt",
+        ]
+    )
+    + r")(?:[ \t]{0,3},)?[ \t]{1,3}",
+    re.MULTILINE,
+)
+
+CLOSINGS = frozenset(
+    lx.key(p)
+    for p in (
+        "regards",
+        "best",
+        "best regards",
+        "kind regards",
+        "cheers",
+        "thanks",
+        "saludos",
+        "un saludo",
+        "atentamente",
+        "cordialement",
+        "bien à vous",
+        "mit freundlichen grüßen",
+        "mit freundlichen grüssen",
+        "viele grüße",
+        "viele grüsse",
+        "lg",
+        "cordiali saluti",
+        "saluti",
+        "atenciosamente",
+        "abraços",
+        "met vriendelijke groet",
+        "groeten",
+    )
+)
+
+LABEL_TIMESTAMP = re.compile(r"\[[0-9][0-9:.APMapm ]{0,20}\][ \t]{0,3}")
+LABEL_BOLD = re.compile(r"\*\*([^*:\n]{1,60}):\*\*")
+LABEL_HEADING = re.compile(r"#{1,6}[ \t]{1,3}([^\n#]{1,60})$")
+LABEL_COLON = re.compile(r"([^:\n]{1,60}):(?:[ \t]|$)")
+
+GIT_IDENTITY = re.compile(
+    r"^[ \t]{0,8}(?i:author|co-authored-by|signed-off-by|committer):[ \t]{0,12}([^<\n]{1,100})<",
+    re.MULTILINE,
+)
+GIT_CONFIG = re.compile(
+    r"git[ \t]{1,3}config(?:[ \t]{1,3}--(?:global|local|system))?[ \t]{1,3}user\.name[ \t]{1,3}"
+    r"(?:\"([^\"\n]{1,100})\"|'([^'\n]{1,100})'|([^\s\"'][^\n]{0,99}))"
+)
+GIT_SECTION = re.compile(r"[ \t]{0,8}\[([A-Za-z]{1,20})\][ \t]{0,8}")
+GIT_SECTION_NAME = re.compile(r"[ \t]{0,8}name[ \t]{0,4}=[ \t]{0,4}([^\n]{1,100})")
+
+MAILBOX = re.compile(r"(?<![\w.+-])([^\W\d_]{2,30})[._-]([^\W\d_]{2,30})@")
+_EMAILISH = re.compile(r"[\w.+-]{1,64}@[\w.-]{1,255}")
+_ANY_WORD = re.compile(r"(?<![^\W_])[^\W\d_]{2,64}(?![^\W_])")
+
+# --- account and host patterns --------------------------------------------------------------
+
+_UCHARS = r"[^\s\\/:*?\"<>|%,;'`(){}\[\]]"
+_PFX = r"^(?:\([^()\n]{1,38}\)[ \t]?)?"
+_TOKEN = r"\{\{[A-Z][A-Z0-9_]*_\d+\}\}"
+_PU = r"(?P<u>[a-z_][a-z0-9_-]{0,31}|" + _TOKEN + ")"
+_PH = r"(?P<h>[A-Za-z0-9][A-Za-z0-9-]{0,62}|" + _TOKEN + ")"
+
+USER_CONTEXTS: tuple[re.Pattern[str], ...] = (
+    re.compile(
+        r"(?<![A-Za-z])[A-Za-z]:(?:\\{1,2}|/)(?i:users)(?:\\{1,2}|/)(?P<u>"
+        + _UCHARS
+        + r"{1,64}(?:(?: "
+        + _UCHARS
+        + r"{1,64}){1,3}(?=[\\/>\"'])| "
+        + _UCHARS
+        + r"{1,64}\Z)?)"
+    ),
+    re.compile(
+        r"%(?:5[Cc]|2[Ff])(?i:users)%(?:5[Cc]|2[Ff])(?P<u>[A-Za-z0-9_][A-Za-z0-9._-]{0,63})"
+    ),
+    re.compile(r"%3[Aa]/(?i:users)/(?P<u>[A-Za-z0-9_][A-Za-z0-9._-]{0,63})"),
+    re.compile(
+        r"(?<![\w.-])(?:/mnt/[A-Za-z]|/System/Volumes/Data)?(?:/var)?/(?:home|Users)/"
+        r"(?P<u>[A-Za-z0-9_][A-Za-z0-9._-]{0,63})"
+    ),
+    re.compile(r"(?<![\w~/])~(?P<u>[a-z_][a-z0-9_-]{0,31})/"),
+    re.compile(
+        r"(?<![\w.+-])(?:\d{1,12}\+)?(?P<u>[A-Za-z0-9][A-Za-z0-9-]{0,38})"
+        r"@users\.noreply\.github\.com"
+    ),
+    re.compile(r"(?<![\w-])(?:[A-Za-z]--Users|-Users|-home)-(?P<u>[A-Za-z0-9_]{1,64})"),
+    re.compile(
+        r"(?<![\w\\:/.%-])[A-Za-z][A-Za-z0-9-]{0,14}\\{1,2}(?P<u>[A-Za-z0-9][A-Za-z0-9._-]{0,63})"
+    ),
+)
+_ENCODED = 6
+_DOMAIN = 7
+
+PROMPTS: tuple[re.Pattern[str], ...] = (
+    re.compile(_PFX + _PU + "@" + _PH + r":[~/][^\s$#%]{0,200}[ \t]?[$#%]", re.MULTILINE),
+    re.compile(_PFX + r"\[" + _PU + "@" + _PH + r"[ \t][^\]\n]{1,200}\][$#%]", re.MULTILINE),
+    re.compile(_PFX + _PU + "@" + _PH + r"[ \t][~/][^\s]{0,200}[ \t][%$#]", re.MULTILINE),
+    re.compile(
+        _PFX + _PU + "@" + _PH + r"[ \t](?:MINGW64|MINGW32|MSYS|UCRT64|CLANG64)(?![\w-])",
+        re.MULTILINE,
+    ),
+)
+
+REMOTES: tuple[re.Pattern[str], ...] = (
+    re.compile(r"(?<![\w.-])git@(?P<host>[A-Za-z0-9.-]{1,253}):(?P<o>[A-Za-z0-9_.-]{1,100})/"),
+    re.compile(
+        r"(?:https?|ssh|git)://(?:[^@/\s]{1,64}@)?(?P<host>[A-Za-z0-9.-]{1,253})(?::\d{1,5})?/"
+        r"(?P<o>[A-Za-z0-9_.-]{1,100})/(?P<repo>[A-Za-z0-9_.-]{1,100})"
+    ),
+)
+
+_FORGE_HOSTS = frozenset({"bitbucket.org", "codeberg.org", "sr.ht", "git.sr.ht", "dev.azure.com"})
+
+WINDOWS_HOST = re.compile(r"(?<![\w-])(?:DESKTOP|LAPTOP)-[A-Z0-9]{7}(?![\w-])")
+SUFFIX_HOST = re.compile(
+    r"(?<![\w.-])[A-Za-z0-9][A-Za-z0-9-]{0,62}(?:\.[A-Za-z0-9][A-Za-z0-9-]{0,62}){0,4}"
+    r"\.(?:local|lan|internal|corp|home\.arpa)(?![\w-]|\.\w)"
+)
+MAC_HOST_PERSON = re.compile(
+    r"(?P<n>[A-Z][a-z]{1,30})s-(?:MacBook-Pro|MacBook-Air|MacBook|MBP|iMac|Mac-mini)(?:-\d{1,3})?"
+)
+
+PATTERNS: tuple[re.Pattern[str], ...] = (
+    _WORD,
+    STRONG_INTRO,
+    WEAK_INTRO,
+    HONORIFIC,
+    SALUTATION,
+    LABEL_TIMESTAMP,
+    LABEL_BOLD,
+    LABEL_HEADING,
+    LABEL_COLON,
+    GIT_IDENTITY,
+    GIT_CONFIG,
+    GIT_SECTION,
+    GIT_SECTION_NAME,
+    MAILBOX,
+    _EMAILISH,
+    _ANY_WORD,
+    *USER_CONTEXTS,
+    *PROMPTS,
+    *REMOTES,
+    WINDOWS_HOST,
+    SUFFIX_HOST,
+    MAC_HOST_PERSON,
+)
+
+
+def _is_forge(host: str, repo: str) -> bool:
+    h = host.casefold()
+    return "git" in h or h in _FORGE_HOSTS or repo.endswith(".git")
+
+
+_USER_GUARDS: tuple[tuple[str, ...], ...] = (
+    ("users",),
+    ("users",),
+    ("users",),
+    ("/home/", "/users/"),
+    ("~",),
+    ("noreply",),
+    ("-users-", "-home-"),
+    ("\\",),
+)
+
+
+def iter_contexts(text: str) -> Iterator[ContextHit]:
+    low = text.lower()
+    for idx, (pat, guards) in enumerate(zip(USER_CONTEXTS, _USER_GUARDS, strict=True)):
+        if not any(g in low for g in guards):
+            continue
+        for m in pat.finditer(text):
+            value = m.group("u").rstrip(".")
+            if value:
+                start = m.start("u")
+                yield ContextHit(
+                    "user",
+                    value,
+                    start,
+                    start + len(value),
+                    idx != _DOMAIN,
+                    text[start : start + 130],
+                    idx == _ENCODED,
+                )
+    prompts = PROMPTS if "@" in text else ()
+    for pat in prompts:
+        for m in pat.finditer(text):
+            u, h = m.group("u"), m.group("h")
+            if not u.startswith("{{"):
+                yield ContextHit("user", u, m.start("u"), m.end("u"))
+            if not h.startswith("{{"):
+                yield ContextHit("host", h, m.start("h"), m.end("h"))
+    remotes = REMOTES if "git@" in low or "://" in low else ()
+    for i, pat in enumerate(remotes):
+        for m in pat.finditer(text):
+            if i == 1 and not _is_forge(m.group("host"), m.group("repo")):
+                continue
+            value = m.group("o").rstrip(".")
+            if value:
+                yield ContextHit("remote", value, m.start("o"), m.start("o") + len(value))
+
+
+def mac_host_person(host: str) -> str | None:
+    m = MAC_HOST_PERSON.fullmatch(host.split(".", 1)[0])
+    return m.group("n") if m else None
+
+
+# --- pass 1 ---------------------------------------------------------------------------------
+
+
+def _order(seg: Segment, offset: int) -> Order:
+    return (2, seg.index, offset)
+
+
+def _add_name(
+    out: list[NameCandidate],
+    parsed: ParsedName | None,
+    strength: Strength,
+    order: Order,
+    rule: str,
+    *,
+    lexicon: bool,
+    min_words: int = 1,
+    max_words: int = 4,
+) -> None:
+    if parsed is None or not min_words <= len(parsed.words) <= max_words:
+        return
+    if not acceptable(parsed.words, lexicon=lexicon, max_words=max_words):
+        return
+    out.append(NameCandidate(parsed.tokens, parsed.words, strength, order, rule))
+
+
+def _cue_names(seg: Segment, out: list[NameCandidate]) -> None:
+    text = seg.text
+    for m in STRONG_INTRO.finditer(text):
+        parsed = parse_name(
+            read_tokens(text, m.end(), limit=16),
+            strict=False,
+            stop_function=True,
+            stop_starters=True,
+            max_words=6,
+            particles=_INTRO_PARTICLES,
+        )
+        if parsed is not None and len(parsed.words) == 1:
+            word = parsed.words[0]
+            if lx.is_common(word) and lx.key(word) not in lx.AMBIGUOUS_NAMES:
+                continue
+        _add_name(out, parsed, "strong", _order(seg, m.end()), "intro", lexicon=False, max_words=6)
+    for m in WEAK_INTRO.finditer(text):
+        parsed = parse_name(read_tokens(text, m.end()), strict=True, stop_starters=True)
+        _add_name(
+            out, parsed, "weak", _order(seg, m.end()), "weak_intro", lexicon=True, min_words=2
+        )
+    for m in HONORIFIC.finditer(text):
+        parsed = parse_name(read_tokens(text, m.end()), strict=True)
+        _add_name(out, parsed, "weak", _order(seg, m.end()), "honorific", lexicon=True, max_words=3)
+    for m in SALUTATION.finditer(text):
+        parsed = parse_name(read_tokens(text, m.end()), strict=True)
+        if parsed is None:
+            continue
+        q = parsed.end
+        while q < len(text) and text[q] in " \t":
+            q += 1
+        if q < len(text) and text[q] not in ",!.\r\n":
+            continue
+        _add_name(
+            out, parsed, "weak", _order(seg, m.end()), "salutation", lexicon=True, max_words=3
+        )
+
+
+def _lines(text: str) -> Iterator[tuple[int, str]]:
+    pos = 0
+    for line in text.split("\n"):
+        yield pos, line.rstrip("\r")
+        pos += len(line) + 1
+
+
+def _signatures(seg: Segment, out: list[NameCandidate]) -> None:
+    lines = list(_lines(seg.text))
+    following: list[int] = [-1] * len(lines)
+    nxt = -1
+    for i in range(len(lines) - 1, -1, -1):
+        following[i] = nxt
+        if lines[i][1].strip():
+            nxt = i
+    for i, (_off, line) in enumerate(lines):
+        stripped = line.strip()
+        if len(stripped) > 32 or following[i] < 0:
+            continue
+        if stripped != "--" and lx.key(stripped.rstrip(",.!:").strip()) not in CLOSINGS:
+            continue
+        off2, name_line = lines[following[i]]
+        parsed = full_name(name_line, strict=True)
+        _add_name(out, parsed, "weak", _order(seg, off2), "signature", lexicon=True)
+
+
+def _label_of(line: str) -> str | None:
+    m = LABEL_TIMESTAMP.match(line)
+    s = line[m.end() :] if m else line
+    for pat in (LABEL_BOLD, LABEL_HEADING, LABEL_COLON):
+        lm = pat.match(s)
+        if lm:
+            return lm.group(1).strip()
+    return None
+
+
+@dataclass
+class _LabelStat:
+    parsed: ParsedName
+    order: Order
+    count: int = 0
+
+
+def _speaker_labels(segments: Sequence[Segment], out: list[NameCandidate]) -> None:
+    stats: dict[str, _LabelStat] = {}
+    for seg in segments:
+        if seg.key_path != () or seg.zone != "conversation":
+            continue
+        for off, line in _lines(seg.text):
+            label = _label_of(line)
+            if not label:
+                continue
+            parsed = full_name(label, strict=True)
+            if parsed is None:
+                continue
+            role = all(lx.key(w) in lx.ROLE_WORDS for w in parsed.words)
+            if not role and any(lx.is_label_stop(w) for w in parsed.words):
+                continue
+            k = lx.key(" ".join(parsed.tokens))
+            stat = stats.get(k)
+            if stat is None:
+                stat = stats[k] = _LabelStat(parsed, _order(seg, off))
+            stat.count += 1
+    if len(stats) < 2:
+        return
+    for stat in stats.values():
+        if stat.count >= 2 and acceptable(stat.parsed.words, lexicon=True, plurals=True):
+            _add_name(out, stat.parsed, "strong", stat.order, "label", lexicon=True)
+
+
+def _git_names(seg: Segment, out: list[NameCandidate]) -> None:
+    text = seg.text
+    for m in GIT_IDENTITY.finditer(text):
+        parsed = full_name(m.group(1), strict=False)
+        _add_name(out, parsed, "strong", _order(seg, m.start(1)), "git", lexicon=False)
+    for m in GIT_CONFIG.finditer(text):
+        idx = next(i for i in (1, 2, 3) if m.group(i) is not None)
+        parsed = full_name(m.group(idx), strict=False)
+        _add_name(out, parsed, "strong", _order(seg, m.start(idx)), "git", lexicon=False)
+    section = ""
+    for off, line in _lines(text):
+        sm = GIT_SECTION.fullmatch(line)
+        if sm:
+            section = sm.group(1).casefold()
+            continue
+        if section != "user":
+            continue
+        nm = GIT_SECTION_NAME.fullmatch(line)
+        if nm:
+            parsed = full_name(nm.group(1), strict=False)
+            _add_name(out, parsed, "strong", _order(seg, off), "git", lexicon=False)
+
+
+def _json_field(seg: Segment, out: list[NameCandidate]) -> None:
+    path = seg.key_path
+    if not path or not isinstance(path[-1], str):
+        return
+    last = path[-1]
+    parent = next((k for k in reversed(path[:-1]) if isinstance(k, str)), None)
+    if last in NAME_KEYS or (last == "name" and parent in NAME_PARENT_KEYS):
+        parsed = full_name(seg.text, strict=False)
+        _add_name(out, parsed, "strong", _order(seg, 0), "json_field", lexicon=False)
+
+
+def _machine(seg: Segment, caps: Captures) -> None:
+    text = seg.text
+    for hit in iter_contexts(text):
+        order = _order(seg, hit.start)
+        if not hit.register:
+            continue
+        if hit.kind == "user":
+            rule = "encoded" if hit.encoded else "context"
+            caps.accounts.append(AccountCandidate(hit.value, order, rule, hit.tail))
+        elif hit.kind == "host":
+            caps.hosts.append(HostCandidate(hit.value, order, False, "prompt"))
+        else:
+            caps.remotes.append(AccountCandidate(hit.value, order, "remote"))
+    for m in WINDOWS_HOST.finditer(text):
+        caps.hosts.append(HostCandidate(m.group(), _order(seg, m.start()), True, "windows"))
+    for m in SUFFIX_HOST.finditer(text):
+        caps.hosts.append(HostCandidate(m.group(), _order(seg, m.start()), True, "suffix"))
+    for m in MAILBOX.finditer(text):
+        caps.mailboxes.append(MailboxCandidate(m.group(1), m.group(2), _order(seg, m.start())))
+
+
+def _capitalized(text: str, into: set[str]) -> None:
+    for m in _ANY_WORD.finditer(_EMAILISH.sub(" ", text)):
+        w = m.group()
+        if w[0].isupper():
+            into.add(lx.key(w))
+
+
+def capture(segments: Sequence[Segment]) -> Captures:
+    caps = Captures()
+    live = [s for s in segments if not s.opaque and not s.structural]
+    capitalized: set[str] = set()
+    for seg in live:
+        if seg.zone == "conversation":
+            _cue_names(seg, caps.names)
+            _signatures(seg, caps.names)
+        _git_names(seg, caps.names)
+        _json_field(seg, caps.names)
+        _machine(seg, caps)
+        _capitalized(seg.text, capitalized)
+    _speaker_labels(live, caps.names)
+    caps.names.sort(key=lambda c: c.order)
+    caps.capitalized = frozenset(capitalized)
+    return caps

@@ -1,0 +1,767 @@
+from __future__ import annotations
+
+import subprocess
+import time
+
+import pytest
+
+from piigex.transcript import capture
+from piigex.transcript.capture import SelfIdentity, iter_contexts, read_tokens
+from piigex.transcript.segments import Segment, Zone
+
+# All names, accounts and hosts below are fictional.
+
+
+def seg(
+    text: str,
+    zone: Zone = "conversation",
+    key_path: tuple[str | int, ...] = (),
+    index: int = 0,
+    *,
+    opaque: bool = False,
+    structural: bool = False,
+) -> Segment:
+    return Segment(index, text, zone, key_path, opaque, structural)
+
+
+def names(
+    text: str, zone: Zone = "conversation", key_path: tuple[str | int, ...] = ()
+) -> list[str]:
+    return [c.name for c in capture.capture([seg(text, zone, key_path)]).names]
+
+
+def accounts(text: str) -> list[str]:
+    return [a.value for a in capture.capture([seg(text, "machine")]).accounts]
+
+
+def hosts(text: str) -> list[str]:
+    return [h.value for h in capture.capture([seg(text, "machine")]).hosts]
+
+
+# --- self-introduction --------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Hello, my name is Marta Núñez and I need help.",
+        "call me Marta.",
+        "Hola, me llamo Marta Núñez.",
+        "mi nombre es Marta",
+        "Bonjour, je m'appelle Marta.",
+        "je m’appelle Marta",
+        "mon nom est Marta Núñez",
+        "mon prénom est Marta",
+        "Hallo, ich heiße Marta.",
+        "ich heisse Marta",
+        "mein Name ist Marta Núñez",
+        "Ciao, mi chiamo Marta.",
+        "il mio nome è Marta",
+        "Olá, meu nome é Marta.",
+        "me chamo Marta",
+        "chamo-me Marta",
+        "Hoi, mijn naam is Marta.",
+        "ik heet Marta",
+    ],
+)
+def test_strong_intro_positive(text: str) -> None:
+    assert names(text)[0] in ("Marta", "Marta Núñez")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "my name is Claude",
+        "me llamo Claude",
+        "je m'appelle Claude",
+        "ich heiße Claude",
+        "mi chiamo Claude",
+        "meu nome é Claude",
+        "mijn naam is Claude",
+        "you can call me later",
+        "my name is Monday",
+    ],
+)
+def test_strong_intro_negative(text: str) -> None:
+    assert names(text) == []
+
+
+def test_strong_intro_trims_following_sentence_word() -> None:
+    assert names("my name is Ana Ruiz This is my question") == ["Ana Ruiz"]
+    assert names("my name is Ana Ruiz and this is my question") == ["Ana Ruiz"]
+    assert names("my name is Will Gil") == ["Will Gil"]
+
+
+def test_strong_intro_takes_first_six_words() -> None:
+    assert names("my name is Ana Bea Cora Dina Elsa Fe Gala") == ["Ana Bea Cora Dina Elsa Fe"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "I'm Ana Ruiz, nice to meet you",
+        "I am Ana Ruiz",
+        "soy Ana Ruiz",
+        "je suis Ana Ruiz",
+        "ich bin Ana Ruiz",
+        "sono Ana Ruiz",
+        "sou Ana Ruiz",
+        "ik ben Ana Ruiz",
+    ],
+)
+def test_weak_intro_positive(text: str) -> None:
+    assert names(text) == ["Ana Ruiz"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "I'm Spanish.",
+        "I'm Using Windows",
+        "soy Programador.",
+        "I'm Ana.",
+        "soy Muy Bueno",
+        "je suis Très Content",
+        "ich bin Sehr Müde",
+        "sono Molto Stanco",
+        "sou Muito Feliz",
+        "ik ben Heel Blij",
+        "I'm ANA RUIZ",
+    ],
+)
+def test_weak_intro_negative(text: str) -> None:
+    assert names(text) == []
+
+
+# --- salutations, signatures, honorifics --------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Hi Marta,",
+        "Hello Marta!",
+        "Hey Marta.",
+        "Dear Marta Núñez,",
+        "Thanks Marta!",
+        "Thank you Marta.",
+        "Hi, Marta, how are you?",
+        "Hola Marta,",
+        "Estimada Marta,",
+        "Gracias Marta!",
+        "Bonjour Marta !",
+        "Salut Marta",
+        "Chère Marta,",
+        "Merci Marta.",
+        "Hallo Marta,",
+        "Liebe Marta,",
+        "Danke Marta!",
+        "Ciao Marta!",
+        "Cara Marta,",
+        "Gentile Marta,",
+        "Grazie Marta.",
+        "Olá Marta!",
+        "Oi Marta,",
+        "Obrigado Marta.",
+        "Beste Marta,",
+        "Hoi Marta!",
+        "Bedankt Marta.",
+    ],
+)
+def test_salutation_positive(text: str) -> None:
+    assert names(text)[0] in ("Marta", "Marta Núñez")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Hi There,",
+        "Hello World!",
+        "Hola Equipo,",
+        "Bonjour Tous,",
+        "Hallo Alle,",
+        "Ciao Tutti!",
+        "Olá Pessoal!",
+        "Hoi Allemaal!",
+        "Hi Claude,",
+        "Hi Marta and Bob, see below",
+        "Thanks Again!",
+        "Ok. Hi Marta,",
+    ],
+)
+def test_salutation_negative(text: str) -> None:
+    assert names(text) == []
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Best regards,\nMarta Núñez", "Marta Núñez"),
+        ("Cheers\n\nMarta", "Marta"),
+        ("Un saludo,\nMarta", "Marta"),
+        ("Cordialement,\nMarta", "Marta"),
+        ("Mit freundlichen Grüßen\nMarta Núñez", "Marta Núñez"),
+        ("Cordiali saluti,\nMarta", "Marta"),
+        ("Atenciosamente,\n\nMarta", "Marta"),
+        ("Met vriendelijke groet,\nMarta", "Marta"),
+        ("thanks for that\n-- \nMarta Núñez", "Marta Núñez"),
+    ],
+)
+def test_signature_positive(text: str, expected: str) -> None:
+    assert names(text) == [expected]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Regards,\nThe Team",
+        "Thanks,\nSupport Team",
+        "Saludos,\nEquipo",
+        "Regards,\nMarta wrote this",
+        "Regards,",
+    ],
+)
+def test_signature_negative(text: str) -> None:
+    assert names(text) == []
+
+
+@pytest.mark.parametrize(
+    "prefix",
+    [
+        "Dr",
+        "Dr.",
+        "Mr.",
+        "Mrs",
+        "Ms",
+        "Miss",
+        "Prof.",
+        "Sr.",
+        "Sra.",
+        "Srta.",
+        "Doña",
+        "Mme",
+        "Mlle",
+        "Herr",
+        "Frau",
+        "Sig.",
+        "Sig.ra",
+        "Dott.",
+        "Dott.ssa",
+        "Dhr.",
+        "Mevr.",
+    ],
+)
+def test_honorific_positive(prefix: str) -> None:
+    assert names(f"I spoke with {prefix} Ruiz yesterday") == ["Ruiz"]
+
+
+@pytest.mark.parametrize(
+    "text", ["Dr Strange is a film", "Mr Monday", "Frau Morgen", "ask Dr Ana Bea Cora Dina"]
+)
+def test_honorific_negative(text: str) -> None:
+    assert names(text) == []
+
+
+def test_honorific_possessive_is_stripped() -> None:
+    assert names("Dr Ruiz's office") == ["Ruiz"]
+
+
+# --- zones -------------------------------------------------------------------------------
+
+
+def test_conversational_cue_in_machine_zone_registers_nothing() -> None:
+    assert names("my name is Marta Núñez", zone="machine") == []
+    assert names("Hi Marta,\nI'm Ana Ruiz", zone="machine") == []
+
+
+def test_git_author_in_machine_zone_registers() -> None:
+    text = "commit 1a2b3c\nAuthor: Ana Ruiz <ana@example.com>\nDate: today"
+    assert names(text, zone="machine") == ["Ana Ruiz"]
+
+
+def test_opaque_and_structural_segments_are_skipped() -> None:
+    segs = [
+        seg("my name is Marta Núñez", opaque=True),
+        seg("my name is Ana Ruiz", structural=True, index=1),
+    ]
+    assert capture.capture(segs).names == []
+
+
+# --- identity rules -----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Author: Ana Ruiz <ana@example.com>",
+        "    Co-Authored-By: Ana Ruiz <ana@example.com>",
+        "Signed-off-by: Ana Ruiz <ana@example.com>",
+        "Committer: Ana Ruiz <ana@example.com>",
+        'git config --global user.name "Ana Ruiz"',
+        "git config user.name 'Ana Ruiz'",
+        "git config user.name Ana Ruiz",
+        "[core]\n\tname = Nope Here\n[user]\n\tname = Ana Ruiz\n\temail = a@example.com",
+    ],
+)
+def test_git_identity_positive(text: str) -> None:
+    assert names(text, zone="machine") == ["Ana Ruiz"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Co-Authored-By: Claude <noreply@anthropic.com>",
+        "Co-Authored-By: Claude Opus 4.5 <noreply@anthropic.com>",
+        "Author: dependabot[bot] <support@github.com>",
+        "[core]\n\tname = Ana Ruiz",
+    ],
+)
+def test_git_identity_negative(text: str) -> None:
+    assert names(text, zone="machine") == []
+
+
+@pytest.mark.parametrize(
+    "key_path",
+    [
+        ("full_name",),
+        ("profile", "display_name"),
+        ("author_name",),
+        ("user_name",),
+        ("sender_name",),
+        ("given_name",),
+        ("family_name",),
+        ("message", "author", "name"),
+        ("owner", "name"),
+        ("items", 0, "creator", "name"),
+        ("account", "name"),
+        ("sender", "name"),
+        ("user", "name"),
+    ],
+)
+def test_json_name_fields_positive(key_path: tuple[str | int, ...]) -> None:
+    assert names("Ana Ruiz", zone="machine", key_path=key_path) == ["Ana Ruiz"]
+
+
+@pytest.mark.parametrize(
+    ("value", "key_path"),
+    [
+        ("Ana Ruiz", ("tool", "name")),
+        ("Ana Ruiz", ("name",)),
+        ("anaruiz", ("user_name",)),
+        ("Claude", ("author", "name")),
+        ("Ana Ruiz", ("items", 0)),
+    ],
+)
+def test_json_name_fields_negative(value: str, key_path: tuple[str | int, ...]) -> None:
+    assert names(value, zone="machine", key_path=key_path) == []
+
+
+def test_mailbox_pairs_are_collected_but_not_names() -> None:
+    caps = capture.capture([seg("write to ana.ruiz@example.com or bob_lane@example.com")])
+    assert [(m.first, m.last) for m in caps.mailboxes] == [("ana", "ruiz"), ("bob", "lane")]
+    assert caps.names == []
+
+
+def test_capitalized_index_ignores_addresses() -> None:
+    caps = capture.capture([seg("Ana.Ruiz@example.com said Hello to Bob")])
+    assert "ana" not in caps.capitalized
+    assert {"hello", "bob"} <= caps.capitalized
+
+
+# --- speaker labels ----------------------------------------------------------------------
+
+
+def test_speaker_labels_plain_forms() -> None:
+    text = "Marta: hi\nBob: hey\n[10:31] Marta: ok\n**Bob:** sure\n### Marta\nhello"
+    assert sorted(names(text)) == ["Bob", "Marta"]
+
+
+def test_speaker_label_needs_two_lines_and_two_labels() -> None:
+    assert names("Marta: hi\nMarta: again") == []
+    assert names("Marta: hi\nBob: hey\nBob: ok") == ["Bob"]
+
+
+def test_speaker_labels_with_roles_count_as_distinct() -> None:
+    assert names("User: hi\nMarta: hey\nUser: ok\nMarta: fine") == ["Marta"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "**Pros:** a\n**Cons:** b\n**Pros:** c\n**Cons:** d",
+        "Server: a\nClient: b\nServer: c\nClient: d",
+        "Error: x\nError: y\nWarning: z\nWarning: w",
+        "ValueError: x\nTypeError: y\nValueError: z\nTypeError: w",
+        "Python: 3.12\nDocker: 24\nPython: 3.11\nDocker: 25",
+        "### Overview\ntext\n### Usage\nmore\n### Overview\n### Usage",
+        "NOTE: a\nTODO: b\nNOTE: c\nTODO: d",
+    ],
+)
+def test_speaker_labels_negative(text: str) -> None:
+    assert names(text) == []
+
+
+def test_speaker_labels_only_in_plain_text() -> None:
+    text = "Marta: hi\nBob: hey\nMarta: ok\nBob: sure"
+    assert names(text, key_path=("content",)) == []
+    assert names(text, zone="machine") == []
+
+
+# --- accounts and hosts ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (r"C:\Users\mnunez\repo", "mnunez"),
+        ("C:/Users/mnunez/repo", "mnunez"),
+        (r"C:\\Users\\mnunez\\repo", "mnunez"),
+        ("file:///c%3A/Users/mnunez/repo", "mnunez"),
+        ("path=C%3A%5CUsers%5Cmnunez%5Crepo", "mnunez"),
+        ("/home/mnunez/repo", "mnunez"),
+        ("/Users/mnunez/repo", "mnunez"),
+        ("/var/home/mnunez/repo", "mnunez"),
+        ("/mnt/c/Users/mnunez/repo", "mnunez"),
+        ("see ~mnunez/notes", "mnunez"),
+        (r"PS C:\Users\mnunez> dir", "mnunez"),
+        ("12345+mnunez@users.noreply.github.com", "mnunez"),
+        ("mnunez@users.noreply.github.com", "mnunez"),
+        ("~/.claude/projects/c--Users-mnunez-repo/abc.jsonl", "mnunez"),
+        ("projects/-Users-mnunez-dev/x", "mnunez"),
+        ("projects/-home-mnunez-dev/x", "mnunez"),
+        ("cd /home/jo/", "jo"),
+        ("C:\\Users\\mnunez.", "mnunez"),
+    ],
+)
+def test_account_contexts(text: str, expected: str) -> None:
+    assert expected in accounts(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "https://example.com/home/about",
+        "some-home-made-thing",
+        "git@github.com:org/repo",
+        "mail ana@example.com: hello",
+        "see ~/notes",
+        "C:\\Users\\",
+    ],
+)
+def test_account_contexts_negative(text: str) -> None:
+    assert accounts(text) == []
+
+
+@pytest.mark.parametrize(
+    ("line", "user", "host"),
+    [
+        ("mnunez@workbox:~/repo$ ls", "mnunez", "workbox"),
+        ("(venv) mnunez@workbox:/srv/app# ls", "mnunez", "workbox"),
+        ("[mnunez@workbox repo]$ ls", "mnunez", "workbox"),
+        ("ana@Anas-MacBook-Pro ~ % ls", "ana", "Anas-MacBook-Pro"),
+        ("mnunez@DESKTOP-AB12CD3 MINGW64 ~/repo", "mnunez", "DESKTOP-AB12CD3"),
+    ],
+)
+def test_shell_prompts(line: str, user: str, host: str) -> None:
+    hits = list(iter_contexts("output\n" + line))
+    assert ("user", user) in [(h.kind, h.value) for h in hits]
+    assert ("host", host) in [(h.kind, h.value) for h in hits]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "git@github.com:org/repo",
+        "mail ana@example.com: hello",
+        "user ana@workbox:~/x$",
+        "ana@workbox:~/repo and nothing else",
+    ],
+)
+def test_not_prompts(text: str) -> None:
+    assert [h for h in iter_contexts(text) if h.kind == "host"] == []
+
+
+def test_hosts_windows_and_private_suffix() -> None:
+    found = hosts("on DESKTOP-AB12CD3 and build-01.corp and nas.home.arpa and Anas-MBP.local")
+    assert found == ["DESKTOP-AB12CD3", "build-01.corp", "nas.home.arpa", "Anas-MBP.local"]
+
+
+@pytest.mark.parametrize(
+    "text", ["settings.local.json", ".env.local", "DESKTOP-AB12", "xDESKTOP-AB12CD3"]
+)
+def test_hosts_negative(text: str) -> None:
+    assert hosts(text) == []
+
+
+def test_remote_owners() -> None:
+    caps = capture.capture(
+        [
+            seg(
+                "git@github.com:mnunez/repo.git https://gitlab.com/ana-ruiz/x "
+                "https://docs.python.org/3/library https://example.com/team/repo.git",
+                "machine",
+            )
+        ]
+    )
+    assert [r.value for r in caps.remotes] == ["mnunez", "ana-ruiz", "team"]
+
+
+def test_mac_host_person() -> None:
+    assert capture.mac_host_person("Anas-MacBook-Pro") == "Ana"
+    assert capture.mac_host_person("Bobs-Mac-mini.local") == "Bob"
+    assert capture.mac_host_person("workbox") is None
+
+
+# --- tokens and shape --------------------------------------------------------------------
+
+
+def test_read_tokens_stops_at_digits_and_long_gaps() -> None:
+    assert [t[0] for t in read_tokens("Ana Ruiz2 x", 0)] == ["Ana"]
+    assert [t[0] for t in read_tokens("Ana     Ruiz", 0)] == ["Ana"]
+    assert [t[0] for t in read_tokens("Ana ", 0)] == ["Ana"]
+    assert [t[0] for t in read_tokens("O'Brien Jean-Luc", 0)] == ["O'Brien", "Jean-Luc"]
+
+
+def test_particles_between_name_words() -> None:
+    assert names("my name is Juan de la Cruz") == ["Juan de la Cruz"]
+    assert names("my name is Ana de") == ["Ana"]
+
+
+def test_camel_case_prefixes_allowed() -> None:
+    assert capture.is_name_word("McDonald", strict=True)
+    assert not capture.is_name_word("ValueError", strict=True)
+    assert capture.is_name_word("ValueError", strict=False)
+
+
+# --- self identity -----------------------------------------------------------------------
+
+
+def _fake_run(stdout: str = "", returncode: int = 0, exc: BaseException | None = None):  # type: ignore[no-untyped-def]
+    calls: list[list[str]] = []
+
+    def run(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        calls.append(args)
+        assert kwargs["timeout"] == 5
+        if exc is not None:
+            raise exc
+        return subprocess.CompletedProcess(args, returncode, stdout=stdout, stderr="")
+
+    return run, calls
+
+
+def test_read_self_identity_reads_only_name_account_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    run, calls = _fake_run("Marta Núñez\n")
+    monkeypatch.setattr(capture.subprocess, "run", run)
+    monkeypatch.setattr(capture.getpass, "getuser", lambda: "mnunez")
+    monkeypatch.setattr(capture.socket, "gethostname", lambda: "DESKTOP-AB12CD3")
+    ident = capture.read_self_identity()
+    assert ident == SelfIdentity("Marta Núñez", "mnunez", "DESKTOP-AB12CD3", ())
+    assert calls == [["git", "config", "user.name"]]
+
+
+@pytest.mark.parametrize("exc", [FileNotFoundError("git"), subprocess.TimeoutExpired(["git"], 5)])
+def test_read_self_identity_git_missing(
+    monkeypatch: pytest.MonkeyPatch, exc: BaseException
+) -> None:
+    run, _ = _fake_run(exc=exc)
+    monkeypatch.setattr(capture.subprocess, "run", run)
+    monkeypatch.setattr(capture.getpass, "getuser", lambda: "mnunez")
+    monkeypatch.setattr(capture.socket, "gethostname", lambda: "workbox")
+    ident = capture.read_self_identity()
+    assert ident.git_name is None
+    assert ident.account == "mnunez"
+    assert any("git is not available" in n for n in ident.notes)
+
+
+def test_read_self_identity_failures_are_notes(monkeypatch: pytest.MonkeyPatch) -> None:
+    run, _ = _fake_run(returncode=1)
+
+    def no_user() -> str:
+        raise OSError("no user")
+
+    def no_host() -> str:
+        raise OSError("no host")
+
+    monkeypatch.setattr(capture.subprocess, "run", run)
+    monkeypatch.setattr(capture.getpass, "getuser", no_user)
+    monkeypatch.setattr(capture.socket, "gethostname", no_host)
+    ident = capture.read_self_identity()
+    assert (ident.git_name, ident.account, ident.host) == (None, None, None)
+    assert len(ident.notes) == 3
+
+
+# --- ReDoS -------------------------------------------------------------------------------
+
+_ADVERSARIAL = [
+    "a" * 50_000,
+    "A" * 50_000,
+    "Aa " * 16_667,
+    "my name is " * 4_545,
+    "Hi " * 16_667,
+    ("Marta-" * 8_333),
+    "\\" * 50_000,
+    "C:\\Users\\" * 5_000,
+    "/home/" * 8_333,
+    "-Users-" * 7_142,
+    "a@b" * 16_667,
+    "a.b@" * 12_500,
+    "a." * 25_000 + "local",
+    "(" * 50_000,
+    "[a@b " * 10_000,
+    "ana@workbox:~" + "/" * 50_000,
+    "Author: " + "A" * 50_000,
+    "**" + "a" * 50_000,
+    "# " + "a " * 25_000,
+    "[1" + ":" * 50_000,
+    "git@" + "a" * 50_000,
+    "https://" + "a." * 25_000,
+    "Ana " * 12_500,
+    "%5CUsers%5C" * 4_545,
+    "1+" * 25_000,
+    "C:\\Users\\" + "a " * 25_000,
+    "a\\" * 25_000,
+    "/System/Volumes/Data/Users/" * 1_851,
+    "{{A_1}}@" * 6_250,
+    "C--Users-" + "a-" * 25_000,
+    "PS C:\\Users\\" + "Qz " * 16_667,
+    'cd "C:\\Users\\' + "Qz Leeman " * 5_000,
+    "C:\\Users\\Qz Leeman" * 2_500,
+    "my name is Ana " + "de la " * 8_333,
+    "Soy Ana " + "De " * 16_667,
+]
+
+
+@pytest.mark.parametrize("pattern", capture.PATTERNS, ids=lambda p: p.pattern[:30])
+def test_capture_patterns_are_linear(pattern: object) -> None:
+    import re
+
+    assert isinstance(pattern, re.Pattern)
+    for text in _ADVERSARIAL:
+        start = time.perf_counter()
+        for _ in pattern.finditer(text):
+            pass
+        assert time.perf_counter() - start < 1.0, text[:20]
+
+
+def test_capture_whole_pass_is_fast_on_adversarial_input() -> None:
+    for text in _ADVERSARIAL:
+        start = time.perf_counter()
+        capture.capture([seg(text)])
+        assert time.perf_counter() - start < 1.0, text[:20]
+
+
+# --- fix round 1 -------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("my name is Jo Park", ["Jo Park"]),
+        ("my name is James White", ["James White"]),
+        ("my name is Pedro Campo", ["Pedro Campo"]),
+        ("my name is Łukasz Wąs", ["Łukasz Wąs"]),
+        ("my name is Ana De La Cruz", ["Ana De La Cruz"]),
+        ("my name is Not Important", []),
+        ("call me Tomorrow", []),
+        ("call me Mark", ["Mark"]),
+        ("my name is Ben Lane and I", ["Ben Lane"]),
+        ("my name is Ana Ruiz Just checking", ["Ana Ruiz"]),
+        ("My name is Ana Para.", ["Ana Para"]),
+        ("my name is Ana An", ["Ana An"]),
+        ("my name is Ana He", ["Ana He"]),
+        ("my name is Ana Con", ["Ana Con"]),
+        ("Soy Ana De La Cruz.", ["Ana De La Cruz"]),
+        ("me llamo Ana de la Cruz", ["Ana de la Cruz"]),
+        ("me llamo Ana Ruiz y Gil", ["Ana Ruiz y Gil"]),
+        ("my name is Anna Maria Lopez Garcia Ruiz", ["Anna Maria Lopez Garcia Ruiz"]),
+        ("my name is The Doctor", []),
+        ("my name is Ana And Bob", ["Ana"]),
+        ("my name is Ana Is here", ["Ana"]),
+        ("I'm Ana De La Cruz Gil Soto Vera", []),
+        ("Hi Ana y Bob,", []),
+    ],
+)
+def test_strong_intro_function_word_stop(text: str, expected: list[str]) -> None:
+    assert names(text) == expected
+
+
+def test_domain_context_is_not_registered() -> None:
+    hits = list(iter_contexts(r"corp\qzlee"))
+    assert [(h.value, h.register) for h in hits] == [("qzlee", False)]
+    assert accounts(r"corp\qzlee") == []
+
+
+def test_encoded_context_carries_tail() -> None:
+    (hit,) = list(iter_contexts("C--Users-m-qzlee-repo"))
+    assert hit.value == "m"
+    assert hit.tail.startswith("m-qzlee-repo")
+
+
+def test_prompt_with_token_yields_other_half() -> None:
+    hits = list(iter_contexts("{{PERSON_1}}@lab:~/x$ ls"))
+    assert [(h.kind, h.value) for h in hits] == [("host", "lab")]
+
+
+def _signature_time(lines: int) -> float:
+    text = "Thanks\n" * lines
+    start = time.perf_counter()
+    capture._signatures(seg(text), [])
+    return time.perf_counter() - start
+
+
+def test_signatures_scale_linearly() -> None:
+    small = min(_signature_time(10_000) for _ in range(2))
+    large = min(_signature_time(40_000) for _ in range(2))
+    assert large < 8 * small + 0.05
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("my name is Ana Ruiz Thanks for the help", ["Ana Ruiz"]),
+        ("my name is Ana Ruiz Today I tried", ["Ana Ruiz"]),
+        ("my name is Ana Ruiz Can you help", ["Ana Ruiz"]),
+        ("my name is Ana Ruiz We use Linux", ["Ana Ruiz"]),
+        ("my name is Ana Ruiz Please read", ["Ana Ruiz"]),
+        ("my name is Ana Ruiz How do I", ["Ana Ruiz"]),
+        ("me llamo Ana Ruiz Gracias", ["Ana Ruiz"]),
+        ("me llamo Ana Ruiz Hola a todos", ["Ana Ruiz"]),
+        ("me llamo Ana Ruiz Pero no", ["Ana Ruiz"]),
+        ("me llamo Ana Ruiz Y", ["Ana Ruiz"]),
+        ("je m'appelle Ana Ruiz Merci", ["Ana Ruiz"]),
+        ("je m'appelle Ana Ruiz Je voudrais", ["Ana Ruiz"]),
+        ("ich heiße Ana Ruiz Danke", ["Ana Ruiz"]),
+        ("ich heiße Ana Ruiz Ich habe", ["Ana Ruiz"]),
+        ("mi chiamo Ana Rossi Grazie", ["Ana Rossi"]),
+        ("mi chiamo Ana Rossi Ciao", ["Ana Rossi"]),
+        ("meu nome é Ana Silva Obrigado", ["Ana Silva"]),
+        ("meu nome é Ana Silva Olá", ["Ana Silva"]),
+        ("meu nome é Ana Silva e Costa", ["Ana Silva e Costa"]),
+        ("mijn naam is Ana de Vries Dank", ["Ana de Vries"]),
+        ("mijn naam is Ana de Vries Ik heb", ["Ana de Vries"]),
+        ("my name is Will Smith", ["Will Smith"]),
+        ("my name is Ana Para", ["Ana Para"]),
+        ("my name is Ana An He", ["Ana An He"]),
+        ("Soy Ana De La Cruz Gracias", ["Ana De La Cruz"]),
+    ],
+)
+def test_strong_intro_sentence_starter_stop(text: str, expected: list[str]) -> None:
+    assert names(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "I'm Ana Ruiz Thanks",
+        "I'm Ana Ruiz This is it",
+        "soy Ana Ruiz Gracias",
+        "ich bin Ana Ruiz Danke",
+        "ik ben Ana Ruiz Dank",
+    ],
+)
+def test_weak_intro_sentence_starter_stop(text: str) -> None:
+    assert names(text) == ["Ana Ruiz"]
+
+
+def test_weak_intro_starter_cannot_shrink_below_two_words() -> None:
+    assert names("I'm Ana Thanks") == []
