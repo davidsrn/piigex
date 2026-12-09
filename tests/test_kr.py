@@ -74,8 +74,8 @@ def test_rrn_normalize() -> None:
 
 
 def test_rrn_future_date_rejected(rrn_scrubber: Scrubber) -> None:
-    assert stdnum_rrn.is_valid("301231-3123451")
-    matches = rrn_scrubber.scan("301231-3123451")
+    assert stdnum_rrn.is_valid("991231-3123455")
+    matches = rrn_scrubber.scan("991231-3123455")
     assert len(matches) == 1 and not matches[0].valid
 
 

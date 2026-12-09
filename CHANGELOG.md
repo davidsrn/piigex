@@ -233,14 +233,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `cl_rut`: RUT/RUN. Uses `stdnum.cl.rut`. Matches the dotted
     `NN.NNN.NNN-K` form, with one or two leading digits, and the undotted
     `NNNNNNNN-K` form with an eight-digit body, neither starting with 0. The
-    mod-11 check character is a digit or `K` in either case. An undotted seven-digit body has the
-    `fi_ytunnus` shape and `cl` sorts first, so that form is not matched.
-    `feasibility="high"`. With `il_idnr` turned on, about 9% of Israeli numbers
-    written `NNNNNNNN-N` also pass `cl_rut` and get its label; pass
-    `prefer=["il"]` for the Israeli label. About 9% of random undotted
-    `NNNNNNNN-N` strings pass the check. It stays default-on because `fi_ytunnus` already accepts the
-    similar `NNNNNNN-N` shape. A RUT right after a digit and a dash, as in
-    `ref 20-12345678-5` or `2024-12345678-5`, is not matched.
+    mod-11 check character is a digit or `K` in either case. An undotted
+    seven-digit body has the `fi_ytunnus` shape and `cl` sorts first, so that
+    form is not matched. `feasibility="high"`. The check accepts about 9% of
+    random `NNNNNNNN-N` strings. That includes Israeli numbers written that way
+    when `il_idnr` is on; pass `prefer=["il"]` for the Israeli label. It stays
+    default-on because `fi_ytunnus` already accepts the similar `NNNNNNN-N`
+    shape. A RUT right after a digit and a dash, as in `ref 20-12345678-5` or
+    `2024-12345678-5`, is not matched. In a list joined only by dashes,
+    `12.345.678-5-12.345.678-5`, the second RUT is left as is; `br_cpf` behaves
+    the same way.
 - **Argentina region** (`ar`) with one default-on detector:
   - `ar_cuit`: tax identification number (CUIT/CUIL). Uses `stdnum.ar.cuit`.
     Matches only the hyphenated `NN-NNNNNNNN-N` form with a known type prefix
@@ -255,14 +257,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     starting with 2 to 9, a Verhoeff check digit, and no palindromes. Only the
     grouped `NNNN NNNN NNNN` and `NNNN-NNNN-NNNN` forms are matched. The bare
     form has the `be_eid` and `es_nss` shape, and a single check digit passes by
-    chance one time in ten. A grouped run of 16 digits, such as a card number
-    written `2345-6789-0124-4567` or `2345 6789 0124 4567`, is not matched in
-    part, and neither is a group right after `+`, which is a phone shape.
+    chance one time in ten. The number is not matched when another digit group
+    sits right next to it, joined by a space or a dash, so a 16-digit card
+    number written `2345-6789-0124-4567` or `2345 6789 0124 4567` is not
+    matched in part. Two Aadhaar numbers separated by a single space are not
+    matched either. A group right after `+` is a phone shape and is skipped.
   - `in_pan`: Permanent Account Number. Uses `stdnum.in_.pan`. `AAAAA9999A` in
-    uppercase only, like `es_dni` and `gb_nino`, where the fourth letter is a
-    holder type and the serial is not
-    `0000`. There is no check digit, but the letter and digit layout is
-    distinctive, and no existing detector accepted any of the 20,000 samples.
+    uppercase only, like `es_dni` and `gb_nino`. The fourth letter is a holder
+    type and the serial is not `0000`. There is no check digit, but the letter
+    and digit layout is distinctive, and no existing detector accepted any of
+    the 20,000 samples.
 - **South Africa region** (`za`) with one default-on detector:
   - `za_idnr`: identity number. Uses `stdnum.za.idnr`. Thirteen digits with a
     `YYMMDD` birth date, a citizenship digit of 0 or 1 and a Luhn check digit,

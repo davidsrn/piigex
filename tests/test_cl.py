@@ -81,3 +81,9 @@ def test_rut_normalize() -> None:
 def test_rut_default_label() -> None:
     m = [x for x in Scrubber().scan("RUT 12.345.678-5") if x.valid]
     assert [x.name for x in m] == ["cl_rut"]
+
+
+def test_rut_dash_joined_list_keeps_second(rut_scrubber: Scrubber) -> None:
+    # The digit-dash guard that stops `20-12345678-5` also stops the second RUT
+    # of a list joined only by dashes; documented in the CHANGELOG.
+    assert rut_scrubber.clean("12.345.678-5-12.345.678-5") == "{{CL_RUT}}-12.345.678-5"
