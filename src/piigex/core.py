@@ -32,6 +32,7 @@ class Scrubber:
         stable_tokens: bool = False,
         token_format: str = "{{{name}}}",
         token_map: TokenMap | None = None,
+        prefer: list[str] | None = None,
     ) -> None:
         self._validate = validate
         self._stable_tokens = stable_tokens
@@ -45,6 +46,11 @@ class Scrubber:
             exclude=exclude,
         )
         self._det_by_name: dict[str, Detector] = {d.name: d for d in self._detectors}
+        self._prefer_rank: dict[str, int] = {}
+        if prefer:
+            for d in self._detectors:
+                ranks = [i for i, entry in enumerate(prefer) if entry in (d.name, d.region)]
+                self._prefer_rank[d.name] = ranks[0] if ranks else len(prefer)
 
         if self._detectors:
             parts = [f"(?P<{d.name}>{d.pattern.pattern})" for d in self._detectors]
@@ -91,6 +97,8 @@ class Scrubber:
                 if valid_candidates:
                     candidates = valid_candidates
             best = max(candidates, key=lambda c: c[1])
+            if self._prefer_rank:
+                best = self._pick_preferred(candidates, best[1])
             det, end, value, valid = best
             results.append(
                 Match(
@@ -104,6 +112,14 @@ class Scrubber:
             )
             pos = end if end > start else start + 1
         return results
+
+    def _pick_preferred(
+        self, candidates: list[tuple[Detector, int, str, bool]], end: int
+    ) -> tuple[Detector, int, str, bool]:
+        # Only candidates tied on the longest end compete; min() keeps registry
+        # order among equal ranks, so prefer never lets a shorter match win.
+        longest = [c for c in candidates if c[1] == end]
+        return min(longest, key=lambda c: self._prefer_rank[c[0].name])
 
     def clean(self, text: str, *, token_map: TokenMap | None = None) -> str:
         # Explicit if/else (not a ternary) because operator precedence makes the

@@ -13,6 +13,7 @@ def _build_scrubber(args: argparse.Namespace) -> Scrubber:
     regions = [r.strip() for r in args.regions.split(",")] if args.regions else None
     detectors = [d.strip() for d in args.detectors.split(",")] if args.detectors else None
     exclude = [d.strip() for d in args.exclude.split(",")] if args.exclude else None
+    prefer = [p.strip() for p in args.prefer.split(",")] if args.prefer else None
     return Scrubber(
         detectors=detectors,
         exclude=exclude,
@@ -21,6 +22,7 @@ def _build_scrubber(args: argparse.Namespace) -> Scrubber:
         validate=not args.no_validate,
         stable_tokens=getattr(args, "stable_tokens", False),
         token_format=getattr(args, "token_format", "{{{name}}}"),
+        prefer=prefer,
     )
 
 
@@ -56,6 +58,12 @@ def _add_common_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--regions", default=None, metavar="ES,IT,intl")
     parser.add_argument("--detectors", default=None, metavar="es_dni,intl_iban")
     parser.add_argument("--exclude", default=None, metavar="es_phone,it_phone")
+    parser.add_argument(
+        "--prefer",
+        default=None,
+        metavar="us,gb,us_npi",
+        help="Break equal-length label ties in favour of these regions or detectors.",
+    )
     parser.add_argument(
         "--min-feasibility",
         default="medium",
