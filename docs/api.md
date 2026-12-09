@@ -83,8 +83,11 @@ and `prefer=[]` behave the same as leaving it out.
 ### Validation
 
 - `validate=True` (default): the regex finds candidates, the validator confirms
-  the checksum, and `clean()` only redacts when both pass. The scanner still
-  returns invalid matches with `valid=False` so callers can inspect them.
+  the checksum, and `clean()` only redacts when both pass. A candidate that fails
+  its checksum never hides a valid one: the scanner tries again from the next
+  character, so `1234 5678 9012 3456 4111111111111111` still finds the card.
+  Invalid matches are returned with `valid=False` where they overlap no valid
+  match, so callers can inspect them.
 - `validate=False`: every candidate is treated as valid for redaction purposes
   by `clean()`. `Match.valid` still reflects the real checksum result, so
   callers can tell shape-only matches apart from checksum-valid ones.
@@ -149,8 +152,9 @@ Scrubber.scan(text: str) -> list[Match]
 Scrubber.clean(text: str, *, token_map: TokenMap | None = None) -> str
 ```
 
-`scan()` returns every candidate, validated or not, in left-to-right order
-without overlap. `clean()` only redacts the validated ones, unless the scrubber
+`scan()` returns matches in left-to-right order without overlap. With
+`validate=True`, an invalid candidate is left out when it overlaps a valid match
+or an earlier invalid one. `clean()` only redacts the validated ones, unless the scrubber
 was created with `validate=False`.
 
 The per-call `token_map=` on `clean()` overrides the scrubber's persistent

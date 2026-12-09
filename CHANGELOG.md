@@ -129,6 +129,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A value right after a lookalike that failed its checksum was not redacted. With
+  `validate=True`, the scanner jumped to the end of the invalid candidate, so
+  `1234 5678 9012 3456 4111111111111111` kept the real card number and
+  `DE00 0000 0000 192.168.1.20` kept the IP address. The scanner now tries again from the
+  next character. `scan()` no longer reports an invalid candidate that overlaps a valid
+  match. Text full of IBAN-like groups that fail the checksum scans slower than before.
 - `piigex.__version__` reported 0.1.0 after the 0.2.0 release. It is now read from the
   installed package metadata, and a test checks it against `pyproject.toml`.
 - The README said `regions=[...]` could turn on opt-in detectors. It cannot; only
