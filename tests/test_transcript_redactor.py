@@ -596,12 +596,6 @@ def test_redact_remotes_option() -> None:
     assert red(text, redact_remotes=True).text == "remote https://github.com/{{USER_1}}/repo.git"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason='capture bug in the registry branch: the salutation rule takes "I\'m" as a '
-    'name word, so "Hi, I\'m Ana Ruiz" registers "I\'m Ana Ruiz" and every "I\'m" '
-    "is redacted. Remove this marker once the capture fix is merged.",
-)
 def test_salutation_does_not_swallow_im_contraction() -> None:
     res = red("Hi, I'm Ana Ruiz. I'm late, sorry.")
     assert res.text == "Hi, I'm {{PERSON_1}}. I'm late, sorry."
