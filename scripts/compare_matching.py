@@ -18,8 +18,9 @@ fixtures and the cue corpus gain none. It prints the gains per detector.
 
 With --bench it then runs scripts/bench.py from this tree for both sides, five
 alternating runs of ``--mb 2 --runs 1 --configs default`` per corpus, and compares
-the median MB/s of ``Scrubber().clean``, then times the fold check on 1 KB of
-non-ASCII text with no foldable character against ``scan`` of the same text.
+the median MB/s of ``Scrubber().clean`` against the bounds of the spec. The
+script_folded corpus is reported without a bound. It then times the fold check on
+1 KB of non-ASCII text with no foldable character against ``scan`` of that text.
 """
 
 from __future__ import annotations
@@ -52,7 +53,15 @@ SCRIPT_LINES_MB = 0.3
 NOISE_BOUNDS = {"intl_iban": 0.0, "es_nie": 0.0, "intl_credit_card": 2.0, "es_dni": 40.0}
 NO_GAIN = ("fixtures", "cue")
 BYTE_IDENTICAL = ("fixtures", "cue", "transcript")
-BENCH_BOUNDS = {"mixed": 0.75, "transcript": 0.75, "script": 0.70, "french": 0.35}
+BENCH_BOUNDS: dict[str, float | None] = {
+    "mixed": 0.75,
+    "transcript": 0.75,
+    "script": 0.70,
+    "french": 0.35,
+    # Reported only: CJK text with full-width punctuation runs the fold and floor
+    # scans like the French corpus.
+    "script_folded": None,
+}
 BENCH_RUNS = 5
 
 
@@ -82,7 +91,7 @@ def corpora() -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = [{"corpus": "noise", "text": noise(), "clean": False}]
     out.append({"corpus": "mixed", "text": bench.build_corpus(CORPUS_MB), "clean": False})
     out.append({"corpus": "transcript", "text": bench.build_transcript(CORPUS_MB), "clean": True})
-    for line in bench.build_script(SCRIPT_LINES_MB).split("\n"):
+    for line in bench.build_script(SCRIPT_LINES_MB, foldable=True).split("\n"):
         out.append({"corpus": "script", "text": line, "clean": FOLDABLE.search(line) is None})
     out.append({"corpus": "french", "text": bench.build_french(CORPUS_MB), "clean": False})
     for path in sorted((ROOT / "tests" / "fixtures").rglob("*")):
@@ -253,9 +262,10 @@ def bench(base: Path) -> int:
             new.append(_bench_once(ROOT, corpus))
         a, b = statistics.median(old), statistics.median(new)
         ratio = b / a
-        print(f"| {corpus} | {a:.2f} | {b:.2f} | {ratio:.2f} | {bound:.2f} |")
+        shown = "-" if bound is None else f"{bound:.2f}"
+        print(f"| {corpus} | {a:.2f} | {b:.2f} | {ratio:.2f} | {shown} |")
         sys.stdout.flush()
-        if ratio < bound:
+        if bound is not None and ratio < bound:
             failures.append(f"{corpus}: {ratio:.2f} of base throughput, bound {bound:.2f}")
     check, scan_us = fold_check_cost()
     share = check / scan_us

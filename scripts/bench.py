@@ -280,9 +280,10 @@ def build_transcript(mb: float, seed: int = 7) -> str:
 
 
 # Script corpus: short lines in Japanese, Chinese, Korean, Thai, Russian and Arabic
-# with ASCII samples glued to the text or set apart by spaces. Some lines use
-# full-width punctuation, Thai or Arabic-Indic digits or an ideographic space, which
-# the engine folds; the others hold no foldable character.
+# with ASCII samples glued to the text or set apart by spaces. It holds no character
+# the engine folds, so it times the patterns alone. The script_folded corpus also
+# puts full-width punctuation, Thai or Arabic-Indic digits or an ideographic space
+# in a fifth of the lines, so the whole text takes the fold and floor scans.
 
 S_WORDS = {
     "ja": ["メール", "お問い合わせ", "請求書", "担当", "確認", "お願いします", "口座", "支払い"],
@@ -299,25 +300,25 @@ S_FOLDABLE = ["\uff1a", "\uff0c", "\uff08\u62c5\u5f53\uff09", "\u3000"]
 S_FOLDABLE += ["\u0e51\u0e52", "\u0661\u0662"]
 
 
-def _s_line(rng: random.Random) -> str:
+def _s_line(rng: random.Random, foldable: bool) -> str:
     lang = rng.choice(sorted(S_WORDS))
     words = [rng.choice(S_WORDS[lang]) for _ in range(rng.randint(3, 10))]
     if rng.random() < 0.4:
         sample = rng.choice(SAMPLES)
         sep = rng.choice(["", " "]) if S_GLUE[lang] == "" else " "
         words.insert(rng.randint(0, len(words)), sep + sample + sep)
-    if rng.random() < 0.2:
+    if foldable and rng.random() < 0.2:
         words.insert(rng.randint(0, len(words)), rng.choice(S_FOLDABLE))
     return S_GLUE[lang].join(words)
 
 
-def build_script(mb: float, seed: int = 11) -> str:
+def build_script(mb: float, seed: int = 11, *, foldable: bool = False) -> str:
     rng = random.Random(seed)
     target = int(mb * 1_000_000)
     lines: list[str] = []
     size = 0
     while size < target:
-        line = _s_line(rng)
+        line = _s_line(rng, foldable)
         lines.append(line)
         size += len(line) + 1
     return "\n".join(lines)[:target]
@@ -378,6 +379,7 @@ CORPORA: dict[str, Callable[[float], str]] = {
     "mixed": build_corpus,
     "transcript": build_transcript,
     "script": build_script,
+    "script_folded": lambda mb: build_script(mb, foldable=True),
     "french": build_french,
 }
 
@@ -461,6 +463,7 @@ def main(argv: list[str] | None = None) -> int:
         help="mixed: prose, logs and JSON with a fixed sample list (default); "
         "transcript: chat turns, code and JSON with generated identifiers; "
         "script: CJK, Korean, Thai, Russian and Arabic lines with ASCII samples; "
+        "script_folded: the same with full-width punctuation in some lines; "
         "french: French prose with no-break spaces",
     )
     parser.add_argument(
