@@ -143,10 +143,11 @@ def test_load_on_the_first_check_does_not_skip_escalation() -> None:
     assert not ok, (small, large)
 
 
-def test_quadratic_just_above_the_slack_is_flagged_cheaply() -> None:
+def test_quadratic_just_above_the_slack_is_flagged() -> None:
     # t(n) sits just above the slack, where 4 t(n) is close to 3 t(n) + slack, so
-    # the n vs 2n check can pass a quadratic. The slack-free re-check must flag it
-    # at n vs 2n, without the 4n vs 16n escalation that would cost 256 t(n). The
+    # the n vs 2n check can pass a quadratic. The slack-free re-check flags it
+    # at n vs 2n (or, when load pushes the CPU-time t(n) below the slack, the 4n vs
+    # 16n escalation does). The sparse quadratic base64 probe guards the cost. The
     # busy wait uses perf_counter, which is finer than the 15.6 ms thread clock.
     cfg = Config()
     per = 1.5 * cfg.slack_s / cfg.n**2
@@ -159,7 +160,7 @@ def test_quadratic_just_above_the_slack_is_flagged_cheaply() -> None:
     ok, small, _, _, _ = _check_growth(
         quadratic, lambda n: "a" * n, cfg.n, cfg.slack_s, cfg, lambda: None
     )
-    assert not ok and small == cfg.n, small
+    assert not ok, small
 
 
 def test_harness_flags_sparse_quadratic() -> None:
