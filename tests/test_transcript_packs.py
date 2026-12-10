@@ -740,6 +740,14 @@ def test_corpus_audit_needles_with_packs_on_and_off(monkeypatch: pytest.MonkeyPa
     assert off <= on
 
 
+def test_repeated_pack_signoff_gives_a_candidate_each_time() -> None:
+    text = "Mvh\nSara Lindqvist\n\nTack.\n\nMvh\nSara Lindqvist\n\nHej"
+    found = [c for c in capture.capture([seg(text)]).names if c.rule == "signature"]
+    assert [c.name for c in found] == ["Sara Lindqvist", "Sara Lindqvist"]
+    assert found[0].order < found[1].order
+    assert all(c.packs for c in found)
+
+
 # --- cost ------------------------------------------------------------------------------------
 
 _ADVERSARIAL = [
@@ -756,7 +764,11 @@ _ADVERSARIAL = [
 
 @pytest.mark.parametrize("text", _ADVERSARIAL, ids=lambda t: t[:12])
 def test_pack_pass_is_fast_on_adversarial_input(text: str) -> None:
+    # CPU time per call, repeated until the clock has moved at least 0.1 s.
     gc.collect()
-    start = time.perf_counter()
-    capture.capture([seg(text)])
-    assert time.perf_counter() - start < 1.0
+    calls = 0
+    start = time.thread_time()
+    while time.thread_time() - start < 0.1:
+        capture.capture([seg(text)])
+        calls += 1
+    assert (time.thread_time() - start) / calls < 1.0

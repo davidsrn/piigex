@@ -5,7 +5,7 @@ import re
 import socket
 import subprocess
 from collections.abc import Iterable, Iterator, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from typing import Literal
 
@@ -1382,20 +1382,33 @@ def _signatures(seg: Segment, out: list[NameCandidate]) -> None:
         following[i] = nxt
         if lines[i][1].strip():
             nxt = i
+    # A pack sign-off and the line after it give the same candidates each time they repeat
+    # ("Mvh\nMvh\n..."), so those are worked out once per pair and copied with a new order.
+    closings: dict[str, bool] = {}
+    pack_seen: dict[tuple[str, str], list[NameCandidate]] = {}
     for i, (_off, line) in enumerate(lines):
         stripped = line.strip()
         if len(stripped) > 32 or following[i] < 0:
             continue
-        scope: _Scope | None = None
-        if stripped != "--" and lx.key(stripped.rstrip(",.!:").strip()) not in CLOSINGS:
-            scope = _scope("signoffs", stripped.rstrip(",.!:"))
-            if scope is None:
-                continue
+        closing = closings.get(stripped)
+        if closing is None:
+            closing = closings[stripped] = (
+                stripped == "--" or lx.key(stripped.rstrip(",.!:").strip()) in CLOSINGS
+            )
         off2, name_line = lines[following[i]]
-        parsed = full_name(name_line, strict=True)
-        if scope is not None:
-            parsed = _pack_parsed(parsed, scope)
-        _add_weak(out, parsed, _order(seg, off2), "signature", max_words=4, scope=scope)
+        if closing:
+            parsed = full_name(name_line, strict=True)
+            _add_weak(out, parsed, _order(seg, off2), "signature", max_words=4)
+            continue
+        found = pack_seen.get((stripped, name_line))
+        if found is None:
+            scope = _scope("signoffs", stripped.rstrip(",.!:"))
+            found = pack_seen[(stripped, name_line)] = []
+            if scope is not None:
+                parsed = _pack_parsed(full_name(name_line, strict=True), scope)
+                _add_weak(found, parsed, _order(seg, off2), "signature", max_words=4, scope=scope)
+        order = _order(seg, off2)
+        out.extend(replace(c, order=order) for c in found)
 
 
 def _label_of(line: str) -> str | None:
