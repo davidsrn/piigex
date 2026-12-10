@@ -30,7 +30,10 @@ Ayşe Virtanen	strong	intro	fi
 Ayşe Virtanen	strong	intro	ro
 Ayşe Yılmaz	strong	intro	pl
 Can Nováková	strong	intro	fi
+Can Popescu	weak	honorific	tr
+Can Virtanen	weak	signature	sv
 Can Yılmaz	strong	intro	nb
+Can Yılmaz	weak	honorific	ro
 Dag Hansen	weak	honorific	cs,pl
 Dag Hansen	weak	honorific	tr
 Dag Kowalska	weak	honorific	ro

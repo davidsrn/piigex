@@ -477,6 +477,46 @@ def test_honorific_split_on_titles(text: str, expected: list[str], out: str) -> 
         assert name.split()[0] not in redacted
 
 
+# Lines the base before the split (459518f) redacted; every name word must stay redacted.
+@pytest.mark.parametrize(
+    ("text", "out"),
+    [
+        ("Pan Jan Sig Nowak przyszedł.", "Pan {{PERSON_1}} przyszedł."),
+        ("Pan Jan Sr Nowak.", "Pan {{PERSON_1}}."),
+        (
+            "Domnul Ion Pan Popescu a venit. Popescu a plecat.",
+            "Domnul {{PERSON_1}} a venit. {{PERSON_1}} a plecat.",
+        ),
+        ("Domnul Ion Pan Tadeusz", "Domnul {{PERSON_1}}"),
+        (
+            "Pani Anna Herr Kowalska przyszła. Anna wyszła.",
+            "Pani {{PERSON_1}} przyszła. {{PERSON_1}} wyszła.",
+        ),
+        (
+            "Pan Jan Dr Nowak przyszedł. Jan wyszedł.",
+            "Pan {{PERSON_1}} przyszedł. {{PERSON_1}} wyszedł.",
+        ),
+        ("Domnul Ion Dl. Popescu", "Domnul {{PERSON_1}} Dl. {{PERSON_2}}"),
+    ],
+)
+def test_honorific_split_never_redacts_less(text: str, out: str) -> None:
+    assert red(text) == out
+
+
+def test_title_words_follow_the_honorific_pattern() -> None:
+    for title in capture._TITLES_COMPOUND:
+        assert capture.HONORIFIC.match(title + " ")
+        assert title.split(".")[0] in capture._TITLE_WORDS
+    for title in capture._TITLES_DOT:
+        assert capture.HONORIFIC.match(title + ". ")
+        assert not capture.HONORIFIC.match(title + " ")
+        assert title in capture._TITLES_NEED_DOT
+    for title in capture._TITLES_OPT_DOT + capture._TITLES_BARE:
+        assert capture.HONORIFIC.match(title + " ")
+        assert title in capture._TITLE_WORDS
+        assert title not in capture._TITLES_NEED_DOT
+
+
 def test_honorific_split_reads_a_common_word_given_name() -> None:
     # "Ali" is a global common word (PT); a second name word after it makes it a name.
     assert names("Mr Ali Demir came.") == ["Ali Demir"]
@@ -550,6 +590,23 @@ def test_tr_suffix_after_existing_cue() -> None:
     ],
 )
 def test_tr_suffix_after_each_existing_cue_kind(text: str, expected: str) -> None:
+    assert red(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "my name is Ayşe Yılmaz'dır. See C:\\Users\\Yılmaz'dir\\file",
+            "my name is {{PERSON_1}}. See C:\\Users\\{{PERSON_1}}\\file",
+        ),
+        (
+            "my name is Ayşe Yılmaz'dır. cd /home/Yılmaz'dır/src",
+            "my name is {{PERSON_1}}. cd /home/{{PERSON_1}}/src",
+        ),
+    ],
+)
+def test_tr_suffix_in_a_path_is_redacted_whole(text: str, expected: str) -> None:
     assert red(text) == expected
 
 

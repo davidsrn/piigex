@@ -444,6 +444,9 @@ def test_localized_role_labels_count_as_distinct(user: str, assistant: str) -> N
         ("Herr Ali Demir kam.", "Herr {{PERSON_1}} kam."),
         ("Regards,\nAli Demir", "Regards,\n{{PERSON_1}}"),
         ("Hei Dag Hansen,\nDag kom. Hansen kom.", "Hei {{PERSON_1}},\nDag kom. {{PERSON_1}} kom."),
+        ("Hi Can Demir,\nDemir came.", "Hi {{PERSON_1}},\n{{PERSON_1}} came."),
+        ("Mr Mark Demir came. Demir left.", "Mr {{PERSON_1}} came. {{PERSON_1}} left."),
+        ("Sayın Ali Demir", "Sayın {{PERSON_1}}"),
     ],
 )
 def test_common_word_given_name_with_a_second_name_word(text: str, expected: str) -> None:
@@ -484,10 +487,42 @@ def test_common_word_given_name_gets_no_alias_of_its_own() -> None:
         "Bună Dragi Prieteni!",
         "Merhaba Sevgili Arkadaşlar!",
         "Regards,\nBest Wishes",
+        # The first word must be a given name that is also a common word.
+        "Hello Docker Desktop!",
+        "Hi Power Automate,",
+        "Hi Rust Analyzer,",
+        "Hello Rust Community!",
+        "Hi Python Developers,",
+        "Dear Search Committee,",
+        "Best,\nData Science",
+        "Hello Support Desk!",
+        "Hi Mac Mini,",
+        "Hello Las Vegas!",
+        "Hi Long Beach!",
+        "Hola Gran Canaria!",
+        "Hola Mucho Gusto!",
+        "Hej Stora Gruppen!",
+        "Hallo Ihr Lieben!",
+        "Sayın Yetkili Kişi,",
+        "Sayın Proje Yöneticisi,",
+        "Pan Dyrektor Generalny przyszedł.",
     ],
 )
 def test_common_head_false_positives(text: str) -> None:
     assert names(text) == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Hallo Ihr Lieben!\nWir lieben das Projekt.",
+        "Hello Docker Desktop!\nOpen C:\\Users\\Public\\Desktop and the desktop app.",
+        "Hi Rust Analyzer,\nthe analyzer is slow.",
+        "Sayın Proje Yöneticisi,\nproje yöneticisi geldi.",
+    ],
+)
+def test_common_head_false_positives_leave_prose_alone(text: str) -> None:
+    assert red(text) == text
 
 
 def test_label_surname_does_not_end_an_intro() -> None:

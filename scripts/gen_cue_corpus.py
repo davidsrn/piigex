@@ -9,7 +9,8 @@ a few lines with pack cues, and prose from scripts/bench.py. All names are ficti
 
 With --suffixes some name words after a cue get a TR case suffix ("Yılmaz'dır"), an English
 possessive or an apostrophe surname ("O'Brien"), and lines that mention a surname alone are
-added. The suffix test compares redaction with the suffix cut for existing cues on and off.
+added, some of them in paths and URLs. The suffix test compares redaction with the suffix
+cut for existing cues on and off.
 
 The test compares capture and redaction with the packs on and off. Regenerate the expected
 file after a deliberate change to the packs:
@@ -72,7 +73,17 @@ HONORIFICS = [
 ENDINGS = ["", ".", "!", ",", " and I need help.", " Thanks!", "?"]
 SUFFIXES = ["'dır", "'ın", "'a", "’nin", "'den", "'ım", "'s", "'cim"]
 APOSTROPHE_NAMES = ["O'Brien", "D'Angelo", "D'arvenne"]
-MENTIONS = ["{w} geldi.", "{w} came back.", "ask {w} later", "{w}'ın dosyası", "{lw} said"]
+MENTIONS = [
+    "{w} geldi.",
+    "{w} came back.",
+    "ask {w} later",
+    "{w}'ın dosyası",
+    "{lw} said",
+    "See C:\\Users\\{w}\\file.txt",
+    "cd /home/{lw}/src",
+    "open /Users/{w}/notes",
+    "https://github.com/{lw}/repo",
+]
 PACK_LINES = [
     "Nazywam się {f} {l}.",
     "Jestem {f} {l}.",
@@ -142,6 +153,8 @@ def _suffixed(rng: random.Random, name: str) -> str:
 
 def _mention(rng: random.Random) -> str:
     word = rng.choice(LAST + FIRST + APOSTROPHE_NAMES)
+    if rng.random() < 0.4:
+        word += rng.choice(SUFFIXES)
     return rng.choice(MENTIONS).format(w=word, lw=word.lower())
 
 

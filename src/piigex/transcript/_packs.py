@@ -644,7 +644,7 @@ TR = Pack(
         """
         deniz can umut mutlu hayat sevgi barış güneş yıldız kaya onur bahar yağmur bulut
         toprak ada nur gül özgür mert bora duygu sevda ateş tan aydın ümit derya şafak çiçek
-        ırmak dünya selam emin kim ben ama sabah anne yani hadi
+        ırmak dünya selam emin kim ben ama sabah anne yani hadi ali
         """
     ),
     starters=_w(

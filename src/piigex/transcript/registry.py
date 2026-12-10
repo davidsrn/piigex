@@ -676,23 +676,23 @@ class Registry:
                     continue
                 pids = self._alias_index.get(_norm(m.group()))
                 if pids:
-                    last = self._suffix_end(self._alias_re, sub, m)
+                    last = self._suffix_end(self._alias_re, sub, m.start(), m.end())
                     hits.append(_Hit(base + m.start(), base + last, "person", pids))
         return hits
 
-    # A match whose last word goes on with a case suffix that is itself a variant
-    # ("Sol Nielsen" before "'dır" when "Nielsen'dır" is known) takes the suffix too, so a
-    # shorter match never leaves part of a longer variant in clear.
+    # A hit whose last word goes on with a case suffix that is itself a variant ("Sol Nielsen"
+    # before "'dır" when "Nielsen'dır" is known, or the account in "C:\Users\Yılmaz'dir")
+    # takes the suffix too, so a shorter hit never leaves part of a longer variant in clear.
     @staticmethod
-    def _suffix_end(pattern: re.Pattern[str], sub: str, m: re.Match[str]) -> int:
-        sm = _SUFFIX.match(sub, m.end())
+    def _suffix_end(pattern: re.Pattern[str], sub: str, start: int, end: int) -> int:
+        sm = _SUFFIX.match(sub, end)
         if sm is None or not sm.group()[1:].islower():
-            return m.end()
-        start = m.end()
-        while start > m.start() and sub[start - 1].isalpha():
-            start -= 1
-        word = pattern.match(sub, start)
-        return sm.end() if word is not None and word.end() == sm.end() else m.end()
+            return end
+        word_at = end
+        while word_at > start and sub[word_at - 1].isalpha():
+            word_at -= 1
+        word = pattern.match(sub, word_at)
+        return sm.end() if word is not None and word.end() == sm.end() else end
 
     def _spread_hits(self, sub: str, base: int) -> list[_Hit]:
         hits: list[_Hit] = []
@@ -739,6 +739,9 @@ class Registry:
         n = len(text)
         occ = sorted(occupied)
         person_ctx, other_ctx = self._context_hits(text)
+        if self._alias_re is not None:
+            for h in person_ctx:
+                h.end = self._suffix_end(self._alias_re, text, h.start, h.end)
         found = _accept(person_ctx, _SpanSet(occ))
         clean: set[tuple[int, int]] = set()
         self._fill(text, _gaps(sorted(occ + _spans(found)), n), found, spread=False, clean=clean)
