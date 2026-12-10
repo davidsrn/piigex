@@ -217,7 +217,7 @@ redacted. `--keep "Costa Rica"` stops that name from becoming a person, and `--k
 reads such names from a file in the same format as a names file. In Python, pass
 `TranscriptRedactor(keep=["Costa Rica"])`; a single string counts as one entry.
 
-- The keep list covers every automatic source: self-introductions in every language,
+- The keep list covers every automatic source: self-introductions in every supported language,
   greetings, sign-offs, honorifics, speaker labels, JSON name fields, git identity lines,
   names read from email addresses and names read from host names such as
   `Anas-MacBook-Pro`.
@@ -226,7 +226,9 @@ reads such names from a file in the same format as a names file. In Python, pass
   or "Ana Costa", and `--keep "Ana Costa"` does not stop "Ana de Costa".
 - A one-word entry such as `--keep "Deniz"` stops "Deniz" only when it would be a person
   of its own. When "Deniz" is the first or last name of a person found with more words,
-  that person keeps every form they had.
+  that person keeps every form they had. A middle name has no such protection: with
+  `--keep "Maria"`, a lone "Maria" stays in clear even when "Ana Maria Costa" is a
+  person.
 - A name you ask to redact always wins. When a name is given with `--name`, in a names
   file or by `--self` and is also kept, it is redacted as if it were not kept. The CLI
   then prints one warning with the number of such names, never the names. The Python
@@ -320,7 +322,8 @@ piigex restore IN --map MAP [-o OUT]
 Exit status: `0` on success, `1` when the strict audit fails, `2` for bad arguments,
 unreadable input, malformed JSON in forced `--format json` mode, or a refused path.
 `transcript` refuses when `OUT` or `MAP` is the same file as `IN`, `MAP` is the same
-file as `OUT`, or a names file or keep file is `-` or the same file as `OUT` or `MAP`. `restore` refuses when `OUT` is the same file as `IN` or `MAP`. Output
+file as `OUT`, or a names file or keep file is `-` or the same file as `OUT` or `MAP`.
+`restore` refuses when `OUT` is the same file as `IN` or `MAP`. Output
 and map are written to temporary files first and renamed into place only when both
 were written, the map first. If the second rename fails, the first file gets its old
 content back (or is removed if it did not exist), so a failed run never leaves half a

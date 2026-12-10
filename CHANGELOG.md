@@ -18,11 +18,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     speaker labels, JSON fields, git identities, mailboxes, host names) and matches
     whole names, ignoring case and accents. `--keep "Costa Rica"` does not stop "Ana
     Costa" from being redacted.
-  - A one-word entry never takes a word away from a longer name that was found, so a
-    real person's first name or surname is still redacted.
+  - A one-word entry never takes the first or last word away from a longer name that
+    was found, so a real person's first name or surname is still redacted. A middle
+    name has no such protection.
   - Names given with `--name`, a names file or `--self` always win over the keep list.
     The CLI warns once, with a count, when a name is in both.
-  - Files with mixed or Windows-1252 encodings honour the keep list too.
   - `result.report["kept"]` counts the names the keep list dropped.
   - A names or keep file that is `-`, the output or the map is refused. An unreadable
     or non-UTF-8 file exits 2 with a message that names the path only.
