@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from piigex.core import Scrubber, map_format_error
-from piigex.detectors import check_not_empty, check_selection, get_detectors
+from piigex.detectors import SelectionError
 from piigex.tokens import TokenMap
 
 
@@ -100,7 +100,13 @@ def _cmd_scrub(args: argparse.Namespace) -> int:
     if refusal:
         _err(f"{refusal}; nothing written")
         return 2
-    scrubber = _build_scrubber(args)
+    # Built before any read or write: a mistyped or opt-in-only selection must not
+    # silently redact less.
+    try:
+        scrubber = _build_scrubber(args)
+    except SelectionError as exc:
+        _err(exc.cli)
+        return 2
     try:
         text = _read_stdin_text(strict=args.json)
     except UnicodeDecodeError:
@@ -172,7 +178,11 @@ def _cmd_scrub(args: argparse.Namespace) -> int:
 
 
 def _cmd_scan(args: argparse.Namespace) -> int:
-    scrubber = _build_scrubber(args)
+    try:
+        scrubber = _build_scrubber(args)
+    except SelectionError as exc:
+        _err(exc.cli)
+        return 2
     try:
         text = _read_stdin_text(strict=args.json)
     except UnicodeDecodeError:
@@ -377,6 +387,19 @@ def _cmd_transcript(args: argparse.Namespace) -> int:
     )
     from piigex.transcript.segments import TranscriptFormatError
 
+    selection: dict[str, Any] = {
+        "detectors": _csv(args.detectors),
+        "exclude": _csv(args.exclude),
+        "regions": _csv(args.regions),
+        "prefer": _csv(args.prefer),
+        "secrets": not args.no_secrets,
+    }
+    try:
+        # The selection is checked before any file is read, the name lists included.
+        TranscriptRedactor(**selection)
+    except SelectionError as exc:
+        _err(exc.cli)
+        return 2
     if args.map_path == "-":
         _err("--map needs a file path, not '-'")
         return 2
@@ -411,11 +434,7 @@ def _cmd_transcript(args: argparse.Namespace) -> int:
         keep=keep,
         self_identity=args.self_identity,
         redact_remotes=args.redact_remotes,
-        detectors=_csv(args.detectors),
-        exclude=_csv(args.exclude),
-        regions=_csv(args.regions),
-        prefer=_csv(args.prefer),
-        secrets=not args.no_secrets,
+        **selection,
     )
     try:
         data = _read_input(args.input)
@@ -679,29 +698,6 @@ def _add_restore_parser(sub: Any) -> None:
     p.set_defaults(func=_cmd_restore)
 
 
-def _check_selection_args(args: argparse.Namespace) -> None:
-    detectors, regions = _csv(args.detectors), _csv(args.regions)
-    exclude, prefer = _csv(args.exclude), _csv(args.prefer)
-    check_selection(detectors=detectors, regions=regions, exclude=exclude, prefer=prefer)
-    if args.command == "transcript":
-        from piigex.transcript.redactor import TranscriptRedactor
-
-        # Checks that the selection, with the secrets detectors unless --no-secrets,
-        # leaves at least one detector.
-        TranscriptRedactor(
-            detectors=detectors,
-            exclude=exclude,
-            regions=regions,
-            prefer=prefer,
-            secrets=not args.no_secrets,
-        )
-        return
-    active = get_detectors(
-        names=detectors, regions=regions, min_feasibility=args.min_feasibility, exclude=exclude
-    )
-    check_not_empty(active, detectors=detectors, regions=regions)
-
-
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="piigex", description="Detect and redact PII.")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -729,14 +725,6 @@ def main(argv: list[str] | None = None) -> None:
     _add_restore_parser(sub)
 
     args = parser.parse_args(argv)
-    if hasattr(args, "detectors"):
-        # Before any input is read or any file written: a mistyped name must not
-        # silently redact less.
-        try:
-            _check_selection_args(args)
-        except ValueError as exc:
-            _err(str(exc))
-            raise SystemExit(2) from None
     code = args.func(args)
     if code:
         raise SystemExit(code)

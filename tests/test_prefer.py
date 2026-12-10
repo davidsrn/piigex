@@ -119,9 +119,9 @@ def test_regions_us_excludes_bg_pnf() -> None:
 
 
 def test_unknown_entries_raise() -> None:
-    with pytest.raises(ValueError, match=r"in prefer: nope_detector, zz$"):
+    with pytest.raises(ValueError, match=r"in prefer: 'nope_detector', 'zz'$"):
         Scrubber(prefer=["zz", "nope_detector"])
-    with pytest.raises(ValueError, match=r"in prefer: zz$"):
+    with pytest.raises(ValueError, match=r"in prefer: 'zz'$"):
         Scrubber(prefer=["zz", "us"])
 
 
