@@ -198,6 +198,17 @@ _ANCHORED = _keys(a for p in _packs.PACKS for a in p.anchored)
 _MULTI = _keys(m for p in _packs.PACKS for m in p.multi)
 
 
+def _honorific_tokens() -> dict[str, frozenset[str]]:
+    table: dict[str, set[str]] = {}
+    for p in _packs.PACKS:
+        for h in p.honorifics:
+            table.setdefault(h.rstrip("."), set()).add(p.code)
+    return {k: frozenset(v) for k, v in table.items()}
+
+
+_HONORIFIC_TOKENS = _honorific_tokens()
+
+
 @dataclass(frozen=True, eq=False)
 class _Scope:
     codes: frozenset[str]
@@ -1282,18 +1293,19 @@ def _pack_cue_names(seg: Segment, out: list[NameCandidate]) -> None:
             hard_middle=True,
             scope=scope,
         )
-    # An honorific that sits inside the name parsed after the previous one is a word of that
-    # name, so it is skipped; "Pan Pan Pan ..." then costs one parse per eight words.
-    name_end = -1
     for m in _bounded(PACK_HONORIFIC, text, text):
         cue = m.group("c")
         scope = _scope("honorifics", cue)
-        if scope is None or m.start() < name_end:
+        if scope is None:
             continue
-        raw = parse_name(read_tokens(text, m.end()), strict=True)
-        if raw is not None:
-            name_end = raw.end
-        parsed = _pack_parsed(raw, scope)
+        toks = read_tokens(text, m.end())
+        # The name ends before the next honorific of the same pack, so "Pan Jan Nowak Pani
+        # Anna Kowalska" gives two names and "Pan Pan Pan ..." parses nothing.
+        for k, (tok, _s, _e) in enumerate(toks):
+            if _HONORIFIC_TOKENS.get(tok, frozenset()) & scope.codes:
+                del toks[k:]
+                break
+        parsed = _pack_parsed(parse_name(toks, strict=True), scope)
         # "Pan" and "Pani" are also English words ("the Pan Pacific", "Pan Macmillan").
         if parsed is None or (_cue_key(cue) in _MULTI and len(parsed.words) < 2):
             continue

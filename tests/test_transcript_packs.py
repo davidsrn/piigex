@@ -416,6 +416,37 @@ def test_honorific_after_a_parsed_name_is_still_read() -> None:
     assert "Popescu" not in out
 
 
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "Pan Jan Nowak Pani Anna Kowalska Pan Piotr Wiśniewski",
+            ["Jan Nowak", "Anna Kowalska", "Piotr Wiśniewski"],
+        ),
+        ("Goście: Pan Jan Nowak Pani Anna Kowalska", ["Jan Nowak", "Anna Kowalska"]),
+        ("Sayın Ayşe Yılmaz Sayın Deniz Arslan", ["Ayşe Yılmaz", "Deniz Arslan"]),
+        ("Domnul Ion Popescu Doamna Ioana Marin", ["Ion Popescu", "Ioana Marin"]),
+        (
+            "Pan Jan Kowalski i Pani Anna Nowak i Pan Piotr Wiśniewski przyszli.",
+            ["Jan Kowalski", "Anna Nowak", "Piotr Wiśniewski"],
+        ),
+    ],
+)
+def test_honorific_name_ends_before_the_next_honorific(text: str, expected: list[str]) -> None:
+    assert names(text) == expected
+    out = red(text)
+    for name in expected:
+        for word in name.split():
+            assert word not in out, (word, out)
+
+
+def test_honorific_split_keeps_global_lexicon_limits() -> None:
+    # "Ali" is a global common word (PT), so "Mr Ali Demir" registers nothing either; the
+    # split still lets the first name through.
+    assert names("Mr Ali Demir came.") == []
+    assert names("Sayın Ayşe Yılmaz Sayın Ali Demir") == ["Ayşe Yılmaz"]
+
+
 def test_pack_starters_end_strong_intro() -> None:
     assert names("Jag heter Sara Lindqvist Idag behöver jag hjälp") == ["Sara Lindqvist"]
     assert names("Nazywam się Anna Kowalska Dzisiaj mam pytanie") == ["Anna Kowalska"]
