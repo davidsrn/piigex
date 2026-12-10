@@ -196,6 +196,50 @@ never register as people.
   unless the whole value is a known name, account or host. Identifiers in them are
   still redacted.
 
+## Names you know and names to keep
+
+When you already know who is in a transcript, put them in a names file instead of
+repeating `--name`:
+
+```sh
+piigex transcript session.jsonl -o shared.jsonl --map map.json --names-file people.txt
+```
+
+The file is UTF-8, with or without a byte order mark, and holds one full name per line.
+Blank lines and lines starting with `#` are skipped, and Windows line endings are fine.
+The names join any `--name` values, and both options can be repeated. A missing,
+unreadable or non-UTF-8 file stops the run with exit status 2 before anything is written.
+The message names the file and never shows its content.
+
+Automatic finding sometimes takes a place, a product or a team name for a person, for
+example "Hello Costa Rica!" or "Thanks Visual Studio!". Every later "Costa Rica" is then
+redacted. `--keep "Costa Rica"` stops that name from becoming a person, and `--keep-file`
+reads such names from a file in the same format as a names file. In Python, pass
+`TranscriptRedactor(keep=["Costa Rica"])`; a single string counts as one entry.
+
+- The keep list covers every automatic source: self-introductions in every language,
+  greetings, sign-offs, honorifics, speaker labels, JSON name fields, git identity lines,
+  names read from email addresses and names read from host names such as
+  `Anas-MacBook-Pro`.
+- An entry matches a whole name only. Case and accents do not matter, so
+  `--keep "costa rica"` works too. `--keep "Costa Rica"` does not stop "Costa Rica Today"
+  or "Ana Costa", and `--keep "Ana Costa"` does not stop "Ana de Costa".
+- A one-word entry such as `--keep "Deniz"` stops "Deniz" only when it would be a person
+  of its own. When "Deniz" is the first or last name of a person found with more words,
+  that person keeps every form they had.
+- A name you ask to redact always wins. When a name is given with `--name`, in a names
+  file or by `--self` and is also kept, it is redacted as if it were not kept. The CLI
+  then prints one warning with the number of such names, never the names. The Python
+  API gives no warning.
+- A kept name creates no person, so no account or git remote is linked to it. Its words
+  still confirm names read from email addresses, as they do without the keep list.
+- The keep list stops a name from becoming a person. It does not protect text. If "Ana
+  Costa" is a real person in the same transcript, "Costa" in "Costa Rica" is still
+  redacted as part of her name.
+
+`result.report["kept"]` counts the names the keep list stopped. It is 0 without a keep
+list and holds no names.
+
 ## The map and restore
 
 With `--map FILE` (or `result.token_map` in Python) you get a JSON file like this:
@@ -250,7 +294,9 @@ stderr. It holds counts and kinds only, never the values.
 
 ```
 piigex transcript IN [-o OUT] [--map MAP] [--format auto|text|json|jsonl]
-                     [--name "Full Name"]... [--self] [--redact-remotes] [--no-secrets]
+                     [--name "Full Name"]... [--names-file FILE]...
+                     [--keep "Full Name"]... [--keep-file FILE]...
+                     [--self] [--redact-remotes] [--no-secrets]
                      [--no-strict] [--report] [--regions ..] [--prefer ..]
                      [--detectors ..] [--exclude ..]
 piigex restore IN --map MAP [-o OUT]
@@ -258,6 +304,10 @@ piigex restore IN --map MAP [-o OUT]
 
 - `IN` can be `-` for stdin. Without `-o` the output goes to stdout.
 - `--name` adds a person. Repeat it for more people.
+- `--names-file FILE` adds every person listed in `FILE`, one full name per line. It can
+  be repeated. See [Names you know and names to keep](#names-you-know-and-names-to-keep).
+- `--keep "Full Name"` stops automatic finding from taking that whole name for a person.
+  Repeat it for more names. `--keep-file FILE` reads such names from a file.
 - `--self` also redacts this machine's identity: the git user name, the OS account name
   and the host name.
 - `--redact-remotes` redacts every owner in git remote URLs. By default only owners that
@@ -269,8 +319,8 @@ piigex restore IN --map MAP [-o OUT]
 
 Exit status: `0` on success, `1` when the strict audit fails, `2` for bad arguments,
 unreadable input, malformed JSON in forced `--format json` mode, or a refused path.
-`transcript` refuses when `OUT` or `MAP` is the same file as `IN`, or `MAP` is the same
-file as `OUT`. `restore` refuses when `OUT` is the same file as `IN` or `MAP`. Output
+`transcript` refuses when `OUT` or `MAP` is the same file as `IN`, `MAP` is the same
+file as `OUT`, or a names file or keep file is `-` or the same file as `OUT` or `MAP`. `restore` refuses when `OUT` is the same file as `IN` or `MAP`. Output
 and map are written to temporary files first and renamed into place only when both
 were written, the map first. If the second rename fails, the first file gets its old
 content back (or is removed if it did not exist), so a failed run never leaves half a
@@ -290,7 +340,8 @@ only after the map.
 
 ## Known limits
 
-- Names need an anchor (see above). Pass people who are only mentioned with `--name`.
+- Names need an anchor (see above). Pass people who are only mentioned with `--name`
+  or a names file.
 - Inflected later mentions are not found. After "Nazywam się Anna Kowalska", the forms
   "Kowalskiej" and the vocative "Anno" stay; after "Olen Aino Virtanen", so does
   "Virtasen".

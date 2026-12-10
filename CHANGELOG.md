@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Names file and keep list for transcripts.** `piigex transcript --names-file FILE`
+  reads people to redact from a UTF-8 file, one full name per line, and joins them to
+  `--name`. `--keep "FULL NAME"`, `--keep-file FILE` and `TranscriptRedactor(keep=...)`
+  stop automatic finding from taking a place, product or team name ("Hello Costa
+  Rica!") for a person.
+  - The keep filter sits in the registry merge, so it covers every automatic source,
+    and it matches whole names after case and accent folding.
+  - A one-word entry is dropped only where it would be a person of its own. A longer
+    person keeps every variant, alias and audit needle.
+  - Names given with `--name`, a names file or `--self` always win. The CLI warns once
+    with a count when a name is in both lists.
+  - The shadow registries for stray bytes and mixed encodings get the keep list too, so
+    a kept accented name does not fail the audit.
+  - `result.report["kept"]` counts the dropped names.
+  - A names or keep file that is `-`, the output or the map is refused. An unreadable
+    or non-UTF-8 file exits 2 with a message that names the path only.
+
 ## [0.3.0] - 2026-12-10
 
 ### Added
