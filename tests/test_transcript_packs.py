@@ -954,3 +954,10 @@ _ADVERSARIAL = [
 @pytest.mark.parametrize("text", _ADVERSARIAL, ids=lambda t: t[:12])
 def test_pack_pass_is_fast_on_adversarial_input(text: str) -> None:
     assert cpu_per_call(capture.capture, [seg(text)]) < 1.0
+
+
+def test_repeated_pack_honorific_gives_a_candidate_each_time() -> None:
+    text = "Domnul Ion Popescu a venit.\nPan Jan Nowak.\nDomnul Ion Popescu a venit."
+    found = [c for c in capture.capture([seg(text)]).names if c.rule == "honorific"]
+    assert [c.name for c in found] == ["Ion Popescu", "Jan Nowak", "Ion Popescu"]
+    assert found[0].order < found[1].order < found[2].order

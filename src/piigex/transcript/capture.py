@@ -1364,6 +1364,11 @@ def _bounded(pattern: re.Pattern[str], text: str, hay: str) -> Iterator[re.Match
 # title with no name word after it is a surname ("Pan Jan Pan przyszedł", "Domnul Ion Pan a
 # venit"), unless two name words come before it ("Pan Jan Nowak Pani") or it is written with
 # its dot ("Dl."). "Sr", "Sig", "Dl" and the other dot titles count only with the dot.
+# read_tokens with its default limit reads at most 8 words of up to 64 letters, each followed
+# by up to 3 blanks and one more character it looks at.
+_TOKEN_REACH = 8 * (64 + 4) + 1
+
+
 def _title_stop(text: str, toks: Sequence[tuple[str, int, int]]) -> int:
     for k, (tok, _s, end) in enumerate(toks):
         if tok not in _TITLE_WORDS:
@@ -1456,20 +1461,29 @@ def _pack_cue_names(seg: Segment, out: list[NameCandidate]) -> None:
             hard_middle=True,
             scope=scope,
         )
+    # The candidates depend only on the cue and the text the tokens can reach, so a repeated
+    # honorific ("Domnul Ion Pan Domnul Ion Pan ...") is worked out once and copied.
+    honorifics: dict[tuple[str, str], list[NameCandidate]] = {}
     for m in _bounded(PACK_HONORIFIC, text, text):
         cue = m.group("c")
         scope = _scope("honorifics", cue)
         if scope is None:
             continue
-        toks = read_tokens(text, m.end())
         order = _order(seg, m.end())
-        split = _title_stop(text, toks)
-        _pack_honorific(toks[:split], cue, scope, order, out, exempt=True)
-        # The read that stops only at the same pack's honorifics is kept as well, so a split
-        # never leaves a name in clear that it found before ("Domnul Ion Pan Popescu").
-        same = _same_pack_stop(toks, scope.codes)
-        if same != split:
-            _pack_honorific(toks[:same], cue, scope, order, out, exempt=False)
+        key = (cue, text[m.end() : m.end() + _TOKEN_REACH])
+        found = honorifics.get(key)
+        if found is None:
+            found = honorifics[key] = []
+            toks = read_tokens(text, m.end())
+            split = _title_stop(text, toks)
+            _pack_honorific(toks[:split], cue, scope, order, found, exempt=True)
+            # The read that stops only at the same pack's honorifics is kept as well, so a
+            # split never leaves a name in clear that it found before ("Domnul Ion Pan
+            # Popescu").
+            same = _same_pack_stop(toks, scope.codes)
+            if same != split:
+                _pack_honorific(toks[:same], cue, scope, order, found, exempt=False)
+        out.extend(replace(c, order=order) for c in found)
     for m in PACK_SALUTATION.finditer(text):
         scope = _scope("salutations", m.group("c"))
         if scope is None:
