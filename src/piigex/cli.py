@@ -59,6 +59,8 @@ def _scrub_refusal(args: argparse.Namespace) -> str | None:
     output: str | None = args.output
     if output and output != "-" and _stream_is(0, output):
         return "refusing to write the output over the input"
+    if not (output and output != "-") and sys.stdout is None:
+        return "standard output is closed; use -o FILE"
     if not map_path:
         return None
     if map_path == "-":

@@ -316,3 +316,28 @@ def test_scrub_stdout_failure_without_map(monkeypatch: pytest.MonkeyPatch) -> No
     assert info.value.code == 2
     assert "cannot write to standard output" in err.getvalue()
     assert "map" not in err.getvalue()
+
+
+@pytest.mark.parametrize("existing", [None, b'{"old": "map"}'])
+def test_scrub_closed_stdout_leaves_map_alone(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, existing: bytes | None
+) -> None:
+    # As with `piigex scrub --map m.json < in.txt >&-`.
+    mp = tmp_path / "m.json"
+    if existing is not None:
+        mp.write_bytes(existing)
+    err = io.StringIO()
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(TEXT.encode()), encoding="utf-8"))
+    monkeypatch.setattr(sys, "stdout", None)
+    monkeypatch.setattr(sys, "stderr", err)
+    with pytest.raises(SystemExit) as info:
+        main(["scrub", "--map", str(mp)])
+    assert info.value.code == 2
+    assert "standard output is closed" in err.getvalue() and "nothing written" in err.getvalue()
+    assert [f.name for f in tmp_path.iterdir()] == ([] if existing is None else ["m.json"])
+    if existing is not None:
+        assert mp.read_bytes() == existing
+    out = tmp_path / "out.txt"
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(TEXT.encode()), encoding="utf-8"))
+    main(["scrub", "--map", str(mp), "-o", str(out)])
+    assert "{{IBAN_1}}" in out.read_text(encoding="utf-8")
