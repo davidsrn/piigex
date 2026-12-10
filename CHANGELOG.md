@@ -68,14 +68,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - The words for "user" and "assistant" in the fifteen languages ("Użytkownik:",
     "Kullanıcı:", "Asistent:") count as role labels in plain-text logs and never
     register as people.
-  - After a greeting, sign-off or honorific, a first name that is also a common word
-    registers when a surname that is not a common word follows ("Mr Ali Demir",
-    "Sayın Ali Demir"). The first name gets no alias of its own. Greeting adjectives
-    and words for the people addressed ("Queridos Amigos", "Mr Big Shot") are
-    excluded.
+  - After a greeting, sign-off or honorific, a known given name that is also a common
+    word (Ali, Can, Dag, Mark) registers when a surname that is not a common word
+    follows ("Mr Ali Demir", "Sayın Ali Demir"). The first name gets no alias of its
+    own. Other common first words do not count, so "Hello Docker Desktop!" and
+    "Hallo Ihr Lieben!" register nothing.
   - The name after a Polish, Czech, Romanian or Turkish title ends at a title of any
     language that starts a new name ("Pan Jan Nowak Domnul Ion Popescu"). A title
-    with no name after it is read as a surname ("Pan Jan Pan przyszedł").
+    with no name after it is read as a surname ("Pan Jan Pan przyszedł"). Titles
+    such as "Sr." and "Dl." count only with their dot. The name read up to the same
+    language's next title is kept as well, so the split never redacts less.
   - See `docs/transcript.md` and `examples/transcript_redact.py`.
 - `Scrubber(prefer=[...])` and `--prefer` on the CLI. Each entry is a region
   code or a detector name, in priority order. It only breaks ties between

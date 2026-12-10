@@ -155,7 +155,9 @@ diacritics ("nazywam sie", "multumesc", "benim adim") and the Romanian cedilla l
 cut applies after the cues of the first seven languages ("my name is Ayşe Yılmaz'dır"), and
 the word with its ending is redacted whole too. It needs at least two letters before the
 apostrophe and a lowercase ending, so "O'Brien", "D'Angelo" and "D'arvenne" stay whole, and
-an English "'s" is still read as a possessive.
+an English "'s" is still read as a possessive. A Turkish case ending right after a known name
+goes into the token ("Yılmaz'dır" becomes `{{PERSON_1}}`), and `restore` gives the name back
+without the ending.
 
 Speaker labels that are the word for "user" or "assistant" in one of these languages
 ("Użytkownik:", "Asystent:", "Kullanıcı:", "Käyttäjä:", "Användare:", "Bruker:",
@@ -177,9 +179,11 @@ never register as people.
   but a git `Author:` line there does.
 - A first or last name that is also a common word (Will, Mark, Rosa) is not redacted on
   its own unless you pass the name with `--name`. The full name is still redacted. After a
-  greeting, sign-off or honorific, such a first name counts when a surname that is not a
-  common word follows it: "Mr Ali Demir" registers "Ali Demir", and a later "Demir" is
-  redacted while "Ali" alone stays, because "ali" is also Portuguese for "there". For a
+  greeting, sign-off or honorific, a known given name that is also a common word (Ali, Can,
+  Dag, Mark) counts when a surname that is not a common word follows it: "Mr Ali Demir"
+  registers "Ali Demir", and a later "Demir" is redacted while "Ali" alone stays, because
+  "ali" is also Portuguese for "there". Other common words do not start a name there, so
+  "Hello Docker Desktop!" registers nothing. For a
   person found only through the cues of the eight added languages, a word that is common
   in that language counts the same way: after "Jag heter Liv Lindqvist", "Liv" alone is
   left in place, because "liv" is also the Swedish word for "life".
