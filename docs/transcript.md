@@ -120,6 +120,56 @@ counted in the report.
 - Large integers (6 or more digits) stored as JSON numbers. A replaced number becomes a
   JSON string holding the token.
 
+## Identity lines
+
+Lines that pair a name with an address, a commit or a role are anchors as well. They count
+in tool output and code blocks too, except the "This is ... from" introduction, which
+counts only in the conversation.
+
+| Shape | Example |
+|---|---|
+| Name before an email | `Jo Park <jo@example.com>`, `git log --format='%an <%ae>'`, `On Mon, 2 Nov 2026, Ana Ruiz <ar@example.com> wrote:` |
+| Mail headers | `From: Ruiz, Ana <ar@example.com>`, `To: Ana Ruiz <ar@example.com>, Ion Popescu <ip@example.com>` |
+| `git shortlog` | `42<TAB>Jo Park` then `17<TAB>Anna Kowalska`; `Ana Ruiz (3):` above an indented subject |
+| `git blame` | `3f1c2a9e (Anna Kowalska 2026-10-01 12:00:00 +0200  3) x = 1`; porcelain `author` lines followed by `author-mail` |
+| Header keys | `owner: Ana Ruiz`, `**Owner:** Ana Ruiz`, a YAML list under `maintainers:`, CITATION.cff `given-names` and `family-names` |
+| CSV | a `name,email` header and its rows; a two-field row such as `Ana Ruiz,ana@example.com` |
+| Introduction | `This is Marta Núñez from accounting.` |
+| JSON | `firstName` with `lastName`, `name` under `contact`, `customer`, `attendees` and similar keys, `name` or `displayName` next to an email, `"authors": ["Ana Ruiz"]` |
+
+The name has to be 2 to 4 words. A single word (`Anna <anna@example.com>`, `reviewers: Jo,
+Ana`) registers nothing, but it is still redacted when it belongs to a known person. A title
+stays outside the token: `Dr Ana Ruiz <ar@example.com>` becomes `Dr {{PERSON_1}}
+<{{EMAIL_1}}>`. Middle initials are dropped from the name, and in mail headers, quoted display
+names and quoted CSV name fields a `Last, First` name is turned around. The name as written
+still becomes one token, so `From: Ruiz, Ana M. <ar@example.com>` gives `From: {{PERSON_1}}
+<{{EMAIL_1}}>` for the person "Ana Ruiz". An initial never becomes an alias, so "See M.
+Dupont" stays as it is.
+
+Display names of teams, services, companies and calendars (`Support Team`, `Release Bot`,
+`Acme Holdings`, `Google Calendar`) are not people, and neither are stand-ins such as `Foo
+Bar`, `Test User`, `Max Mustermann` or `John Doe`. An address whose local part starts with
+`noreply`, `no-reply`, `donotreply`, `mailer-daemon`, `postmaster` or `bounce` gives no name.
+
+A few rules keep look-alike output out:
+
+- Shortlog lines count only as a block of two or more whose counts never go up. A single
+  `count<TAB>Name` line and numbered output such as `cat -n` (1, 2, 3) register nothing.
+- A header key value is split at `,`, `;`, ` and ` and ` & ` and never turned around, so
+  `Author: Ana Ruiz, Ion` registers "Ana Ruiz" only.
+- In a CSV block with a header, only the name column is read (`name`, `full name`,
+  `contact`, `customer` and similar, or a first-name and a last-name column). City, title
+  and company columns are never read. Without a header, only rows of exactly two fields,
+  one of them an email, are read.
+- In JSON, `displayName` counts only next to an email, because apps and extensions use it
+  for product names. `name` under `from` or `to` also needs an email, since trips and routes
+  use those keys for places. `username`, `userName`, `login` and `handle` are never names.
+- JSON inside text (a tool result, a file the assistant printed, a Python dict) is read
+  from its quoted pairs. Two pairs belong together only when no bracket sits between them
+  and they are at most 300 characters apart.
+
+`--keep` drops a name found this way like any other, and the report counts it under `kept`.
+
 ## Languages
 
 Self-introductions, "I am" forms, greetings, sign-offs and honorifics are recognized in
@@ -171,14 +221,15 @@ never register as people.
 - Names with no anchor. A name is found from a self-introduction ("my name is", "me
   llamo", "je m'appelle" and so on in fifteen languages, see [Languages](#languages)), a
   greeting or sign-off, an honorific, a speaker label in a plain-text log, a git `Author:`
-  line, a name field in JSON, or `--name`. A name that is only mentioned ("Ana Ruiz asked me") is not found
+  line, a name field in JSON, an identity line (see [Identity lines](#identity-lines)), or
+  `--name`. A name that is only mentioned ("Ana Ruiz asked me") is not found
   unless you pass it with `--name`. Finding names without an anchor needs a language
   model, which piigex does not use.
 - Postal addresses. Street names, house numbers and postcodes are free text with no
   checksum, so piigex leaves them alone.
 - Conversational cues inside tool output, code blocks, system prompts and injected
   reminders. "my name is" inside a file the assistant read does not register a person,
-  but a git `Author:` line there does.
+  but a git `Author:` line or an identity line there does.
 - A first or last name that is also a common word (Will, Mark, Rosa) is not redacted on
   its own unless you pass the name with `--name`. The full name is still redacted. A
   curated list of surnames that are also common words is the exception: after
@@ -374,6 +425,29 @@ only after the map.
   only redacted when the same account was seen in a path or prompt.
 - Over-redaction is preferred to leaks: a name that is also used in code
   (`class Marta`) is replaced there too.
+- Identity lines are read only in the shapes listed above. A lowercase introduction (`hi
+  im marta núñez`), a reply line without an email (`On Mon, ... Ana Ruiz wrote:`), a single
+  `count<TAB>Name` line, a one-word name, a CSV row with no email field and a CSV name
+  column under an unlisted header (`Kontakt`, `nombre`) register nothing, unless the row
+  has exactly two fields.
+- Scripts without letter case (Chinese, Japanese, Korean, Arabic, Hebrew, Thai) are not
+  read on identity lines, since a name is found by its capital letters.
+- Names written with HTML entities, byte escapes or a soft hyphen inside
+  (`N&uacute;&ntilde;ez`) are not found.
+- Some identity lines name a place or a list instead of a person: a block of tab-separated
+  counts such as `12<TAB>San Francisco` then `9<TAB>New York`, a two-field CSV row with a
+  place and an email, or a mailing list with a person-like display name. These are
+  redacted; use `--keep` to leave them.
+- A person whose surname is on the team or placeholder lists (a "Site", a "Board", a
+  "Bar"), or who is called John Doe, is not found from an identity line. Pass the name with
+  `--name`.
+- ALL CAPS display names (`ANA RUIZ <ar@example.com>`) are read only in `git blame` and
+  `git shortlog` output.
+- `Ruiz, Ana María` as a header value splits at the comma and registers "Ana María", and
+  "Ruiz" stays unless it belongs to a known person. In a mail header or a quoted field it
+  is not turned around either, since two words follow the comma. Pass such a name with
+  `--name`.
+- A JSON object that holds a display name but no email key is not read.
 - `restore` under a Windows-1252 map takes a UTF-8 reply as UTF-8 only when it has a
   character Windows-1252 text almost never produces: one written with a C2 or C3 lead
   byte (such as "é" or "¿") or any 3- or 4-byte character. A UTF-8 reply whose only
