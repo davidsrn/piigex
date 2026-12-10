@@ -4,7 +4,9 @@ It runs on a live Scrubber's detector lists and settings, so the equivalence
 test can compare the current engine with this one on the same configuration.
 Do not optimise this file: it is the behavioural reference. The context keyword
 step from M2.1 is written here the plain way: every candidate is validated, and
-every keyword pattern runs on every tie.
+every keyword pattern runs on every tie. The M6.6 start guard and keyword gate
+are written the same way: a digit after "<digit>." starts nothing, and a gated
+candidate without a keyword before it is dropped before validation.
 """
 
 from __future__ import annotations
@@ -82,21 +84,17 @@ class ReferenceEngine:
     def _grouped_candidates(self, text: str) -> list[Match]:
         out: list[Match] = []
         for det in self._grouped:
-            g = str(det.value_group)
             pos = 0
             while True:
                 dm = det.pattern.search(text, pos)
                 if dm is None:
                     break
-                nxt = dm.end() if dm.end() > dm.start() else dm.start() + 1
-                value = dm.group(g)
-                if value is None:
-                    pos = nxt
-                    continue
-                s, e = dm.span(g)
-                valid = det.validate(value)
-                out.append(Match(det.name, det.token, s, e, value, valid))
-                pos = nxt if valid or s <= dm.start() else s
+                pos = dm.end() if dm.end() > dm.start() else dm.start() + 1
+                for s, e, valid, shown in det._value_spans(text, dm, det.validate):
+                    if shown:
+                        out.append(Match(det.name, det.token, s, e, text[s:e], valid))
+                    if not valid and dm.start() < s < pos:
+                        pos = s
         out.sort(key=lambda m: (m.start, -m.end))
         return out
 
@@ -168,12 +166,27 @@ class ReferenceEngine:
             if m is None:
                 break
             start = m.start()
+            if (
+                1 < start < text_len
+                and text[start] in "0123456789"
+                and text[start - 1] == "."
+                and text[start - 2] in "0123456789"
+            ):
+                pos = start + 1
+                continue
             candidates: list[tuple[Detector, int, str, bool]] = []
             for det in self._main:
                 dm = det.pattern.match(text, start)
                 if dm is None:
                     continue
                 value = dm.group(0)
+                gate = det.needs_context
+                if (
+                    gate is not None
+                    and gate.fullmatch(value)
+                    and keyword_distance(keyword_regex(det.context), text, start) == float("inf")
+                ):
+                    continue
                 valid = det.validate(value)
                 candidates.append((det, dm.end(), value, valid))
             if not candidates:
