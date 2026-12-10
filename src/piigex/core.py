@@ -11,7 +11,7 @@ from typing import Any, NamedTuple
 from piigex._prefilter import CATEGORIES, plan_lanes, searchable, shape, stands_alone
 from piigex.detectors import get_detectors
 from piigex.detectors.base import Detector
-from piigex.strategies import Hash, Mask
+from piigex.strategies import Hash, Mask, _canonical
 from piigex.tokens import TokenMap
 from piigex.types import Match
 
@@ -169,7 +169,7 @@ class Scrubber:
         self._hash: Hash | None = impl if isinstance(impl, Hash) else None
         self._fn: Callable[[Match], str] | None = None if isinstance(impl, (Mask, Hash)) else impl
         if token_map is not None:
-            _check_token_map(kind, stable_tokens)
+            _check_token_map(kind, stable_tokens, token_format)
         self._validate = validate
         self._stable_tokens = stable_tokens
         self._token_format = token_format
@@ -537,7 +537,7 @@ class Scrubber:
         # The map a clean() or clean_json() call records into, or None.
         kind = self._kind
         if token_map is not None:
-            _check_token_map(kind, self._stable_tokens)
+            _check_token_map(kind, self._stable_tokens, self._token_format)
             return token_map
         persistent = self._persistent_token_map
         if kind == _HASH:
@@ -617,10 +617,9 @@ class Scrubber:
         if kind == _HASH:
             h = self._hash
             assert h is not None
-            normalized = self._normalized(m)
-            token = self._token_format.replace("{name}", f"{m.token}_{h._digest(normalized)}")
+            token = self._token_format.replace("{name}", f"{m.token}_{h._digest(m.value)}")
             if tm is not None:
-                tm._record(token, m.name, normalized, m.value)
+                tm._record(token, m.name, _canonical(m.value), m.value)
             return token
         fn = self._fn
         assert fn is not None
@@ -718,11 +717,38 @@ class Scrubber:
         self._scan_json_walk(value, path, results)
 
 
-def _check_token_map(kind: str, stable_tokens: bool) -> None:
+def map_format_error(token_format: str) -> str | None:
+    # restore matches the keys of a custom token_format literally, so a token
+    # needs a delimiter on each side: with "{name}" alone, ES_DNI_1 would also
+    # replace the start of ES_DNI_12.
+    i = token_format.find("{name}")
+    if i < 0:
+        return "a token_format used with a token_map must contain {name}"
+    j = i + len("{name}")
+    if (
+        i == 0
+        or j == len(token_format)
+        or not (_delimiter(token_format[i - 1]) and _delimiter(token_format[j]))
+    ):
+        return (
+            "a token_format used with a token_map needs a character that is not a "
+            "letter, digit or _ right before and right after {name}, such as [{name}]"
+        )
+    return None
+
+
+def _delimiter(c: str) -> bool:
+    return not (c.isalnum() or c == "_")
+
+
+def _check_token_map(kind: str, stable_tokens: bool, token_format: str) -> None:
     if kind in (_MASK, _CALL):
         raise ValueError(f"token_map does not apply to the {kind} strategy")
     if kind == _TOKEN and not stable_tokens:
         raise ValueError("token_map needs stable_tokens=True")
+    error = map_format_error(token_format)
+    if error:
+        raise ValueError(error)
 
 
 class _Bucket(NamedTuple):

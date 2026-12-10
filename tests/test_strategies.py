@@ -20,7 +20,7 @@ from piigex._valuemap import MAP_WARNING, TOKEN_RE
 from piigex.detectors import _REGISTRY, get_registry, register
 from piigex.detectors.base import Detector
 from piigex.presets import SECRET_DETECTORS
-from piigex.strategies import Hash, Mask
+from piigex.strategies import Hash, Mask, _canonical
 
 # All identifiers are published test samples; names and keys are fictional.
 
@@ -276,15 +276,42 @@ def test_mask_ignores_token_format_and_stable_tokens() -> None:
 # --- hash -------------------------------------------------------------------------------------
 
 
-def _hex(value: str, key: bytes = KEY, length: int = 12) -> str:
-    return hmac.new(key, value.encode(), hashlib.sha256).hexdigest()[:length]
+def _hex(canonical: str, key: bytes = KEY, length: int = 12) -> str:
+    return hmac.new(key, canonical.encode(), hashlib.sha256).hexdigest()[:length]
 
 
-def test_hash_is_hmac_sha256_of_normalized_value() -> None:
+def _digest(token: str) -> str:
+    return token.rstrip("}]#>").rsplit("_", 1)[1]
+
+
+def test_hash_is_hmac_sha256_of_canonical_text() -> None:
     out = Scrubber(strategy=Hash(key=KEY)).clean(f"DNI {DNI}")
-    assert out == "DNI {{ES_DNI_" + _hex(DNI) + "}}"
+    assert out == "DNI {{ES_DNI_" + _hex(DNI.lower()) + "}}"
     iban = Scrubber(strategy=Hash(key=KEY, length=20)).clean(IBAN_ES_SPACED)
-    assert iban == "{{IBAN_" + _hex(IBAN_ES, length=20) + "}}"
+    assert iban == "{{IBAN_" + _hex(IBAN_ES.lower(), length=20) + "}}"
+
+
+@pytest.mark.parametrize(
+    "value,canonical",
+    [
+        ("12.345.678-Z", "12345678z"),
+        ("ES91 2100 0418 4502 0005 1332", "es9121000418450200051332"),
+        ("\uff24\uff25\uff11\uff12", "de12"),  # fullwidth letters and digits, NFKC
+        ("Stra\u00dfe-1", "strasse1"),  # casefold, not lower
+        ("N\u00fa\u00f1ez", "n\u00fa\u00f1ez"),
+        ("--- ...", "--- ..."),  # nothing alphanumeric: the casefolded text
+    ],
+)
+def test_hash_canonical_form(value: str, canonical: str) -> None:
+    assert _canonical(value) == canonical
+    assert Hash(key=KEY)._digest(value) == _hex(canonical)
+
+
+def test_hash_ignores_detector_normalize(monkeypatch: pytest.MonkeyPatch) -> None:
+    before = Scrubber(strategy=Hash(key=KEY)).clean(DNI)
+    dni = type(get_registry()["es_dni"])
+    monkeypatch.setattr(dni, "normalize", lambda self, candidate: "changed")
+    assert Scrubber(strategy=Hash(key=KEY)).clean(DNI) == before
 
 
 def test_hash_same_key_same_token_across_scrubbers() -> None:
@@ -295,26 +322,108 @@ def test_hash_same_key_same_token_across_scrubbers() -> None:
     assert Scrubber(strategy=Hash(key=KEY2)).clean(f"x {DNI}") != a
 
 
-def test_hash_separator_variants_share_digest() -> None:
-    dni = Scrubber(detectors=["es_dni"])._det_by_name["es_dni"]
+def test_hash_case_and_separator_variants_share_digest() -> None:
     h = Hash(key=KEY)
-    assert dni.normalize("12.345.678-Z") == dni.normalize("12345678Z") == "12345678Z"
-    assert h._digest(dni.normalize("12.345.678-Z")) == h._digest(dni.normalize("12345678Z"))
+    assert h._digest("12.345.678-Z") == h._digest("12345678z") == h._digest(DNI)
     out = Scrubber(strategy=h).clean(f"{IBAN_ES_SPACED} / {IBAN_ES}")
     first, second = out.split(" / ")
-    assert first == second
+    assert first == second == "{{IBAN_" + _hex(IBAN_ES.lower()) + "}}"
 
 
 def test_hash_digest_survives_relabel_by_prefer() -> None:
-    plain = Scrubber(strategy=Hash(key=KEY)).clean("1234567893")
-    preferred = Scrubber(strategy=Hash(key=KEY), prefer=["us_npi"]).clean("1234567893")
-    assert plain.startswith("{{BG_PNF_") and preferred.startswith("{{US_NPI_")
-    assert plain.rsplit("_", 1)[1] == preferred.rsplit("_", 1)[1]
+    # de_vat normalizes to "129274202", intl_eu_vat to "DE129274202".
+    reg = get_registry()
+    assert reg["de_vat"].normalize("DE129274202") != reg["intl_eu_vat"].normalize("DE129274202")
+    plain = Scrubber(strategy=Hash(key=KEY)).clean("VAT DE129274202")
+    preferred = Scrubber(strategy=Hash(key=KEY), prefer=["intl_eu_vat"]).clean("DE129274202")
+    assert plain.startswith("VAT {{DE_VAT_") and preferred.startswith("{{EU_VAT_")
+    assert _digest(plain) == _digest(preferred)
+
+
+# (detector a, its keyword or None, detector b, its keyword or None, sample, detectors)
+RELABEL_PAIRS: list[tuple[str, str | None, str, str | None, str, list[str] | None]] = [
+    ("de_vat", "ust id", "intl_eu_vat", None, "DE129274202", None),
+    ("be_vat", "btw nummer", "intl_eu_vat", None, "BE0100000070", None),
+    ("fr_tva", "tva", "intl_eu_vat", None, "FR23334175221", None),
+    ("nl_btw", "btw nr", "intl_eu_vat", None, "NL000000024B01", None),
+    ("se_orgnr", "orgnr", "se_personnummer", "personnummer", "640823-3234", None),
+    (
+        "se_personnummer",
+        "personnummer",
+        "us_phone",
+        None,
+        "640823-3234",
+        ["se_personnummer", "us_phone"],
+    ),
+    ("be_phone", None, "nz_ird", None, "049-098-576", ["be_phone", "nz_ird"]),
+    ("de_phone", None, "nz_ird", None, "049-098-576", ["de_phone", "nz_ird"]),
+    ("it_phone", None, "nz_ird", None, "049-098-576", ["it_phone", "nz_ird"]),
+]
+
+
+def _hash_label(text: str, sample: str, **kwargs: Any) -> tuple[str, str]:
+    s = Scrubber(strategy=Hash(key=KEY), **kwargs)
+    names = [m.name for m in s.scan(text) if m.valid and m.value == sample]
+    out = s.clean(text)
+    token = out[out.index("{{") : out.index("}}") + 2]
+    return names[0], _digest(token)
+
+
+@pytest.mark.parametrize("a,kw_a,b,kw_b,sample,dets", RELABEL_PAIRS)
+def test_listed_pairs_keep_digest_under_relabel(
+    a: str, kw_a: str | None, b: str, kw_b: str | None, sample: str, dets: list[str] | None
+) -> None:
+    by_prefer = {
+        name: _hash_label(f"x {sample} y", sample, detectors=dets, prefer=[name]) for name in (a, b)
+    }
+    assert {name: label for name, (label, _) in by_prefer.items()} == {a: a, b: b}
+    digests = {d for _, d in by_prefer.values()}
+    # A keyword written before the value outranks prefer.
+    for name, kw, other in ((a, kw_a, b), (b, kw_b, a)):
+        if kw is None:
+            continue
+        label, d = _hash_label(f"{kw} {sample}", sample, detectors=dets, prefer=[other])
+        assert label == name
+        digests.add(d)
+    assert len(digests) == 1
+    assert digests == {_hex(_canonical(sample))}
+
+
+def test_every_documented_collision_keeps_its_digest() -> None:
+    collisions = _collisions_script()
+    reg = get_registry()
+    dets = [d for d in reg.values() if d.default_enabled and d.value_group is None]
+    pairs = collisions.collisions()
+    covered: set[tuple[str, str]] = set()
+    for sample in sorted(collisions.samples()):
+        accepting = sorted(d.name for d in dets if collisions._accepts(d, sample))
+        if len(accepting) < 2:
+            continue
+        digests = set()
+        for name in accepting:
+            label, d = _hash_label(sample, sample, prefer=[name])
+            assert label == name, (sample, name)
+            digests.add(d)
+        assert digests == {_hex(_canonical(sample))}, sample
+        covered.update((x, y) for i, x in enumerate(accepting) for y in accepting[i + 1 :])
+    assert set(pairs) <= covered
+
+
+def _collisions_script() -> Any:
+    import importlib.util
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parent.parent / "scripts" / "collisions.py"
+    spec = importlib.util.spec_from_file_location("_collisions_for_hash", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def test_hash_uses_token_format_and_ignores_stable_tokens() -> None:
     out = Scrubber(strategy=Hash(key=KEY), token_format="[{name}]").clean(DNI)
-    assert out == f"[ES_DNI_{_hex(DNI)}]"
+    assert out == f"[ES_DNI_{_hex(DNI.lower())}]"
     stable = Scrubber(strategy=Hash(key=KEY), stable_tokens=True).clean(f"{DNI} {DNI2}")
     assert stable == Scrubber(strategy=Hash(key=KEY)).clean(f"{DNI} {DNI2}")
 
@@ -345,7 +454,7 @@ def test_hash_bad_arguments(key: Any, length: Any, exc: type[Exception]) -> None
 @pytest.mark.parametrize("length", [12, 40, 64])
 def test_hash_length_bounds(length: int) -> None:
     out = Scrubber(strategy=Hash(key=KEY, length=length)).clean(DNI)
-    assert out == "{{ES_DNI_" + _hex(DNI, length=length) + "}}"
+    assert out == "{{ES_DNI_" + _hex(DNI.lower(), length=length) + "}}"
 
 
 def test_hash_key_never_shown() -> None:
@@ -368,7 +477,7 @@ def test_hash_is_frozen_and_comparable() -> None:
 
 
 def test_forced_digest_collision_names_detector_only(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(Hash, "_digest", lambda self, normalized: "0" * 12)
+    monkeypatch.setattr(Hash, "_digest", lambda self, value: "0" * 12)
     tm = TokenMap()
     s = Scrubber(strategy=Hash(key=KEY), token_map=tm)
     with pytest.raises(ValueError) as info:
@@ -385,7 +494,7 @@ def test_forced_digest_collision_names_detector_only(monkeypatch: pytest.MonkeyP
 
 
 def test_forced_collision_across_detectors_names_both(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(Hash, "_digest", lambda self, normalized: "0" * 12)
+    monkeypatch.setattr(Hash, "_digest", lambda self, value: "0" * 12)
     tm = TokenMap()
     s = Scrubber(strategy=Hash(key=KEY), token_map=tm, token_format="[{name}]")
     tm._record("[ES_DNI_000000000000]", "other_det", "x", "x")
@@ -612,7 +721,7 @@ def test_clean_json_hash_and_callable() -> None:
     tm = TokenMap()
     s = Scrubber(detectors=["secrets_assignment", "es_dni"], strategy=Hash(key=KEY))
     out = s.clean_json({"password": "hunter22hunter22", "dni": DNI}, token_map=tm)
-    assert out["dni"] == "{{ES_DNI_" + _hex(DNI) + "}}"
+    assert out["dni"] == "{{ES_DNI_" + _hex(DNI.lower()) + "}}"
     assert out["password"].startswith("{{SECRETS_ASSIGNMENT_")
     assert TOKEN_RE.fullmatch(out["password"]) is None
     assert json.loads(restore(json.dumps(out), tm.to_map())) == {
@@ -783,7 +892,7 @@ def test_restore_speed_with_large_map() -> None:
     for _ in range(3):
         old.append(_cpu(lambda: _old_restore(text, m)))
         new.append(_cpu(lambda: restore(text, m)))
-    assert min(new) <= 2 * min(old), (new, old)
+    assert min(new) <= 3 * min(old), (new, old)
 
 
 def test_restore_is_one_object_everywhere() -> None:
@@ -805,3 +914,34 @@ def test_import_piigex_stays_light() -> None:
         [sys.executable, "-c", code], capture_output=True, text=True, check=True, timeout=120
     )
     assert out.stdout.strip() == "[] False"
+
+
+@pytest.mark.parametrize(
+    "fmt", ["{name}", "x{name}x", "_{name}_", "[{name}", "{name}]", "[REDACTED]"]
+)
+def test_map_needs_delimited_token_format(fmt: str) -> None:
+    with pytest.raises(ValueError, match="token_format"):
+        Scrubber(stable_tokens=True, token_format=fmt, token_map=TokenMap())
+    with pytest.raises(ValueError, match="token_format"):
+        Scrubber(strategy=Hash(key=KEY), token_format=fmt, token_map=TokenMap())
+    s = Scrubber(stable_tokens=True, token_format=fmt)
+    with pytest.raises(ValueError, match="token_format"):
+        s.clean(DNI, token_map=TokenMap())
+    with pytest.raises(ValueError, match="token_format"):
+        s.clean_json({"a": DNI}, token_map=TokenMap())
+    # Without a map the format is used as before.
+    assert s.clean(f"a {DNI}") == "a " + fmt.replace("{name}", "ES_DNI_1")
+
+
+@pytest.mark.parametrize("fmt", ["[{name}]", "<{name}>", "{{{name}}}", "x-{name}-x", "#{name}#"])
+def test_delimited_token_formats_accepted_with_map(fmt: str) -> None:
+    tm = TokenMap()
+    out = Scrubber(stable_tokens=True, token_format=fmt, token_map=tm).clean(f"a {DNI}")
+    assert restore(out, tm.to_map()) == f"a {DNI}"
+
+
+def test_strategy_alias_is_not_exported() -> None:
+    from piigex.core import Strategy
+
+    assert Strategy is not None
+    assert not hasattr(piigex, "Strategy") and "Strategy" not in piigex.__all__

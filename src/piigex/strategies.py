@@ -61,10 +61,20 @@ class Hash:
         ):
             raise ValueError("Hash length must be an integer from 12 to 64")
 
-    def _digest(self, normalized: str) -> str:
+    def _digest(self, value: str) -> str:
         # Loaded on first use, so `import piigex` does not pay for OpenSSL.
         import hashlib
         import hmac
 
-        data = normalized.encode("utf-8", errors="surrogatepass")
+        data = _canonical(value).encode("utf-8", errors="surrogatepass")
         return hmac.new(self.key, data, hashlib.sha256).hexdigest()[: self.length]
+
+
+def _canonical(value: str) -> str:
+    # Depends on the matched text only, never on the detector, so a value keeps
+    # its digest when it changes label. Case and separators do not count.
+    import unicodedata
+
+    folded = unicodedata.normalize("NFKC", value).casefold()
+    kept = "".join(c for c in folded if c.isalnum())
+    return kept or folded
