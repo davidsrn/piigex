@@ -98,23 +98,39 @@ def _table() -> dict[int, str]:
 
 _TRANS = _table()
 _RUN = re.compile(FOLDABLE.pattern + "+")
+_GONE = re.compile(
+    "[" + "".join(f"\\u{a:04x}-\\u{b:04x}" for a, b, repl, _step in _RANGES if repl == "") + "]+"
+)
+# Up to this many distinct foldable characters, str.replace per character is the
+# fastest way to fold; with more, the text is rebuilt from the foldable runs.
+_FEW = 16
+
+
+def _fold_chars(text: str) -> str | None:
+    # The folded text, or None when nothing folds.
+    found = set(FOLDABLE.findall(text))
+    if not found:
+        return None
+    if len(found) <= _FEW:
+        for c in found:
+            text = text.replace(c, _TRANS[ord(c)])
+        return text
+    pieces: list[str] = []
+    pos = 0
+    for m in _RUN.finditer(text):
+        pieces.append(text[pos : m.start()])
+        pieces.append(m.group().translate(_TRANS))
+        pos = m.end()
+    pieces.append(text[pos:])
+    return "".join(pieces)
 
 
 def fold_text(text: str) -> str:
     """Return the folded text: the character layer only, with no offset map."""
     if text.isascii():
         return text
-    pieces: list[str] = []
-    pos = 0
-    for m in _RUN.finditer(text):
-        s = m.start()
-        pieces.append(text[pos:s])
-        pieces.append(m.group().translate(_TRANS))
-        pos = m.end()
-    if not pieces:
-        return text
-    pieces.append(text[pos:])
-    return "".join(pieces)
+    folded = _fold_chars(text)
+    return text if folded is None else folded
 
 
 class View:
@@ -152,35 +168,19 @@ class View:
     def fold(self) -> View:
         """Apply the character layer to this view's text."""
         text = self.text
-        if text.isascii():
+        folded = None if text.isascii() else _fold_chars(text)
+        if folded is None:
             return self._child(text, False, [])
-        pieces: list[str] = []
         runs: list[tuple[int, int, int, int]] = []
-        pos = 0
-        shift = 0
-        trans = _TRANS
-        for m in _RUN.finditer(text):
-            s, e = m.span()
-            run = m.group()
-            rep = run.translate(trans)
-            pieces.append(text[pos:s])
-            pieces.append(rep)
-            pos = e
-            if len(rep) == e - s:
-                continue
-            for i in range(s, e):
-                if trans[ord(text[i])]:
-                    continue
-                v = i - shift
-                if runs and runs[-1][1] == v and runs[-1][3] == i:
-                    runs[-1] = (v, v, runs[-1][2], i + 1)
-                else:
-                    runs.append((v, v, i, i + 1))
-                shift += 1
-        if not pieces:
-            return self._child(text, False, [])
-        pieces.append(text[pos:])
-        return self._child("".join(pieces), True, runs)
+        if len(folded) != len(text):
+            # Only removed characters change offsets; each run of them maps to
+            # an empty span of the folded text.
+            shift = 0
+            for m in _GONE.finditer(text):
+                s, e = m.span()
+                runs.append((s - shift, s - shift, s, e))
+                shift += e - s
+        return self._child(folded, True, runs)
 
     def rewrite(self, pattern: re.Pattern[str], repl: Callable[[re.Match[str]], str]) -> View:
         """Replace each match of ``pattern`` in this view's text by ``repl(match)``."""

@@ -126,3 +126,15 @@ def test_span_edge_inside_a_rewritten_run_widens() -> None:
 def test_foldable_finds_only_foldable_characters() -> None:
     assert FOLDABLE.search("café 東京 И") is None
     assert FOLDABLE.search("x\u00a0") is not None
+
+
+def test_many_distinct_foldable_characters() -> None:
+    # Past a few distinct characters the text is rebuilt from the foldable runs.
+    raw = "".join(chr(base + d) for base in (0x0660, 0x06F0, 0x0966) for d in range(10))
+    raw = f"a{raw}\u200bb\u00a0c"
+    assert len(set(raw)) > _fold._FEW
+    v = View(raw).fold()
+    assert v.text == "a" + "0123456789" * 3 + "b c"
+    assert fold_text(raw) == v.text
+    assert v.span(0, len(v.text)) == (0, len(raw))
+    assert v.span(31, 32) == (32, 33)
