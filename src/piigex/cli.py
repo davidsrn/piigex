@@ -46,6 +46,16 @@ def _read_stdin_text(*, strict: bool = False) -> str:
     return data.decode("utf-8-sig", errors="strict" if strict else "surrogateescape")
 
 
+def _load_json(text: str) -> tuple[Any, str | None]:
+    # The parsed value, or None and the error for "piigex: invalid JSON input".
+    try:
+        return json.loads(text), None
+    except json.JSONDecodeError as exc:
+        return None, f"invalid JSON input at line {exc.lineno}, column {exc.colno}: {exc.msg}"
+    except RecursionError:
+        return None, "invalid JSON input: nesting too deep"
+
+
 def _stream_is(fd: int, path: str) -> bool:
     # Whether a standard stream is redirected from or to this existing file.
     try:
@@ -92,7 +102,11 @@ def _cmd_scrub(args: argparse.Namespace) -> int:
         return 2
     tm = TokenMap() if args.map_path else None
     if args.json:
-        result = json.dumps(scrubber.clean_json(json.loads(text), token_map=tm))
+        obj, json_error = _load_json(text)
+        if json_error:
+            _err(f"{json_error}; nothing written")
+            return 2
+        result = json.dumps(scrubber.clean_json(obj, token_map=tm))
     else:
         result = scrubber.clean(text, token_map=tm)
     to_file = bool(args.output) and args.output != "-"
@@ -152,8 +166,19 @@ def _cmd_scrub(args: argparse.Namespace) -> int:
 
 def _cmd_scan(args: argparse.Namespace) -> int:
     scrubber = _build_scrubber(args)
-    text = sys.stdin.read()
-    matches = scrubber.scan_json(json.loads(text)) if args.json else scrubber.scan(text)
+    try:
+        text = _read_stdin_text(strict=args.json)
+    except UnicodeDecodeError:
+        _err("JSON input must be UTF-8")
+        return 2
+    if args.json:
+        obj, json_error = _load_json(text)
+        if json_error:
+            _err(json_error)
+            return 2
+        matches = scrubber.scan_json(obj)
+    else:
+        matches = scrubber.scan(text)
     output = [
         {
             "name": m.name,
@@ -447,9 +472,24 @@ def _cmd_restore(args: argparse.Namespace) -> int:
 
 
 def _add_selection_args(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--regions", default=None, metavar="ES,IT,intl")
-    parser.add_argument("--detectors", default=None, metavar="es_dni,intl_iban")
-    parser.add_argument("--exclude", default=None, metavar="es_phone,it_phone")
+    parser.add_argument(
+        "--regions",
+        default=None,
+        metavar="es,it,intl",
+        help="Use the default detectors of these regions only (case-insensitive).",
+    )
+    parser.add_argument(
+        "--detectors",
+        default=None,
+        metavar="es_dni,intl_iban",
+        help="Use exactly these detectors, opt-in ones included.",
+    )
+    parser.add_argument(
+        "--exclude",
+        default=None,
+        metavar="es_phone,it_phone",
+        help="Leave these detectors out.",
+    )
     parser.add_argument(
         "--prefer",
         default=None,
@@ -470,7 +510,7 @@ def _add_common_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--json",
         action="store_true",
-        help="Parse stdin as JSON, walk the structure, and scrub string values only.",
+        help="Parse stdin as JSON, walk the structure, and scan string values only.",
     )
 
 
@@ -511,7 +551,12 @@ def _add_transcript_parser(sub: Any) -> None:
         dest="redact_remotes",
         help="Redact every git remote owner, not only known identities.",
     )
-    p.add_argument("--no-secrets", action="store_true", dest="no_secrets")
+    p.add_argument(
+        "--no-secrets",
+        action="store_true",
+        dest="no_secrets",
+        help="Do not redact API keys, tokens, passwords and other secrets.",
+    )
     p.add_argument(
         "--no-strict",
         action="store_true",
@@ -526,10 +571,16 @@ def _add_transcript_parser(sub: Any) -> None:
 def _add_restore_parser(sub: Any) -> None:
     p = sub.add_parser(
         "restore",
-        help="Replace transcript tokens with the original values from a map.",
+        help="Replace tokens from a transcript or scrub --map map with the original values.",
     )
     p.add_argument("input", metavar="IN", help="Text with tokens, or - for stdin.")
-    p.add_argument("--map", required=True, dest="map_path", metavar="MAP")
+    p.add_argument(
+        "--map",
+        required=True,
+        dest="map_path",
+        metavar="MAP",
+        help="The token map written by transcript --map or scrub --map.",
+    )
     p.add_argument("-o", "--output", default=None, metavar="OUT", help="Default: stdout.")
     p.set_defaults(func=_cmd_restore)
 
@@ -538,7 +589,7 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="piigex", description="Detect and redact PII.")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    scrub_p = sub.add_parser("scrub", help="Read stdin, write scrubbed output to stdout.")
+    scrub_p = sub.add_parser("scrub", help="Read stdin, write scrubbed output to stdout or -o.")
     _add_common_args(scrub_p)
     scrub_p.add_argument("--token-format", default="{{{name}}}", dest="token_format")
     scrub_p.add_argument("--stable-tokens", action="store_true", dest="stable_tokens")

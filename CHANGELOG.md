@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Region codes are case-insensitive in `Scrubber(regions=...)`, `TranscriptRedactor`
+  and `--regions`. Before, `piigex scrub --regions ES,IT,intl`, the form its own help
+  suggested, matched no Spanish or Italian detector and left a DNI in the output. The
+  help now shows `es,it,intl`.
+- `piigex scrub --json` and `piigex scan --json` exit 2 with
+  `piigex: invalid JSON input ...` on malformed or too deeply nested JSON, instead of
+  a traceback and exit 1.
+- `piigex scan` reads stdin as UTF-8 and drops a byte order mark, as `scrub` does.
+  It used the locale encoding and kept the mark, so `scan --json` failed on a file
+  that `scrub --json` accepted, and offsets could differ from `scrub`'s text.
+  `scan --json` input that is not UTF-8 exits 2.
+- `piigex --help` and the subcommand help describe `scan --json`, `scrub -o` and
+  `restore` correctly, and `--regions`, `--detectors`, `--exclude`, `--no-secrets` and
+  `restore --map` have help text.
+
 ## [0.3.0] - 2026-12-10
 
 ### Added
