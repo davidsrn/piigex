@@ -9,6 +9,7 @@ import os
 import stat
 import sys
 import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
@@ -222,6 +223,23 @@ class PartialWriteError(OSError):
         self.path = path
 
 
+_WINDOWS = sys.platform == "win32"
+_REPLACE_DELAYS = (0.01, 0.02, 0.04, 0.08, 0.16)
+
+
+def _replace(src: str, dst: str) -> None:
+    # On Windows a file that was just written can be held open for a moment by a
+    # virus scanner or the search indexer, and renaming over it then fails with
+    # "Access is denied". Retry for about 0.3 s before treating it as a failure.
+    for delay in _REPLACE_DELAYS if _WINDOWS else ():
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            time.sleep(delay)
+    os.replace(src, dst)
+
+
 def _publish(staged: list[tuple[str, str]]) -> None:
     # Every file is fully written to a temporary file first; they are renamed into
     # place only after all of them were written. If a later rename fails, the
@@ -235,7 +253,7 @@ def _publish(staged: list[tuple[str, str]]) -> None:
             if len(staged) > 1:
                 with contextlib.suppress(FileNotFoundError):
                     old = Path(path).read_bytes()
-            os.replace(tmp, path)
+            _replace(tmp, path)
             staged.pop(0)
             done.append((path, old))
     except OSError:
