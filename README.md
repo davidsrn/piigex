@@ -253,14 +253,14 @@ adds a further 560 MB.
 
 | Library | Approach | Net install size | Structured IDs | Requires ML |
 |---------|----------|------------------|----------------|-------------|
-| **piigex** | regex + checksum | **~6 MB** | 127 (93 default + 34 opt-in) | No |
+| **piigex** | regex + checksum | **~7.7 MB** | 127 (93 default + 34 opt-in) | No |
 | commonregex | regex only | ~6 KB | None | No |
 | piiregex | regex only | ~4 KB | None | No |
 | scrubadub | regex + optional NLP | ~335 MB | Limited (IBAN only) | Optional |
 | Microsoft Presidio | NLP + ML | ~200 MB + model | Via custom recognizers | Yes (default) |
 
-Size breakdown for piigex: a fresh wheel install measured piigex at 1.13 MB including
-bytecode, plus 4.21 MB for `python-stdnum`, about 5.3 MB in total. scrubadub 2.x
+Size breakdown for piigex: a fresh install of the 0.9.0 wheel measured piigex at 2.2 MB
+including bytecode, plus 5.5 MB for `python-stdnum` 2.2, about 7.7 MB in total. scrubadub 2.x
 pulls in scipy, numpy, scikit-learn, phonenumbers, faker, nltk, regex, and dateparser
 as transitive dependencies. Most of its install weight is
 that ML/data stack, not the detection code.
