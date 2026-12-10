@@ -24,9 +24,9 @@ from piigex.transcript.redactor import TranscriptRedactor, TranscriptResult, dum
 FIXTURES = Path(__file__).parent / "fixtures" / "transcripts"
 TOKEN = re.compile(r"\{\{[A-Z][A-Z0-9_]*_\d+\}\}")
 
-IBAN = "ES1900491500092710183456"
-IBAN_SPACED = "ES19 0049 1500 0927 1018 3456"
-DNI = "48213657E"
+IBAN = "ES9121000418450200051332"
+IBAN_SPACED = "ES91 2100 0418 4502 0005 1332"
+DNI = "12345678Z"
 ANTHROPIC = "sk-ant-api03-" + "Ab1Cd2Ef3Gh4Ij5Kl6Mn7Op8_-Qr9"
 OPENAI = "sk-proj-" + "Ab1Cd2Ef3Gh4Ij5Kl6Mn7Op8Qr9St0"
 ADDRESS = ["Calle del Olmo 12", "28012 Madrid"]
@@ -205,13 +205,16 @@ def strings(node: Any, key: str | None = None) -> Iterator[tuple[str | None, str
 
 
 def searchable(case: Case, text: str) -> str:
-    # Every string the reader of the output sees, with opaque blobs left out: a random
-    # base64 run can spell "Bob" or "Ana" and is checked byte for byte elsewhere.
+    # Every string the reader of the output sees. Blob-shaped values (no whitespace)
+    # under opaque keys are left out: a random base64 run can spell "Bob" or "Ana",
+    # and blobs are checked byte for byte elsewhere.
     if case.fixture.endswith(".md"):
         return text
     parts = []
     for line in text.splitlines():
-        parts += [s for k, s in strings(json.loads(line)) if k not in OPAQUE_KEYS]
+        parts += [
+            s for k, s in strings(json.loads(line)) if k not in OPAQUE_KEYS or re.search(r"\s", s)
+        ]
     return "\n".join(parts)
 
 

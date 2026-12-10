@@ -28,13 +28,13 @@ Date:   Mon Nov 2 10:14:00 2026 +0100
 [09:10] Jo Park: The new customer sent their details, can you add them?
 [09:11] Marta Núñez: Paste them here.
 [09:12] Jo Park: From the email:
-IBAN ES19 0049 1500 0927 1018 3456, DNI 48213657E, email ana.ruiz@example.net,
+IBAN ES91 2100 0418 4502 0005 1332, DNI 12345678Z, email ana.ruiz@example.net,
 post to Calle del Olmo 12, 3B, 28012 Madrid.
 
 Kind regards,
 Ana Ruiz
 
-[09:13] Marta Núñez: Added to tests/data/customer.json with IBAN ES1900491500092710183456.
+[09:13] Marta Núñez: Added to tests/data/customer.json with IBAN ES9121000418450200051332.
 [09:14] Jo Park: Bob also pasted his config in the other channel by mistake:
 OPENAI_API_KEY=sk-proj-Ab1Cd2Ef3Gh4Ij5Kl6Mn7Op8Qr9St0
 [09:15] Marta Núñez: Ouch. Tell Bob to rotate it today.
