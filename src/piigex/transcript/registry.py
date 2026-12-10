@@ -49,6 +49,10 @@ def _norm(text: str) -> str:
     return lx.key(_WS.sub(" ", text))
 
 
+def name_key(entry: str) -> str:
+    return _norm(" ".join(entry.split()))
+
+
 def _sepless(text: str) -> str:
     return re.sub(r"[\s._-]", "", lx.key(text))
 
@@ -219,6 +223,7 @@ class Registry:
         self.accounts: list[Account] = []
         self.hosts: list[Host] = []
         self.notes: list[str] = []
+        self.kept = 0
         self._accounts_by_key: dict[str, Account] = {}
         self._hosts_by_key: dict[str, Host] = {}
         self._alias_index: dict[str, tuple[int, ...]] = {}
@@ -244,6 +249,7 @@ class Registry:
         segments: Sequence[Segment],
         *,
         names: Iterable[str] = (),
+        keep: Iterable[str] = (),
         self_identity: bool = False,
         redact_remotes: bool = False,
     ) -> Registry:
@@ -266,7 +272,7 @@ class Registry:
                 if capture.acceptable(toks, lexicon=True):
                     cand.names.append(NameCandidate(toks, toks, "weak", host.order, "mac_host"))
         cand.names.extend(reg._confirm_mailboxes(caps, cand.names))
-        reg._merge(cand.names)
+        reg._merge(cand.names, keep)
         ordered = sorted(cand.accounts, key=lambda a: a.order)
         plain = [a for a in ordered if a.rule != "encoded"]
         confirmed = {_wsfold(a.value) for a in plain if a.rule != "context_end" and _ends(a)}
@@ -335,13 +341,19 @@ class Registry:
                 out.append(NameCandidate(words, words, "confirm", mb.order, "mailbox"))
         return out
 
-    def _merge(self, names: Sequence[NameCandidate]) -> None:
+    def _merge(self, names: Sequence[NameCandidate], keep: Iterable[str] = ()) -> None:
+        kept = {k for k in map(name_key, keep) if k}
         groups: dict[str, list[NameCandidate]] = {}
         for c in sorted(names, key=lambda c: c.order):
             groups.setdefault(_norm(c.name), []).append(c)
-        multi = [g for g in groups.values() if len(g[0].words) >= 2]
-        single = [g for g in groups.values() if len(g[0].words) < 2]
-        for group in multi:
+        multi = [(k, g) for k, g in groups.items() if len(g[0].words) >= 2]
+        single = [(k, g) for k, g in groups.items() if len(g[0].words) < 2]
+        # A kept name holding no seed gives no person. One word is dropped only where it
+        # would be a person of its own, so a longer person never loses a variant.
+        for key, group in multi:
+            if key in kept and all(c.strength != "seed" for c in group):
+                self.kept += 1
+                continue
             # A group with any existing-cue candidate is built from those candidates only, so
             # it is the same person it is without the packs.
             basis = [c for c in group if not c.packs] or group
@@ -361,7 +373,7 @@ class Registry:
                     twins=_group_twins(group),
                 )
             )
-        for group in single:
+        for key, group in single:
             word = lx.key(group[0].words[0])
             seed = any(c.strength == "seed" for c in group)
             matches = [
@@ -397,6 +409,9 @@ class Registry:
                 target.merged += ((group[0].words[0], seed, existing),)
                 target.uncut += _group_uncut(group)
                 target.twins += _group_twins(group)
+                continue
+            if key in kept and not seed and not found:
+                self.kept += 1
                 continue
             basis = [c for c in group if not c.packs] or group
             best = min(basis, key=lambda c: (_STRENGTH_RANK[c.strength], c.order))
