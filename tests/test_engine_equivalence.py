@@ -151,11 +151,12 @@ def _corpus() -> list[str]:
         if i % 7 == 0:
             text = rng.choice(UNICODE) + text
         texts.append(text)
-    # Every literal at least once, in shuffled groups of eight.
+    # Every literal at least once, in shuffled groups of eight. Spaces keep each literal
+    # whole, so a separator such as "-" never glues it to its neighbour.
     order = lits[:]
     rng.shuffle(order)
     for i in range(0, len(order), 8):
-        texts.append("".join(v + rng.choice(SEPARATORS) for v in order[i : i + 8]))
+        texts.append("".join(" " + v + " " + rng.choice(SEPARATORS) for v in order[i : i + 8]))
     texts += ["", " ", "\n", "AB12 " * 40, "1" * 200, "A" * 200, "\u00e9" * 20]
     return texts
 
