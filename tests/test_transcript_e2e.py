@@ -291,14 +291,13 @@ def test_cli_output_has_no_raw_value(cli: Any, case: Case, tmp_path: Path) -> No
 
 
 @pytest.mark.parametrize("case", CASES, ids=IDS)
-@pytest.mark.xfail(
-    strict=True,
-    reason="no postal-address detector: street names and postcodes are free text and "
-    "pass through (piigex covers structured identifiers only)",
-)
-def test_postal_address_is_redacted(case: Case) -> None:
+def test_postal_address_is_kept_as_documented(case: Case) -> None:
+    # Street names and postcodes are free text, not structured identifiers, and
+    # docs/transcript.md lists them under "What is not redacted". If a detector
+    # starts redacting them, update that section and this test.
     text = api(case).text
-    assert [a for a in ADDRESS if a in original(case) and a in text] == []
+    present = [a for a in ADDRESS if a in original(case)]
+    assert present and all(a in text for a in present)
 
 
 # --- structure -----------------------------------------------------------------------------

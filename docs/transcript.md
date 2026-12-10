@@ -126,6 +126,8 @@ counted in the report.
   JSON, or `--name`. A name that is only mentioned ("Ana Ruiz asked me") is not found
   unless you pass it with `--name`. Finding names without an anchor needs a language
   model, which piigex does not use.
+- Postal addresses. Street names, house numbers and postcodes are free text with no
+  checksum, so piigex leaves them alone.
 - Conversational cues inside tool output, code blocks, system prompts and injected
   reminders. "my name is" inside a file the assistant read does not register a person,
   but a git `Author:` line there does.
