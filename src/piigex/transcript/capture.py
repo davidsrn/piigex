@@ -1133,7 +1133,8 @@ def _add_weak(
         out, parsed, "weak", order, rule, lexicon=True, max_words=max_words, scope=scope
     ):
         return
-    if _common_tail(parsed.words, min(max_words, 3), scope):
+    tail = _common_tail(parsed.words, min(max_words, 3), scope)
+    if tail or _common_head(parsed.words, min(max_words, 3), scope):
         packs = frozenset() if scope is None else scope.codes
         out.append(
             NameCandidate(
@@ -1142,11 +1143,47 @@ def _add_weak(
                 "weak",
                 order,
                 rule,
-                cap_common=True,
+                cap_common=tail,
                 packs=packs,
                 uncut=parsed.uncut,
             )
         )
+
+
+_ADDRESS_HEADS = _keys(lx.ADDRESS_HEADS) | _keys(
+    w
+    for p in SALUTATION_PHRASES + CLOSING_PHRASES + tuple(_pack_phrases("salutations"))
+    for w in p.split()
+)
+_ADDRESS_NOUNS = _keys(lx.ADDRESS_NOUNS)
+
+
+# A 2-3 word name whose first word is a common word while no later word is ("Mr Ali Demir":
+# "ali" is PT "there"). The registry gives a common word no case-insensitive alias of its own,
+# so a later "ali" stays and only the full name or the other words are redacted. A greeting
+# word or adjective before a word for the people addressed ("Queridos Amigos") is no name.
+def _common_head(words: Sequence[str], max_words: int, scope: _Scope | None = None) -> bool:
+    if not 2 <= len(words) <= max_words or lx.is_stop(" ".join(words)):
+        return False
+    head = words[0]
+    if (
+        lx.key(head) in _ADDRESS_HEADS
+        or lx.is_stop(head)
+        or lx.is_hard_stop(head)
+        or lx.is_label_stop(head)
+        or lx.is_function_word(head)
+        or lx.key(head) in _SENTENCE_STARTERS
+    ):
+        return False
+    if scope is not None and (scope.is_hard(head) or lx.key(head) in scope.starters):
+        return False
+    return all(
+        _uncommon_name(w, scope)
+        and not lx.is_label_stop(w)
+        and not lx.is_function_word(w)
+        and lx.key(w) not in _ADDRESS_NOUNS
+        for w in words[1:]
+    )
 
 
 def _add_longest(

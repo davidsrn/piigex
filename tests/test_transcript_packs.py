@@ -386,7 +386,7 @@ def test_cross_language_lines_register_nothing(text: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "text", ["Hei Dag Hansen,", "Mvh Ingrid", "Merhaba adım Ayşe", "Ayşe Hanım geldi."]
+    "text", ["Jeg er Dag Hansen.", "Mvh Ingrid", "Merhaba adım Ayşe", "Ayşe Hanım geldi."]
 )
 def test_documented_limits(text: str) -> None:
     assert names(text) == []
@@ -439,11 +439,13 @@ def test_honorific_name_ends_before_the_next_honorific(text: str, expected: list
             assert word not in out, (word, out)
 
 
-def test_honorific_split_keeps_global_lexicon_limits() -> None:
-    # "Ali" is a global common word (PT), so "Mr Ali Demir" registers nothing either; the
-    # split still lets the first name through.
-    assert names("Mr Ali Demir came.") == []
-    assert names("Sayın Ayşe Yılmaz Sayın Ali Demir") == ["Ayşe Yılmaz"]
+def test_honorific_split_reads_a_common_word_given_name() -> None:
+    # "Ali" is a global common word (PT); a second name word after it makes it a name.
+    assert names("Mr Ali Demir came.") == ["Ali Demir"]
+    assert names("Sayın Ayşe Yılmaz Sayın Ali Demir") == ["Ayşe Yılmaz", "Ali Demir"]
+    out = red("Sayın Ayşe Yılmaz Sayın Ali Demir")
+    for word in ("Ayşe", "Yılmaz", "Ali", "Demir"):
+        assert word not in out, out
 
 
 def test_pack_starters_end_strong_intro() -> None:

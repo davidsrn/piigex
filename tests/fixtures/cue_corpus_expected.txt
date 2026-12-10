@@ -31,8 +31,15 @@ Ayşe Virtanen	strong	intro	ro
 Ayşe Yılmaz	strong	intro	pl
 Can Nováková	strong	intro	fi
 Can Yılmaz	strong	intro	nb
+Dag Hansen	weak	honorific	cs,pl
+Dag Hansen	weak	honorific	tr
+Dag Kowalska	weak	honorific	ro
 Dag Lindqvist	strong	intro	pl
+Dag Lindqvist	weak	salutation	fi,nb
+Dag Nielsen	weak	honorific	ro
+Dag Nováková	weak	honorific	ro
 Dag Park	strong	intro	cs
+Dag Virtanen	weak	honorific	cs,pl
 Deniz	weak	salutation	cs
 Deniz	weak	salutation	da
 Deniz Nielsen	strong	intro	tr

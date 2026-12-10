@@ -540,6 +540,45 @@ FUNCTION_WORDS = (
 
 STOPLIST = ROLE_WORDS | ADDRESSEES | WEEKDAYS | MONTHS | NATIONALITIES | LABEL_STOPLIST
 
+# Used only where a common word may start a name after a greeting or honorific ("Mr Ali
+# Demir"). ADDRESS_HEADS are the adjectives and greeting words that come before a word for the
+# people addressed ("Queridos Amigos", "Mr Nice Guy"); ADDRESS_NOUNS are those words.
+ADDRESS_HEADS = _words(
+    """
+    dear dearest my our nice good great lovely beautiful happy hiring new old big little young
+    best kind warm fellow sweet
+    queridos queridas querido querida estimados estimadas buenos buenas mis
+    chers chères cher chère mes bons bonnes
+    liebe lieber lieben liebes schön schöne schönen guten gute
+    cari care cara caro carissimi carissime gentili gentile buon buona
+    caros caras prezados prezadas prezado prezada bom boa meus minhas
+    beste lieve geachte goede
+    drodzy drogie drogi droga szanowni szanowny szanowna kochani
+    milí milé milý vážení vážené dobrý
+    kära kæreste kære kjære hyvä hyvät rakas
+    dragi dragă dragilor stimați stimate
+    sevgili değerli
+    """
+)
+ADDRESS_NOUNS = _words(
+    """
+    friends friend people folks guys guy team teams manager managers colleagues colleague
+    everybody family shot boss buddy pal mate mates readers user users
+    amigos amigas amigo amiga colegas colega compañeros compañeras familia todos
+    amis ami amie amies collègues collègue famille
+    freunde freund freundin freundinnen leute kollegen kollege kolleginnen familie nochmal grüße
+    grüsse
+    amici amico amica amiche colleghi collega famiglia ragazzi ragazze ragazza ragazzo
+    colegas família pessoal
+    vrienden vriend collega's mensen familie
+    przyjaciele koledzy państwo
+    přátelé kolegové
+    vänner kollegor venner kolleger kollegaer ystävät kollegat
+    prieteni colegi
+    arkadaşlar arkadaşım dostlar
+    """
+)
+
 MAILBOX_STOPLIST = _words(
     """
     info sales support admin contact hello noreply no-reply donotreply team office billing help

@@ -10,6 +10,7 @@ from _timing import cpu_per_call
 from piigex.transcript import capture
 from piigex.transcript.capture import SelfIdentity, iter_contexts, read_tokens
 from piigex.transcript.redactor import TranscriptRedactor
+from piigex.transcript.registry import Registry
 from piigex.transcript.segments import Segment, Zone
 
 # All names, accounts and hosts below are fictional.
@@ -428,6 +429,65 @@ def test_localized_role_labels_count_as_distinct(user: str, assistant: str) -> N
     out = red(text)
     assert "Anna" not in out and "Kowalska" not in out
     assert out.startswith(f"{user}: hi\n{{{{PERSON_1}}}}: hey\n{assistant}: ok")
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "Mr Ali Demir came. Ali left, ali. Demir stayed.",
+            "Mr {{PERSON_1}} came. Ali left, ali. {{PERSON_1}} stayed.",
+        ),
+        ("Hi Ali Demir,\nali demir is here", "Hi {{PERSON_1}},\n{{PERSON_1}} is here"),
+        ("Sayın Ali Demir geldi. Demir gitti.", "Sayın {{PERSON_1}} geldi. {{PERSON_1}} gitti."),
+        ("Dear Ali Demir,", "Dear {{PERSON_1}},"),
+        ("Herr Ali Demir kam.", "Herr {{PERSON_1}} kam."),
+        ("Regards,\nAli Demir", "Regards,\n{{PERSON_1}}"),
+        ("Hei Dag Hansen,\nDag kom. Hansen kom.", "Hei {{PERSON_1}},\nDag kom. {{PERSON_1}} kom."),
+    ],
+)
+def test_common_word_given_name_with_a_second_name_word(text: str, expected: str) -> None:
+    assert red(text) == expected
+
+
+def test_common_word_given_name_gets_no_alias_of_its_own() -> None:
+    reg = Registry.build([seg("Mr Ali Demir came.")])
+    assert [p.name for p in reg.persons] == ["Ali Demir"]
+    assert reg.persons[0].aliases == ("Demir",)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Hi All Team,",
+        "Dear Sir Madam,",
+        "Mr Big Shot came.",
+        "Mr Nice Guy came.",
+        "Hello New York!",
+        "Hi Good Morning!",
+        "Hey Hello World!",
+        "Thanks So Much!",
+        "Hi Quick Question,",
+        "Hola Buenos Días!",
+        "Hola Queridas Todas!",
+        "Bonjour Mes Amis!",
+        "Merci Beaucoup Encore!",
+        "Danke Schön Nochmal!",
+        "Hallo Zusammen Leute!",
+        "Grazie Mille Ancora!",
+        "Olá Bom Dia!",
+        "Obrigado Pela Ajuda!",
+        "Hoi Lieve Mensen!",
+        "Bedankt Voor Alles!",
+        "Cześć Drodzy Przyjaciele!",
+        "Hej Kära Vänner!",
+        "Bună Dragi Prieteni!",
+        "Merhaba Sevgili Arkadaşlar!",
+        "Regards,\nBest Wishes",
+    ],
+)
+def test_common_head_false_positives(text: str) -> None:
+    assert names(text) == []
 
 
 def test_label_surname_does_not_end_an_intro() -> None:
