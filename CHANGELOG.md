@@ -32,7 +32,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Region codes are case-insensitive in `Scrubber(regions=...)`, `TranscriptRedactor`
   and `--regions`. Before, `piigex scrub --regions ES,IT,intl`, the form its own help
   suggested, matched no Spanish or Italian detector and left a DNI in the output. The
-  help now shows `es,it,intl`.
+  help now shows `es,it,intl`. A single string such as `regions="es"` counts as one
+  region.
 - `piigex scrub --json` and `piigex scan --json` exit 2 with
   `piigex: invalid JSON input ...` on malformed or too deeply nested JSON, instead of
   a traceback and exit 1.
@@ -45,11 +46,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `piigex scrub --json` and `piigex scan --json` exit 2 with
   `piigex: invalid JSON input: number too long` on an integer of more than 4,300 digits,
   Python's limit for converting a string to an int, instead of a traceback.
-- `Scrubber(regions="es")` and `TranscriptRedactor(regions="es")` take a single string as
-  one region. Before, the string was split into letters and no regional detector ran.
-  `prefer` takes a single string the same way.
-- `prefer` and `--prefer` entries are case-insensitive, so `prefer=["IS"]` works like
-  `prefer=["is"]`.
 - `piigex --help` and the subcommand help describe `scan --json`, `scrub -o` and
   `restore` correctly, and `--regions`, `--detectors`, `--exclude`, `--no-secrets` and
   `restore --map` have help text.
@@ -135,8 +131,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   code or a detector name, in priority order. It only breaks ties between
   candidates of the same length, so `Scrubber(prefer=["us"])` labels
   `1234567893` as `us_npi` instead of `bg_pnf`. It never enables a detector
-  and never lets a shorter match win. Unknown entries are ignored, and the
-  default `None` keeps the alphabetical tie-break.
+  and never lets a shorter match win. Entries are case-insensitive, a single
+  string counts as one entry, unknown entries are ignored, and the default
+  `None` keeps the alphabetical tie-break.
 - **Secrets region** (`secrets`) with twelve opt-in detectors, all hand-rolled,
   `feasibility="high"` and `default_enabled=False`. The default `Scrubber()` is
   unchanged. They target credentials pasted into AI chat transcripts, logs and
