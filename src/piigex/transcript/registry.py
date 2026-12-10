@@ -549,9 +549,13 @@ class Registry:
             ):
                 base.append(word)
         # A word seen with a cut case suffix is redacted whole too, so a wrong cut never leaves
-        # the rest of the name in clear.
+        # the rest of the name in clear. When the stem is a weak word ("Deniz" is a TR word),
+        # the whole word is matched capitalized only, as the stem would be.
         for word in dict.fromkeys(p.uncut):
-            self._word_variants(word, p.seed, variants, weak)
+            if (weak or _weak_core)(capture._cut_suffix(word)):
+                self._word_variants(word, True, variants, lambda _w: True)
+            else:
+                self._word_variants(word, p.seed, variants, weak)
         return variants, base
 
     def _compile(self) -> None:

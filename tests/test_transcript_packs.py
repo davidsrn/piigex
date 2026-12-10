@@ -484,6 +484,11 @@ def test_tr_suffix_word_is_also_redacted_whole() -> None:
     assert out == "Adım {{PERSON_1}}'dır. Sonra {{PERSON_1}} geldi."
 
 
+def test_tr_suffix_word_with_weak_stem_is_capitalized_only() -> None:
+    out = red("Merhaba Deniz'in! deniz'in dalgası. Deniz'in geldi.")
+    assert out == "Merhaba {{PERSON_1}}! deniz'in dalgası. {{PERSON_1}} geldi."
+
+
 def test_tr_suffix_needs_a_two_letter_stem() -> None:
     assert names("Benim adım Ayşe D'arvenne.") == ["Ayşe D'arvenne"]
     out = red("Benim adım Ayşe D'arvenne. D'arvenne geldi.")
