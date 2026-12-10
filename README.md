@@ -271,8 +271,8 @@ pulls in scipy, numpy, scikit-learn, phonenumbers, faker, nltk, regex, and datep
 as transitive dependencies. Most of its install weight is
 that ML/data stack, not the detection code.
 
-Throughput: the default `Scrubber().clean` ran at a median of 3.7 MB/s on a 10 MB mixed
-corpus, and 1.9 MB/s with all 127 detectors on. These are the medians of three runs
+Throughput: the default `Scrubber().clean` ran at a median of 3.7 MB/s <!-- BENCH_TODO: default figure --> on a 10 MB mixed
+corpus, and 1.9 MB/s <!-- BENCH_TODO: all-detectors figure --> with all 127 detectors on. These are the medians of three runs
 of the benchmark, measured on a slow Windows 11 virtual machine. Run
 `python scripts/bench.py` to get a figure for your machine;
 [docs/benchmarks.md](docs/benchmarks.md) has the details. The other libraries were not
@@ -318,7 +318,7 @@ replaced by `clean()`.
 `validate=False`: shape-match only. This is useful for catching likely PII even when
 the value is truncated or encoded.
 
-Matching ignores how a value is typed. No-break and other Unicode spaces count as
+Matching tolerates common ways of typing a value. No-break and other Unicode spaces count as
 spaces, full-width and Arabic-Indic digits as ASCII digits, and zero-width characters
 are skipped, while offsets and `Match.value` stay those of the original text. IBANs
 also match in lowercase or with `-` and `.` groups, DNIs as `12.345.678-Z` or

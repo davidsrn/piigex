@@ -61,6 +61,8 @@ text, and every value in them is fictional.
 
 ### 0.9.0, 10 MB corpus
 
+<!-- BENCH_TODO: figures predate tolerant matching and precision rules -->
+
 Measured on 2026-12-10 on a slow Windows 11 virtual machine, Python 3.13.
 `python scripts/bench.py` was run three times with its default settings: the 10 MB
 mixed corpus of 64,465 lines, 3 timed runs per case.
