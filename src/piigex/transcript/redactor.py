@@ -413,7 +413,9 @@ class TranscriptRedactor:
             keys = formats.read_keys(out_alt, fmt) if fmt != "text" else []
         except (UnicodeError, TranscriptFormatError, ValueError):
             return 1
-        alt_reg = Registry.build(alt_segments, names=self.names, redact_remotes=self.redact_remotes)
+        alt_reg = Registry.build(
+            alt_segments, names=self.names, keep=self.keep, redact_remotes=self.redact_remotes
+        )
         check = _StrayCheck([reg, alt_reg], scrubber)
         return sum(check.count_utf8(s.text) for s in out_segments) + sum(
             check.count_utf8(k) for k in keys
@@ -456,6 +458,7 @@ class TranscriptRedactor:
             shadow_reg = Registry.build(
                 [replace(s, text=_shadow(s.text)) for s in segments],
                 names=self.names,
+                keep=self.keep,
                 redact_remotes=self.redact_remotes,
             )
         tm = _ReservingTokenMap()
