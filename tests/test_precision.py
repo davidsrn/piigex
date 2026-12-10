@@ -453,3 +453,12 @@ def test_utf8_audit_sees_key_hint(monkeypatch: pytest.MonkeyPatch) -> None:
     assert result.report["encoding"] == "cp1252"
     assert "{{BIC_1}}" in result.text
     assert "bic" in seen
+
+
+def test_r1_applies_to_the_folded_view() -> None:
+    # R1 runs on the folded view, where the zero-width spaces are gone, so the
+    # DNI after "v1." starts no match there. The floor scan of the original text
+    # still finds the unbroken DNI, whose start follows a zero-width space.
+    zw = "\u200b"
+    assert clean(f"v1.{zw}1234{zw}5678Z") == f"v1.{zw}1234{zw}5678Z"
+    assert clean(f"v1.{zw}12345678Z") == f"v1.{zw}{{{{ES_DNI}}}}"
