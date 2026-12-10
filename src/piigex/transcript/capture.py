@@ -211,6 +211,29 @@ def _honorific_tokens() -> dict[str, frozenset[str]]:
 
 
 _HONORIFIC_TOKENS = _honorific_tokens()
+# Titles of every pack and of the existing honorifics, as read_tokens gives them (no dot).
+_TITLE_WORDS = frozenset(_HONORIFIC_TOKENS) | frozenset(
+    [
+        "Mr",
+        "Mrs",
+        "Ms",
+        "Miss",
+        "Dr",
+        "Prof",
+        "Doña",
+        "Mme",
+        "Mlle",
+        "Herr",
+        "Frau",
+        "Sr",
+        "Sra",
+        "Srta",
+        "Sig",
+        "Dott",
+        "Dhr",
+        "Mevr",
+    ]
+)
 
 
 @dataclass(frozen=True, eq=False)
@@ -1327,6 +1350,19 @@ def _bounded(pattern: re.Pattern[str], text: str, hay: str) -> Iterator[re.Match
             pos = start + 1
 
 
+# The name after a pack honorific ends before a title of any pack that starts a new name, so
+# "Pan Jan Nowak Domnul Ion Popescu" gives two names and "Pan Pan Pan ..." parses nothing. A
+# title with no name word after it is a surname ("Pan Jan Pan przyszedł", "Domnul Ion Pan a
+# venit"), unless two name words come before it ("Pan Jan Nowak Pani").
+def _title_stop(toks: Sequence[tuple[str, int, int]]) -> int:
+    for k, (tok, _s, _e) in enumerate(toks):
+        if tok not in _TITLE_WORDS:
+            continue
+        if k >= 2 or (k + 1 < len(toks) and is_name_word(toks[k + 1][0], strict=True)):
+            return k
+    return len(toks)
+
+
 def _pack_cue_names(seg: Segment, out: list[NameCandidate]) -> None:
     if not _PACKS:
         return
@@ -1383,16 +1419,16 @@ def _pack_cue_names(seg: Segment, out: list[NameCandidate]) -> None:
         if scope is None:
             continue
         toks = read_tokens(text, m.end())
-        # The name ends before the next honorific of the same pack, so "Pan Jan Nowak Pani
-        # Anna Kowalska" gives two names and "Pan Pan Pan ..." parses nothing.
-        for k, (tok, _s, _e) in enumerate(toks):
-            if _HONORIFIC_TOKENS.get(tok, frozenset()) & scope.codes:
-                del toks[k:]
-                break
+        del toks[_title_stop(toks) :]
         parsed = _pack_parsed(parse_name(toks, strict=True), scope)
         # "Pan" and "Pani" are also English words ("the Pan Pacific", "Pan Macmillan").
         if parsed is None or (_cue_key(cue) in _MULTI and len(parsed.words) < 2):
             continue
+        # A title left at the end of the name is the surname ("Pan Jan Pan przyszedł"), so
+        # the pack's own word sets do not reject it.
+        titles = _keys(w for w in parsed.words[1:] if w in _TITLE_WORDS)
+        if titles:
+            scope = replace(scope, hard=scope.hard - titles, common=scope.common - titles)
         _add_weak(out, parsed, _order(seg, m.end()), "honorific", max_words=3, scope=scope)
     for m in PACK_SALUTATION.finditer(text):
         scope = _scope("salutations", m.group("c"))

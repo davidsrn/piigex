@@ -439,6 +439,44 @@ def test_honorific_name_ends_before_the_next_honorific(text: str, expected: list
             assert word not in out, (word, out)
 
 
+@pytest.mark.parametrize(
+    ("text", "expected", "out"),
+    [
+        ("Pan Jan Pan przyszedł.", ["Jan Pan"], "Pan {{PERSON_1}} przyszedł."),
+        ("Pani Marta Pani przyszła.", ["Marta Pani"], "Pani {{PERSON_1}} przyszła."),
+        ("Domnul Ion Pan a venit.", ["Ion Pan"], "Domnul {{PERSON_1}} a venit."),
+        (
+            "Pan Jan Nowak Domnul Ion Popescu",
+            ["Jan Nowak", "Ion Popescu"],
+            "Pan {{PERSON_1}} Domnul {{PERSON_2}}",
+        ),
+        (
+            "Doamna Ioana Marin Pani Anna Kowalska",
+            ["Ioana Marin", "Anna Kowalska"],
+            "Doamna {{PERSON_1}} Pani {{PERSON_2}}",
+        ),
+        (
+            "Sayın Ayşe Yılmaz Pan Jan Nowak",
+            ["Ayşe Yılmaz", "Jan Nowak"],
+            "Sayın {{PERSON_1}} Pan {{PERSON_2}}",
+        ),
+        (
+            "Pan Jan Nowak Mr Ion Popescu",
+            ["Jan Nowak", "Ion Popescu"],
+            "Pan {{PERSON_1}} Mr {{PERSON_2}}",
+        ),
+        ("Pan Jan Nowak Pani", ["Jan Nowak"], "Pan {{PERSON_1}} Pani"),
+    ],
+)
+def test_honorific_split_on_titles(text: str, expected: list[str], out: str) -> None:
+    assert names(text) == expected
+    redacted = red(text)
+    assert redacted == out
+    for name in expected:
+        assert name not in redacted
+        assert name.split()[0] not in redacted
+
+
 def test_honorific_split_reads_a_common_word_given_name() -> None:
     # "Ali" is a global common word (PT); a second name word after it makes it a name.
     assert names("Mr Ali Demir came.") == ["Ali Demir"]
@@ -848,6 +886,11 @@ _ADVERSARIAL = [
     "xolen " * 10_000,
     "Adım " * 12_500,
     "Ayşe" + "'a" * 25_000,
+    "Pan Ab Pani Ab " * 6_250,
+    "Sayın " * 12_500,
+    "Pan Jan Pan " * 8_333,
+    "Domnul Ion Pan " * 6_250,
+    "Pan Jan Domnul Ion " * 5_000,
 ]
 
 
