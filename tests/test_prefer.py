@@ -118,9 +118,11 @@ def test_regions_us_excludes_bg_pnf() -> None:
     assert _names(Scrubber(regions=["us"]), NPI) == ["us_npi"]
 
 
-def test_unknown_entries_ignored() -> None:
-    assert _names(Scrubber(prefer=["zz", "nope_detector"]), NPI) == ["bg_pnf"]
-    assert _names(Scrubber(prefer=["zz", "us"]), NPI) == ["us_npi"]
+def test_unknown_entries_raise() -> None:
+    with pytest.raises(ValueError, match=r"in prefer: nope_detector, zz$"):
+        Scrubber(prefer=["zz", "nope_detector"])
+    with pytest.raises(ValueError, match=r"in prefer: zz$"):
+        Scrubber(prefer=["zz", "us"])
 
 
 @pytest.mark.parametrize("prefer", [None, []])

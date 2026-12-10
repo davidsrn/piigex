@@ -9,7 +9,7 @@ from functools import lru_cache
 from typing import Any, NamedTuple
 
 from piigex._prefilter import CATEGORIES, plan_lanes, searchable, shape, stands_alone
-from piigex.detectors import get_detectors
+from piigex.detectors import check_selection, get_detectors
 from piigex.detectors.base import Detector
 from piigex.strategies import Hash, Mask, _canonical, _digest_form
 from piigex.tokens import TokenMap
@@ -169,6 +169,7 @@ class Scrubber:
         prefer: list[str] | None = None,
         strategy: Strategy = "token",
     ) -> None:
+        check_selection(detectors=detectors, regions=regions, exclude=exclude, prefer=prefer)
         kind, impl = _strategy(strategy)
         self._kind = kind
         self._mask: Mask | None = impl if isinstance(impl, Mask) else None

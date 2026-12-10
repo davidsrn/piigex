@@ -12,7 +12,7 @@ from typing import Any, Literal, cast
 
 from piigex._valuemap import RestoredText, restore
 from piigex.core import Scrubber
-from piigex.detectors import get_detectors
+from piigex.detectors import check_selection, get_detectors
 from piigex.detectors.base import Detector
 from piigex.presets import SECRET_DETECTORS, is_secret_key
 from piigex.tokens import TokenMap
@@ -343,6 +343,7 @@ class TranscriptRedactor:
         secrets: bool = True,
         keep: Sequence[str] = (),
     ) -> None:
+        check_selection(detectors=detectors, regions=regions, exclude=exclude, prefer=prefer)
         if isinstance(names, str):
             names = (names,)
         if isinstance(keep, str):
@@ -351,6 +352,10 @@ class TranscriptRedactor:
         self.keep: tuple[str, ...] = tuple(k for k in (s.strip() for s in keep) if k)
         self.self_identity = self_identity
         self.redact_remotes = redact_remotes
+        if isinstance(detectors, str):
+            detectors = [detectors]
+        if isinstance(exclude, str):
+            exclude = [exclude]
         self.detectors = list(detectors) if detectors is not None else None
         self.exclude = list(exclude) if exclude is not None else None
         if isinstance(regions, str):

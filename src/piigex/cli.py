@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from piigex.core import Scrubber, map_format_error
+from piigex.detectors import check_selection
 from piigex.tokens import TokenMap
 
 
@@ -702,6 +703,19 @@ def main(argv: list[str] | None = None) -> None:
     _add_restore_parser(sub)
 
     args = parser.parse_args(argv)
+    if hasattr(args, "detectors"):
+        # Before any input is read or any file written: a mistyped name must not
+        # silently redact less.
+        try:
+            check_selection(
+                detectors=_csv(args.detectors),
+                regions=_csv(args.regions),
+                exclude=_csv(args.exclude),
+                prefer=_csv(args.prefer),
+            )
+        except ValueError as exc:
+            _err(str(exc))
+            raise SystemExit(2) from None
     code = args.func(args)
     if code:
         raise SystemExit(code)
