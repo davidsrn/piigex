@@ -27,11 +27,13 @@ Only `out.jsonl` leaves the machine. `map.json` holds the original values and st
 local. When an AI reply quotes the tokens, `piigex restore` puts the real values back.
 Nothing is sent anywhere: there is no network call and no model.
 
-Names are found from anchors such as "my name is", greetings, speaker labels, git author
-lines and `--name`, not by a language model. The anchor phrases are available in several
-languages: see [docs/transcript.md](docs/transcript.md#languages). The same page lists
-what is and is not redacted. `--names-file` adds the people you already know, and `--keep`
-stops a place or product such as "Costa Rica" from being taken for a person.
+Names are found from anchors such as "my name is", greetings, speaker labels, identity
+lines (`Ana Ruiz <ar@example.com>`, mail headers, git author and blame lines, CSV and YAML
+contact fields) and `--name`, not by a language model. The anchor phrases are available in
+several languages: see [docs/transcript.md](docs/transcript.md#languages). The same page
+lists what is and is not redacted. A name with no anchor stays in clear, so pass the
+people you already know with `--names-file`; `--keep` stops a place or product such as
+"Costa Rica" from being taken for a person.
 
 ---
 
@@ -208,9 +210,15 @@ they produce more false positives. Turn them on by name with `detectors=[...]`.
 | CH | `ch_ahv`, `ch_uid`, `ch_vat` |
 | TR | `tr_tckimlik` |
 | US | `us_ssn`, `us_ein`, `us_itin`, `us_atin`, `us_ptin`, `us_rtn`, `us_npi`, `us_dea`, `us_mbi` |
-| intl | `intl_iban`, `intl_eu_vat`, `intl_bic`, `intl_credit_card`, `intl_email`, `intl_ipv4`, `intl_ipv6`, `intl_mac` |
+| intl | `intl_iban`, `intl_eu_vat`, `intl_bic` (all-letter form needs a keyword), `intl_credit_card`, `intl_email`, `intl_ipv4` (skips `0.0.0.0`, loopback, `255.255.255.255`, netmasks, multicast and reserved), `intl_ipv6`, `intl_mac` (skips all-`0` and all-`f`) |
 
 Countries with VAT coverage only (via `intl_eu_vat`): CY, LU, MT.
+
+The compact 9-digit form of `us_ssn` has no separator or keyword to anchor it, and the
+check only rules out a few area, group and serial values. About 89% of random 9-digit
+strings pass it (200,000 samples, seed 20261210), so a bare 9-digit number is usually
+redacted as an SSN. It is redacted even when the label should be another detector's;
+see [docs/collisions.md](docs/collisions.md) for label ties.
 
 Opt-in detectors (default disabled, `feasibility="medium"`):
 - Phone: `intl_phone_e164`, `es_phone`, `it_phone`, `fr_phone`, `de_phone`, `pt_phone`, `nl_phone`, `be_phone`, `us_phone`
@@ -235,7 +243,7 @@ Opt-in detectors (default disabled, `feasibility="medium"`):
 Enable them by name: `Scrubber(detectors=["us_phone", "us_passport", ...])`. They
 stay off by default because phone numbers and shape-only IDs are noisier, and a
 bare 8- or 9-digit number with a mod-10 or mod-11 check passes by chance far too
-often: about 45% of valid TFNs and ACNs also pass `us_ssn`, and every valid
+often: about 89% of valid 9-digit TFNs and ACNs also pass `us_ssn`, and every valid
 compact Israeli ID number is also a valid `fr_siren`. The
 `regions` and `min_feasibility` parameters only narrow the default set, so they
 cannot enable a `default_enabled=False` detector on their own.
@@ -253,20 +261,20 @@ adds a further 560 MB.
 
 | Library | Approach | Net install size | Structured IDs | Requires ML |
 |---------|----------|------------------|----------------|-------------|
-| **piigex** | regex + checksum | **~6 MB** | 127 (93 default + 34 opt-in) | No |
+| **piigex** | regex + checksum | **~7.7 MB** | 127 (93 default + 34 opt-in) | No |
 | commonregex | regex only | ~6 KB | None | No |
 | piiregex | regex only | ~4 KB | None | No |
 | scrubadub | regex + optional NLP | ~335 MB | Limited (IBAN only) | Optional |
 | Microsoft Presidio | NLP + ML | ~200 MB + model | Via custom recognizers | Yes (default) |
 
-Size breakdown for piigex: a fresh wheel install measured piigex at 1.13 MB including
-bytecode, plus 4.21 MB for `python-stdnum`, about 5.3 MB in total. scrubadub 2.x
+Size breakdown for piigex: in a fresh venv, the 0.9.0 wheel installs 2.2 MB for piigex
+including bytecode, plus 5.5 MB for `python-stdnum` 2.2, about 7.7 MB in total. scrubadub 2.x
 pulls in scipy, numpy, scikit-learn, phonenumbers, faker, nltk, regex, and dateparser
 as transitive dependencies. Most of its install weight is
 that ML/data stack, not the detection code.
 
-Throughput: the default `Scrubber().clean` ran at a median of 3.7 MB/s on a 10 MB mixed
-corpus, and 1.9 MB/s with all 127 detectors on. These are the medians of three runs
+Throughput: the default `Scrubber().clean` ran at a median of 3.5 MB/s on a 10 MB mixed
+corpus, and 1.8 MB/s with all 127 detectors on. These are the medians of three runs
 of the benchmark, measured on a slow Windows 11 virtual machine. Run
 `python scripts/bench.py` to get a figure for your machine;
 [docs/benchmarks.md](docs/benchmarks.md) has the details. The other libraries were not
@@ -311,6 +319,13 @@ replaced by `clean()`.
 
 `validate=False`: shape-match only. This is useful for catching likely PII even when
 the value is truncated or encoded.
+
+Matching tolerates common ways of typing a value. No-break and other Unicode spaces count as
+spaces, full-width and Arabic-Indic digits as ASCII digits, and zero-width characters
+are skipped, while offsets and `Match.value` stay those of the original text. IBANs
+also match in lowercase or with `-` and `.` groups, DNIs as `12.345.678-Z` or
+`12345678-Z`, and emails with accented Latin letters or `%40`. See
+[docs/api.md](docs/api.md#folded-characters-and-separators) for the full list.
 
 ### Stable tokens
 

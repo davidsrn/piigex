@@ -13,7 +13,10 @@ Run from the repo root:
     python scripts/bench.py --profile  # cProfile top 10 of one Scrubber().scan
 
 1 MB here is 1,000,000 characters. The mixed corpus is ASCII, so characters
-equal bytes there; the transcript corpus has a few non-ASCII words.
+equal bytes there; the transcript corpus has a few non-ASCII words. The script
+corpus is mostly CJK, Korean, Thai, Cyrillic and Arabic text, and the French
+corpus puts a no-break space before most punctuation, so it runs the engine's
+fold and floor scans.
 """
 
 from __future__ import annotations
@@ -276,6 +279,95 @@ def build_transcript(mb: float, seed: int = 7) -> str:
     return "\n".join(out)[:target]
 
 
+# Script corpus: short lines in Japanese, Chinese, Korean, Thai, Russian and Arabic
+# with ASCII samples glued to the text or set apart by spaces. It holds no character
+# the engine folds, so it times the patterns alone. The script_folded corpus also
+# puts full-width punctuation, Thai or Arabic-Indic digits or an ideographic space
+# in a fifth of the lines, so the whole text takes the fold and floor scans.
+
+S_WORDS = {
+    "ja": ["メール", "お問い合わせ", "請求書", "担当", "確認", "お願いします", "口座", "支払い"],
+    "zh": ["请把", "发票", "发送到", "谢谢", "账户", "付款", "客户", "联系"],
+    "ko": ["이메일", "으로", "보내주세요", "계좌", "결제", "고객", "확인", "감사합니다"],
+    "th": ["ติดต่อ", "ขอบคุณ", "บัญชี", "ชำระเงิน", "ลูกค้า", "อีเมล", "โทร", "ยืนยัน"],
+    "ru": ["Счёт", "оплачен", "Пишите", "на", "клиент", "платёж", "номер", "спасибо"],
+    "ar": ["رقم", "الحساب", "شكرا", "العميل", "الدفع", "البريد", "تأكيد", "مرحبا"],
+}
+S_GLUE = {"ja": "", "zh": "", "ko": " ", "th": "", "ru": " ", "ar": " "}
+# Full-width colon, comma and parentheses, an ideographic space, Thai and
+# Arabic-Indic digits.
+S_FOLDABLE = ["\uff1a", "\uff0c", "\uff08\u62c5\u5f53\uff09", "\u3000"]
+S_FOLDABLE += ["\u0e51\u0e52", "\u0661\u0662"]
+
+
+def _s_line(rng: random.Random, foldable: bool) -> str:
+    lang = rng.choice(sorted(S_WORDS))
+    words = [rng.choice(S_WORDS[lang]) for _ in range(rng.randint(3, 10))]
+    if rng.random() < 0.4:
+        sample = rng.choice(SAMPLES)
+        sep = rng.choice(["", " "]) if S_GLUE[lang] == "" else " "
+        words.insert(rng.randint(0, len(words)), sep + sample + sep)
+    if foldable and rng.random() < 0.2:
+        words.insert(rng.randint(0, len(words)), rng.choice(S_FOLDABLE))
+    return S_GLUE[lang].join(words)
+
+
+def build_script(mb: float, seed: int = 11, *, foldable: bool = False) -> str:
+    rng = random.Random(seed)
+    target = int(mb * 1_000_000)
+    lines: list[str] = []
+    size = 0
+    while size < target:
+        line = _s_line(rng, foldable)
+        lines.append(line)
+        size += len(line) + 1
+    return "\n".join(lines)[:target]
+
+
+# NBSP-heavy French: a no-break space before ":", ";", "?", "!" and inside
+# guillemets, a narrow no-break space in amounts, and samples whose groups are
+# split by no-break spaces.
+
+F_WORDS = (  # noqa: SIM905
+    "le la les un une des facture paiement client compte virement montant total reçu "
+    "échéance merci cordialement bonjour référence numéro adresse courriel envoyer "
+    "veuillez trouver ci-joint votre notre pour avec dans sur réglé dossier commande"
+).split()
+F_SAMPLES = [
+    "ES91\u00a02100\u00a00418\u00a04502\u00a00005\u00a01332",
+    "DE89\u00a03704\u00a00044\u00a00532\u00a00130\u00a000",
+    "4111\u202f1111\u202f1111\u202f1111",
+    "12345678Z",
+    "alice@example.com",
+    "GB29NWBK60161331926819",
+]
+
+
+def _f_sentence(rng: random.Random) -> str:
+    words = [rng.choice(F_WORDS) for _ in range(rng.randint(5, 14))]
+    if rng.random() < 0.3:
+        words.insert(rng.randint(0, len(words)), rng.choice(F_SAMPLES))
+    if rng.random() < 0.3:
+        amount = f"{rng.randint(1, 999)}\u202f{rng.randint(0, 999):03d},{rng.randint(0, 99):02d}"
+        words.insert(rng.randint(0, len(words)), amount + "\u00a0€")
+    if rng.random() < 0.2:
+        words.insert(rng.randint(0, len(words)), "«\u00a0" + rng.choice(F_WORDS) + "\u00a0»")
+    text = " ".join(words).capitalize()
+    return text + rng.choice(["\u00a0:", "\u00a0;", "\u00a0?", "\u00a0!", "."])
+
+
+def build_french(mb: float, seed: int = 13) -> str:
+    rng = random.Random(seed)
+    target = int(mb * 1_000_000)
+    lines: list[str] = []
+    size = 0
+    while size < target:
+        line = " ".join(_f_sentence(rng) for _ in range(rng.randint(1, 4)))
+        lines.append(line)
+        size += len(line) + 1
+    return "\n".join(lines)[:target]
+
+
 def build_adversarial(kb: int) -> str:
     # IBAN-like groups that fail the checksum: every group starts a candidate
     # that is rejected, and the scan retries from the next character.
@@ -286,6 +378,9 @@ def build_adversarial(kb: int) -> str:
 CORPORA: dict[str, Callable[[float], str]] = {
     "mixed": build_corpus,
     "transcript": build_transcript,
+    "script": build_script,
+    "script_folded": lambda mb: build_script(mb, foldable=True),
+    "french": build_french,
 }
 
 CONFIGS: dict[str, Callable[[], Scrubber]] = {
@@ -366,7 +461,10 @@ def main(argv: list[str] | None = None) -> int:
         choices=sorted(CORPORA),
         default="mixed",
         help="mixed: prose, logs and JSON with a fixed sample list (default); "
-        "transcript: chat turns, code and JSON with generated identifiers",
+        "transcript: chat turns, code and JSON with generated identifiers; "
+        "script: CJK, Korean, Thai, Russian and Arabic lines with ASCII samples; "
+        "script_folded: the same with full-width punctuation in some lines; "
+        "french: French prose with no-break spaces",
     )
     parser.add_argument(
         "--configs",

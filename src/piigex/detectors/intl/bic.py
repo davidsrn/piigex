@@ -17,6 +17,10 @@ class BicDetector(Detector):
     region = "intl"
     feasibility = "high"
     default_enabled = True
+    # A BIC of letters only reads like a code word (DATABASE, USERNAME), so it
+    # counts only after one of these keywords or under a JSON key naming one.
+    context = ("bic", "swift", "bank", "iban")
+    needs_context = re.compile(r"[A-Z]{8}(?:[A-Z]{3})?", re.ASCII)
 
     pattern = re.compile(
         r"(?<![A-Za-z0-9])"

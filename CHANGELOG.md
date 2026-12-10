@@ -482,6 +482,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `result.report["kept"]` counts the names the keep list dropped.
   - A names or keep file that is `-`, the output or the map is refused. An unreadable
     or non-UTF-8 file exits 2 with a message that names the path only.
+- **Identity lines in transcripts.** `piigex transcript` now finds names on lines that pair
+  a name with an address, a commit or a role, in tool output and code blocks as well as in
+  the conversation. The shapes are a name before `<email>` (also after `Commit:`, in `git
+  log --format='%an <%ae>'` output and in `On ..., Name <email> wrote:`), `From:`, `To:`,
+  `Cc:`, `Bcc:` and `Reply-To:` headers, `git shortlog` blocks, `git blame` lines and
+  porcelain `author` lines, header keys such as `owner:` and `maintainers:` with YAML lists
+  and CITATION.cff name pairs, CSV exports with an email column, "This is Name from ..." in
+  the conversation, and JSON name fields (`firstName` with `lastName`, `name` under
+  `contact` or beside an email, `displayName` beside an email, `"authors": [...]`), both
+  parsed and inside tool output text, where a pair counts only within 300 characters. These
+  lines are also read inside Claude Code's numbered Read output. A name must be 2 to 4
+  words. Titles stay outside the token, middle initials are dropped, and `Last, First` is
+  turned around in mail headers, quoted display names and quoted CSV name fields. The name
+  as written becomes one token, and an initial never becomes an alias. Team, service,
+  company and calendar display names and placeholders such as `Foo Bar` or `John Doe` are
+  skipped through two new word lists, and `--keep` drops a name found this way like any
+  other. A person another cue found keeps the aliases that cue gives. The new anchors and
+  their known limits are described in docs/transcript.md.
+
+- `Detector.needs_context`: a pattern for values that count only after one of the
+  detector's `context` keywords on the same line, or under a JSON key that names one.
 
 ### Changed
 
@@ -531,6 +552,78 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reuse them. Patterns with a backreference, a conditional or a global inline flag
   such as `(?a)` still work, but are searched on their own because joining them with
   other patterns would change what they match.
+- **Separator and Unicode tolerant matching.** Detectors now match on a folded copy
+  of the text, so common spellings of an identifier no longer stay in clear. Every
+  Unicode space (no-break, narrow no-break, thin, ideographic) counts as a space,
+  line and paragraph separators as a line break, Unicode hyphens and the minus sign
+  as `-`, full-width ASCII as ASCII, and decimal digits of any script as ASCII
+  digits. Zero-width spaces, soft hyphens, direction marks and the BOM are ignored,
+  so `ES9121000418` + U+200B + `450200051332` is one IBAN instead of a leaked half
+  labelled `{{BG_PNF}}`. Offsets and `Match.value` still refer to the original text,
+  and the text around a match comes back byte for byte. See
+  [docs/api.md](docs/api.md#folded-characters-and-separators).
+  - When a text holds a character that folds, the engine also scans the original
+    text and keeps what it finds outside the folded matches, so folding never
+    redacts less than the same detectors would on the unfolded text.
+    `scripts/compare_matching.py` checks that the new patterns never redact less
+    than the previous ones on its corpora. A zero-width space that joins a card
+    number to the next digits still leaves the card redacted. Where a folded match
+    covers only part of such a match, the rest is reported as a fragment, and a
+    mask hides it as a fixed run of 8 characters.
+  - `intl_iban` accepts lowercase IBANs, groups split by `-` or `.`, and one line
+    break between two space-separated groups. A spaced IBAN followed by a short word
+    or number (`... 1332 AND more`, `... 1332 2024`) used to take the extra group,
+    fail the checksum and stay in clear; the match is now cut back to the longest
+    form that passes.
+  - `es_dni` accepts `12345678-Z`, `12.345.678-Z`, `12345678 Z` and `12345678z`.
+    A lowercase letter after a space is not accepted, because Spanish `y`, `a`,
+    `o` and `e` are words. `es_nie` accepts a `-` after the first letter, a `-` or
+    space before the check letter, and an all-lowercase form.
+  - `intl_credit_card` accepts groups split by dots, and one line break in place of
+    one space.
+  - `intl_email` accepts accented Latin letters in the local part and the domain,
+    composed or decomposed, `%40` for `@`, and punycode TLDs such as `xn--p1ai`.
+    Earlier versions turned `núñez@example.com` into `núñ{{EMAIL}}`. Addresses in other
+    scripts, such as Cyrillic or Greek, are still not matched.
+  - Stable tokens and hash digests use the folded value, so the ASCII and
+    Arabic-Indic spellings of one card number share a token and a digest, and the
+    composed and decomposed spellings of one email share a token. The map keeps the
+    first raw spelling.
+  - Custom detectors receive folded candidates in `validate()` and `normalize()`. A
+    pattern that relies on a no-break space or a full-width character still matches
+    through the scan of the original text.
+  - Cost: text with no foldable character pays one regex check, about 1.6% of a
+    scan on 1 KB of non-ASCII text. Text with a no-break space or any other folded
+    character runs both scans, so NBSP-heavy French text cleans at about 40% of
+    the throughput without folding on the bench corpus, and CJK text with full-width punctuation
+    at about 44%. The mixed and transcript corpora run at about 87% and 89%, and CJK,
+    Thai, Cyrillic and Arabic text with no folded character at about 69%. These are
+    medians of five alternating runs on a slow, shared virtual machine.
+- `scripts/bench.py` has three more corpora: `--corpus script` (CJK, Korean, Thai,
+  Russian and Arabic lines with ASCII samples), `--corpus script_folded` (the same
+  with full-width punctuation in some lines) and `--corpus french` (French prose
+  with no-break spaces). `scripts/compare_matching.py --base PATH` runs the working
+  tree and another checkout on fixed-seed corpora and fails when a character the
+  other checkout redacts is in clear now. `scripts/gen_fold_table.py` writes the
+  folding table.
+- Digits right after a digit and a full stop no longer start a match, so `-3.7037902`
+  stays as written. Integer parts still match: `4111111111111111.0` is a card. The
+  same rule leaves `backup.2024.12.10.123456789` alone, which earlier versions redacted.
+- `intl_bic` redacts a BIC made only of letters (`DEUTDEDB`) only after BIC, SWIFT,
+  bank or IBAN on the same line, or under a JSON key with one of those words.
+  `DATABASE` and `USERNAME` stay as written. BICs with digits (`CITIUS33`) are
+  unchanged.
+- `intl_ipv4` no longer redacts `0.0.0.0`, loopback, `255.255.255.255`, netmasks,
+  multicast or reserved addresses. Private and link-local addresses are still redacted.
+- `intl_mac` no longer redacts `00:00:00:00:00:00` or `ff:ff:ff:ff:ff:ff`.
+- `secrets_assignment` keeps a closing bracket that belongs to a call before the key
+  (`f(token=abc123def)`), leaves `str`, `bytes`, `int`, `bool`, `Any`, `SecretStr`,
+  `SecretBytes` and `Optional[...]` of those alone inside an argument list, and in
+  `key: T = value` redacts the value, plus `T` unless it is one of those types, so
+  `password: str = "hunter22"` no longer leaks. `password=password` is now redacted.
+  Code such as `await getToken();`, `$(cat ~/.openai)`, backtick commands and
+  `api_key=api_key` is still redacted on purpose: a Markdown-quoted password looks the
+  same.
 
 ### Fixed
 
@@ -602,6 +695,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `piigex transcript` missed a `mosh user@host` target unless the text also held
   `ssh`, `scp`, `sftp` or `rsync`. It now gives `{{USER_n}}@{{HOST_n}}` like the
   others.
+- **Unknown detector names and region codes now raise an error.** A typo such as
+  `Scrubber(detectors=["es_dnii"])` or `piigex scrub --detectors es_dnii` used to
+  run with no detector and return the text unredacted. Now every entry of
+  `detectors`, `exclude`, `regions` and `prefer` must be a registered detector name
+  or region code. `Scrubber`, `TranscriptRedactor` and `get_detectors` raise
+  `ValueError` naming each unknown entry, and `piigex scrub`, `scan` and
+  `transcript` print the message and exit with status 2 before reading input or
+  writing any file. `exclude` may still name a known detector that is not
+  active. On the command line, empty entries such as the one in
+  `--detectors es_dni,` are skipped. An entry that is not a string raises
+  `TypeError`, and an unknown `min_feasibility` raises `ValueError` instead of
+  falling back to `medium`.
+- **Regions with only opt-in detectors now raise an error.** `il` and `secrets`
+  have no default-on detector, so `regions=["es", "il"]` used to give the Spanish
+  detectors only. Naming such a region in `regions` or `--regions` now raises
+  `ValueError` that lists its detectors, to be named in `detectors` instead. The
+  transcript redactor adds the secrets detectors itself, so `regions=["secrets"]`
+  works there unless `secrets=False` (`--no-secrets`), which conflicts with it.
+- **A selection that leaves no detector now raises an error.** When `regions` or
+  a non-empty `detectors` is given and nothing is left to run, for example a
+  region whose detectors are all excluded, `Scrubber` and `TranscriptRedactor`
+  raise `ValueError("no detectors selected")` and the CLI exits with status 2. An
+  explicit `detectors=[]` still finds nothing without an error.
+- **Behaviour change.** Code that passed unknown names or codes, an opt-in-only
+  region or a selection with no detector, all silently accepted before, now gets
+  `ValueError`. `detectors` and `exclude` now ignore case like `regions` and
+  `prefer`: before, `--detectors ES_DNI` matched nothing. A single string for
+  `detectors` or `exclude` is now one entry; before, it was tested as a substring,
+  so `detectors="es_dni"` also matched any detector name inside that string.
+  `min_feasibility` ignores case too: `"High"` used to fall back to medium
+  silently and now means high, and an unknown value raises.
+- `intl_ipv4` and `intl_mac` now redact an address right before a full stop that
+  ends it, as at the end of a sentence (`ip 10.0.0.5.`). A full stop followed by a
+  letter, digit, `_`, `-` or another full stop still blocks the match, so version
+  strings and file names such as `1.2.3.4.5`, `pkg-1.2.3.4.whl` and
+  `00:11:22:33:44:55.txt` stay as written.
 
 ## [0.2.0] - 2026-05-18
 

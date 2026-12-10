@@ -64,8 +64,11 @@ def _label_at(s: Scrubber, text: str, value: str) -> str:
 @pytest.fixture()
 def no_context(monkeypatch: pytest.MonkeyPatch) -> Callable[[], None]:
     def patch() -> None:
+        # A gated detector keeps its keywords: they decide whether it matches,
+        # not only its label.
         for det in get_registry().values():
-            monkeypatch.setattr(type(det), "context", ())
+            if det.needs_context is None:
+                monkeypatch.setattr(type(det), "context", ())
 
     return patch
 
@@ -133,8 +136,9 @@ CHAT_WORDS = {
 # Single words kept although they are ordinary English words. "vat" is the
 # standard English name of the tax and only ties inside the VAT family.
 # "siren" and "routing" are how the French company number and the US routing
-# number are written in practice; both only tie on 9-digit values.
-ALLOWED_SINGLE_WORDS = {"vat", "siren", "routing"}
+# number are written in practice; both only tie on 9-digit values. "swift" is
+# how a BIC is labelled and opens only the all-letter BIC gate.
+ALLOWED_SINGLE_WORDS = {"vat", "siren", "routing", "swift"}
 
 
 def test_single_word_keywords_are_not_common_words() -> None:

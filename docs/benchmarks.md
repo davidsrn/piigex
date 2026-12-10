@@ -46,6 +46,16 @@ text, and every value in them is fictional.
   lines, and lines of generated identifiers. These include IBANs that pass and
   fail the checksum, card numbers, Spanish DNIs, SSN-shaped numbers, IPv4 and
   IPv6 addresses, digit runs, phone numbers, dates, amounts and hex strings.
+- `--corpus script` holds short lines in Japanese, Chinese, Korean, Thai, Russian
+  and Arabic, some with a sample from the mixed list glued to the text. It holds no
+  character the engine folds. `--corpus script_folded` is the same text with
+  full-width punctuation, an ideographic space, or Thai or Arabic-Indic digits in a
+  fifth of the lines, so the engine runs both scans on it, as on the French corpus.
+- `--corpus french` is French prose with a no-break space before `:`, `;`, `?` and
+  `!` and inside guillemets, narrow no-break spaces in amounts, and IBANs and card
+  numbers whose groups are split by no-break spaces. Almost every line holds a
+  character that folds, so the engine runs both the folded scan and the scan of the
+  original text on it.
 
 ## Results
 
@@ -55,15 +65,16 @@ Measured on 2026-12-10 on a slow Windows 11 virtual machine, Python 3.13.
 `python scripts/bench.py` was run three times with its default settings: the 10 MB
 mixed corpus of 64,465 lines, 3 timed runs per case.
 Each run column is that run's median MB/s, and the last column is the median of
-the three. The default Scrubber has 93 detectors and finds 35,482 valid matches
-in the corpus. With every detector on there are 127.
+the three. The default Scrubber has 93 detectors and finds 43,182 valid matches
+in the corpus. With every detector on there are 127. These figures include tolerant
+matching and the precision rules.
 
 | Case | Run 1 | Run 2 | Run 3 | Median MB/s |
 |---|---:|---:|---:|---:|
-| `Scrubber().clean` (93 detectors) | 3.52 | 4.12 | 3.74 | 3.74 |
-| `Scrubber(stable_tokens=True).clean` | 3.73 | 3.54 | 3.64 | 3.64 |
-| `Scrubber(detectors=<all>).clean` (127 detectors) | 1.90 | 1.89 | 1.88 | 1.89 |
-| `Scrubber().scan` | 3.80 | 3.83 | 3.72 | 3.80 |
+| `Scrubber().clean` (93 detectors) | 3.40 | 3.45 | 3.51 | 3.45 |
+| `Scrubber(stable_tokens=True).clean` | 2.86 | 3.20 | 3.23 | 3.20 |
+| `Scrubber(detectors=<all>).clean` (127 detectors) | 1.85 | 1.84 | 1.84 | 1.84 |
+| `Scrubber().scan` | 3.52 | 3.51 | 3.55 | 3.52 |
 
 ### After the engine speed-up, 2 MB (older run)
 

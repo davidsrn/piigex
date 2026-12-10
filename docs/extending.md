@@ -91,6 +91,21 @@ register(ExampleDetector())
 - Validators must be pure functions of the candidate. The engine checks each
   distinct value once per scan and reuses the result. With `validate=False` it
   only validates the candidate that wins at each position.
+- Validators may receive folded candidates. The main scan matches on a folded
+  copy of the text (see [the API notes](api.md#folded-characters-and-separators)),
+  so `validate()` sees `4111 1111 1111 1111` where the text has no-break spaces
+  and ASCII digits where it has Arabic-Indic or full-width ones, with zero-width
+  characters removed. `normalize()` gets the folded value too. `Match.value` and
+  the offsets still refer to the original text. A pattern that relies on a no-break
+  space or a full-width character still matches: when the text holds a foldable
+  character the engine also scans the original text and keeps what that scan
+  finds outside the folded matches.
+- Retreat is internal, and only `intl_iban` uses it. A detector that sets the
+  private `_retreat_seps` class attribute to a string of separators gets, with
+  `validate=True`, its failing candidate replaced by the longest shorter match that
+  ends between a letter or digit and one of those separators and passes `validate()`.
+  This lets a grouped pattern take an extra group (`... 1332 AND`) without leaving
+  the valid value in clear.
 
 ### Redacting part of a match with `value_group`
 
@@ -125,8 +140,9 @@ reads it only when your detector and another one match the same span and both
 pass validation (or both fail it, or `validate=False` is set). It then labels
 the value after the detector whose keyword ends nearest before it, within 48
 characters on the same line. Without a keyword in range, `prefer` and
-alphabetical order decide as before. Context only changes the label: it never
-makes a value valid, never changes a span and never enables a detector.
+alphabetical order decide as before. On its own, context only changes the label:
+it never makes a value valid, never changes a span and never enables a detector.
+`needs_context` (below) is the one exception.
 
 Matching ignores case. A space in a keyword also matches a run of `-`, `_` or
 `.`, so `"t c kimlik"` finds `T.C. Kimlik No`. A letter or digit right before
@@ -138,6 +154,31 @@ not, so `PNF1234567893` counts for `"pnf"`. Keywords may use any script
 tuple, or when a keyword is empty, is not lowercase, is longer than 40
 characters, or has whitespace other than single spaces between words.
 `context` on a `value_group` or `key_aware` detector is ignored.
+
+### Gating a shape on a keyword with `needs_context`
+
+Some shapes are also ordinary words. A BIC made only of letters (`DEUTDEDB`) is
+spelled like `DATABASE` or `USERNAME`. `needs_context` is an optional compiled
+pattern. When a candidate's value fullmatches it, the candidate counts only if
+one of the detector's own `context` keywords ends within 48 characters before it
+on the same line, or if `clean_json` or `scan_json` found the text under a dict
+key that the same keywords match (`bic_code`, but not `bicCode`). Otherwise the
+candidate is dropped before validation, as if the pattern had not matched:
+other detectors at the same place still compete, and `scan()` does not report
+it as invalid. The gate applies with `validate=False` too, and in both the
+folded scan and the scan of the original text.
+
+```python
+class BicDetector(Detector):
+    context = ("bic", "swift", "bank", "iban")
+    needs_context = re.compile(r"[A-Z]{8}(?:[A-Z]{3})?", re.ASCII)
+```
+
+Values the gate pattern does not fullmatch (`CITIUS33`) are matched as usual.
+`Scrubber` raises `ValueError` naming the detector when `needs_context` is set
+with an empty `context`, when the pattern has any flag other than `re.ASCII`,
+or when the detector has a `value_group`. Unlike plain `context`, a gate does
+decide whether a value is found, so keep the pattern narrow.
 
 Pick keywords from the identifier's official name and its usual
 abbreviations, in English and in the local language. A keyword outranks

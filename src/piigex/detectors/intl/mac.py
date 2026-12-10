@@ -27,11 +27,13 @@ class MacDetector(Detector):
         r"|"
         r"[0-9A-Fa-f]{4}\.[0-9A-Fa-f]{4}\.[0-9A-Fa-f]{4}"  # Cisco dot
         r")"
-        r"(?![0-9A-Fa-f:.\-])",
+        r"(?![0-9A-Fa-f:\-]|\.[A-Za-z0-9_\-.])",
     )
 
     def validate(self, candidate: str) -> bool:
         normalized = re.sub(r"[:\-.]", "", candidate)
+        if normalized.lower() in ("000000000000", "ffffffffffff"):
+            return False
         return len(normalized) == 12 and all(c in "0123456789ABCDEFabcdef" for c in normalized)
 
     def normalize(self, candidate: str) -> str:

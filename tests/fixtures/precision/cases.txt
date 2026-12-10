@@ -1,0 +1,86 @@
+lat -3.7037902
+lat\u00a0-3.7037902
+card 4111111111111111.0
+NPI 1234567893.0
+SSN 123456789.0
+x = 3,7037902
+foo,123456789,bar
+backup.2024.12.10.123456789
+class\u00a0DATABASE:
+DEUTDEDB
+["DEUTDEDB"]
+BIC: DEUTDEDB
+BIC/SWIFT: DEUTDEDB
+IBAN DE89370400440532013000 BIC DEUTDEDDXXX
+CITIUS33
+DEUTDEDB (BIC)
+{"bic": "DEUTDEDB", "codes": ["DEUTDEDB"], "swift": [["DEUTDEDB"]], "x": {"y": "DEUTDEDB"}}
+[{"id": "DEUTDEDB"}, {"bic": "DEUTDEDB"}]
+[{"bic": "DEUTDEDB"}, {"id": "DEUTDEDB"}]
+{"swiftCode": "DEUTDEDB", "bicCode": "DEUTDEDB", "bankBic": "DEUTDEDB"}
+{"bic_code": "DEUTDEDB", "swift-code": "DEUTDEDB", "bank_bic": "DEUTDEDB"}
+127.0.0.1
+0.0.0.0
+255.255.255.255
+255.255.255.0
+255.255.0.0
+128.0.0.0
+192.0.0.0
+224.0.0.251
+240.0.0.1
+00:00:00:00:00:00
+ff:ff:ff:ff:ff:ff
+FF-FF-FF-FF-FF-FF
+0000.0000.0000
+192.168.1.20
+10.0.0.5
+100.64.0.7
+169.254.10.20
+0.1.2.3
+ip=10.0.0.5
+<ip>10.0.0.5</ip>
+ip.addr==192.168.1.20
+src != 10.0.0.5
+ip >= 10.0.0.0
+foo==1.2.3.4
+ssh alice@192.168.1.20
+00:11:22:33:44:55
+def login(username: str, password: str) -> Token:
+connect(password: SecretStr)
+token: Optional[str] = None
+api_key: SecretStr = Field()
+password: str
+f(token=abc123def)
+login(password=Welcome(1))
+Credentials (user: ana, password: CloudService)
+password: str = "hunter22"
+password: PasswordStr = "hunter22"
+password: hunter22 = old one
+password: hunter22 = ""
+password: `S3cretP4ss`
+Use password: `S3cretP4ss` to log in
+password: CloudService, user: ana
+{user: ana, password: BlueState, host: db}
+token: YWJjZGVmZ2hpams=
+password=password
+PASSWORD=Tr0ub4dor);
+PASSWORD=hunter22;
+PASSWORD=MyPassword1
+PASSWORD=Password_123
+PASSWORD=SuperSecret1
+PASSWORD=Secret_2024
+PASSWORD=Token_9xQ
+password: CloudService
+password: BlueState
+password: hunter22
+password: CorrectHorse
+PASSWORD=Tr0ub4dor)
+DB_PASSWORD=Welcome(1);
+const token = await getToken();
+export OPENAI_API_KEY=$(cat ~/.openai)
+secret = `cat key.txt`
+api_key=api_key
+auth: AuthConfig
+def f(api_key=api_key):
+def f(password: Optional[str] = None):
+postgres://user:password@db/x

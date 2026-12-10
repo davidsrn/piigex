@@ -18,7 +18,9 @@ class NieDetector(Detector):
     feasibility = "high"
     default_enabled = True
 
-    pattern = re.compile(r"(?<![A-Za-z0-9])[XYZ]\d{7}[A-Z](?![A-Za-z0-9])", re.ASCII)
+    pattern = re.compile(
+        r"(?<![A-Za-z0-9])(?:[XYZ]-?\d{7}[ -]?[A-Z]|[xyz]-?\d{7}-?[a-z])(?![A-Za-z0-9])", re.ASCII
+    )
 
     def validate(self, candidate: str) -> bool:
         return bool(_stdnum.is_valid(candidate))

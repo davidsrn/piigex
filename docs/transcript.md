@@ -120,6 +120,68 @@ counted in the report.
 - Large integers (6 or more digits) stored as JSON numbers. A replaced number becomes a
   JSON string holding the token.
 
+## Identity lines
+
+Lines that pair a name with an address, a commit or a role are anchors as well. They count
+in tool output and code blocks too, except the "This is ... from" introduction, which
+counts only in the conversation.
+
+| Shape | Example |
+|---|---|
+| Name before an email | `Jo Park <jo@example.com>`, `git log --format='%an <%ae>'`, `On Mon, 2 Nov 2026, Ana Ruiz <ar@example.com> wrote:` |
+| Mail headers | `From: Ruiz, Ana <ar@example.com>`, `To: Ana Ruiz <ar@example.com>, Ion Popescu <ip@example.com>` |
+| `git shortlog` | `42<TAB>Jo Park` then `17<TAB>Anna Kowalska`; `Ana Ruiz (3):` above an indented subject |
+| `git blame` | `3f1c2a9e (Anna Kowalska 2026-10-01 12:00:00 +0200  3) x = 1`; porcelain `author` lines followed by `author-mail` |
+| Header keys | `owner: Ana Ruiz`, `**Owner:** Ana Ruiz`, a YAML list under `maintainers:`, CITATION.cff `given-names` and `family-names` |
+| CSV | a `name,email` header and its rows; a two-field row such as `Ana Ruiz,ana@example.com` |
+| Introduction | `This is Marta Núñez from accounting.` |
+| JSON | `firstName` with `lastName`, `name` under `contact`, `customer`, `attendees` and similar keys, `name` or `displayName` next to an email, `"authors": ["Ana Ruiz"]` |
+
+The name has to be 2 to 4 words. A single word (`Anna <anna@example.com>`, `reviewers: Jo,
+Ana`) registers nothing, but it is still redacted when it belongs to a known person. A title
+stays outside the token: `Dr Ana Ruiz <ar@example.com>` becomes `Dr {{PERSON_1}}
+<{{EMAIL_1}}>`. Middle initials are dropped from the name, and in mail headers, quoted display
+names and quoted CSV name fields a `Last, First` name is turned around. The name as written
+still becomes one token, so `From: Ruiz, Ana M. <ar@example.com>` gives `From: {{PERSON_1}}
+<{{EMAIL_1}}>` for the person "Ana Ruiz". An initial never becomes an alias, so "See M.
+Dupont" stays as it is.
+
+Display names of teams, services, companies and calendars (`Support Team`, `Release Bot`,
+`Acme Holdings`, `Google Calendar`) are not people, and neither are stand-ins such as `Foo
+Bar`, `Test User`, `Max Mustermann` or `John Doe`. An address whose local part starts with
+`noreply`, `no-reply`, `donotreply`, `mailer-daemon`, `postmaster` or `bounce` gives no name.
+
+A few rules keep look-alike output out:
+
+- Shortlog lines count only as a block of two or more whose counts never go up. A single
+  `count<TAB>Name` line and numbered output such as `cat -n` (1, 2, 3) register nothing.
+- A header key value is split at `,`, `;`, ` and ` and ` & ` and never turned around, so
+  `Author: Ana Ruiz, Ion` registers "Ana Ruiz" only.
+- In a CSV block with a header, only the name column is read (`name`, `full name`,
+  `contact`, `customer` and similar, or a first-name and a last-name column). City, title
+  and company columns are never read. Without a header, only rows of exactly two fields,
+  one of them an email, are read.
+- In JSON, `displayName` counts only next to an email, because apps and extensions use it
+  for product names. `name` under `from` or `to` also needs an email, since trips and routes
+  use those keys for places. `username`, `userName`, `login` and `handle` are never names.
+- JSON inside text (a tool result, a file the assistant printed, a Python dict) is read
+  from its quoted pairs. Two pairs belong together only when no bracket sits between them
+  and they are at most 300 characters apart. This holds for a first and a last name, and
+  for a `name` or `displayName` and the email next to it.
+- In Claude Code's Read output, which numbers every line (`     2→Ana Ruiz <ar@example.com>`),
+  the names before an email, mail headers, CSV rows, header keys, YAML lists and
+  CITATION.cff pairs are read as if the numbers were not there. Shortlog and blame
+  porcelain lines are not read there, and neither is a YAML key indented more than 24
+  columns.
+- A YAML list may sit under its key or at the key's own column (`maintainers:` then
+  `- Ana Ruiz`). It ends at the first line that is neither an item nor indented deeper.
+- Words in front of a name are dropped only when they are lowercase, a sentence starter, a
+  contact word or a header key word (`Please email Ana Ruiz <...>`, `Hello Ana Ruiz <...>`,
+  `Ping Ana Ruiz <...>`, `Maintainer Ana Ruiz <...>`). A capitalized word such as "New" in
+  `New York Times <...>` belongs to the display name, so nothing is registered there.
+
+`--keep` drops a name found this way like any other, and the report counts it under `kept`.
+
 ## Languages
 
 Self-introductions, "I am" forms, greetings, sign-offs and honorifics are recognized in
@@ -171,14 +233,15 @@ never register as people.
 - Names with no anchor. A name is found from a self-introduction ("my name is", "me
   llamo", "je m'appelle" and so on in fifteen languages, see [Languages](#languages)), a
   greeting or sign-off, an honorific, a speaker label in a plain-text log, a git `Author:`
-  line, a name field in JSON, or `--name`. A name that is only mentioned ("Ana Ruiz asked me") is not found
+  line, a name field in JSON, an identity line (see [Identity lines](#identity-lines)), or
+  `--name`. A name that is only mentioned ("Ana Ruiz asked me") is not found
   unless you pass it with `--name`. Finding names without an anchor needs a language
   model, which piigex does not use.
 - Postal addresses. Street names, house numbers and postcodes are free text with no
   checksum, so piigex leaves them alone.
 - Conversational cues inside tool output, code blocks, system prompts and injected
   reminders. "my name is" inside a file the assistant read does not register a person,
-  but a git `Author:` line there does.
+  but a git `Author:` line or an identity line there does.
 - A first or last name that is also a common word (Will, Mark, Rosa) is not redacted on
   its own unless you pass the name with `--name`. The full name is still redacted. A
   curated list of surnames that are also common words is the exception: after
@@ -201,6 +264,40 @@ never register as people.
 - Names inside `type` and `role` values that look like schema words (`"type": "ana_report"`),
   unless the whole value is a known name, account or host. Identifiers in them are
   still redacted.
+
+## Secrets in code
+
+`secrets_assignment` is on in transcript mode and reads `key=value` and `key: value`
+wherever the key names a credential, code included. Three rules keep code readable.
+Each one looks at a single line. None of them leaves a character of a value in clear,
+except a closing bracket that the first rule reads as code: `echo (PASSWORD=Tr0ub4dor)`
+keeps its `)`.
+
+- A closing `)`, `]` or `}` at the end of an unquoted value stays in place when the value
+  has no partner for it and an opener of the same kind is still open before the key on
+  that line. `f(token=abc123def)` becomes `f(token={{SECRETS_ASSIGNMENT_1}})`, and
+  `Credentials (user: ana, password: CloudService)` keeps its `)`. Any other character
+  at the end stops the rule, so `PASSWORD=Tr0ub4dor);` is redacted whole.
+- Inside a call or def argument list (an open `(` right after a name, as in `login(`),
+  the types `str`, `bytes`, `int`, `bool`, `Any`, `SecretStr`, `SecretBytes` and
+  `Optional[...]` of those are left alone, so
+  `def login(username: str, password: str) -> Token:` is unchanged. Elsewhere these
+  words are judged like any other value.
+- In `key: T = value`, with a space on each side of `=`, the value is redacted as in
+  `key = value`, and `T` is redacted too unless it is one of the types above.
+  `password: str = "hunter22"` becomes `password: str = "{{SECRETS_ASSIGNMENT_1}}"`.
+
+`password` is no longer a placeholder here: `password=password` is redacted.
+
+Some code is still redacted on purpose, because a Markdown-quoted password
+(`` password: `S3cretP4ss` ``) looks the same as a command, and a password can be any
+word:
+
+- `const token = await getToken();` loses `await`.
+- `export OPENAI_API_KEY=$(cat ~/.openai)` loses `$(cat`.
+- ``secret = `cat key.txt` `` loses `` `cat ``.
+- `api_key=api_key`, `auth: AuthConfig` and `def f(api_key=api_key):` lose the value
+  after the key, `api_key):` included in the last one.
 
 ## Names you know and names to keep
 
@@ -288,6 +385,13 @@ After redacting, piigex runs the same matchers again over every output string. A
 outside a token is an audit failure. This should never happen; a failure means a bug in
 how the pieces were put together.
 
+The audit can only find what piigex knows how to find. It reruns the same detectors and
+the same list of registered names, so a name that no cue, identity line, `--name` or names
+file registered passes it, and so does an identifier type piigex has no detector for. A
+clean audit means every value piigex found is gone from the output. It does not mean the
+transcript holds no personal data. Read a sample of the output before you share it, and
+pass the names you know with `--name` or `--names-file`.
+
 - The CLI is strict by default: on an audit failure it exits with status 1 and writes
   nothing, neither the output nor the map. `--no-strict` writes the output anyway and
   prints a warning.
@@ -324,6 +428,11 @@ piigex restore IN --map MAP [-o OUT]
 - `--regions`, `--detectors`, `--exclude` and `--prefer` choose detectors as for
   `piigex scrub`. The `secrets` detectors are still added on top of `--regions` or
   `--detectors` unless you pass `--no-secrets`; use `--exclude` to drop single ones.
+  An unknown name or code in any of them exits with status 2 before anything is read,
+  and so does a region whose detectors are all opt-in, such as `--regions il`, or a
+  selection that leaves no detector. `--regions secrets` is fine while the secrets
+  detectors are on; with `--no-secrets` the two options conflict and the command
+  exits with status 2.
 
 Exit status: `0` on success, `1` when the strict audit fails, `2` for bad arguments,
 unreadable input, malformed JSON in forced `--format json` mode, or a refused path.
@@ -349,6 +458,13 @@ only after the map.
 
 ## Known limits
 
+- An all-letter BIC (`DEUTDEFF`) is redacted only after `BIC`, `SWIFT`, `bank` or
+  `IBAN` on the same line, or under a JSON key with one of those words. `swift` and
+  `bank` also appear in coding prose, so `Swift PACKAGES and SETTINGS` redacts both
+  words. The gate reads each value on its own: in
+  `{"bic": "DEUTDEFF", "note": "pay to DEUTDEFF"}` the value under `bic` is redacted
+  and the same code in `note` is not. Both limits hold for now and will be
+  revisited with the transcript precision profile.
 - Names need an anchor (see above). Pass people who are only mentioned with `--name`
   or a names file.
 - A greeting or sign-off after a speaker label on the same line is not read
@@ -374,6 +490,40 @@ only after the map.
   only redacted when the same account was seen in a path or prompt.
 - Over-redaction is preferred to leaks: a name that is also used in code
   (`class Marta`) is replaced there too.
+- Identity lines are read only in the shapes listed above. A lowercase introduction (`hi
+  im marta núñez`), a reply line without an email (`On Mon, ... Ana Ruiz wrote:`), a single
+  `count<TAB>Name` line, a one-word name and a CSV row with no email field register
+  nothing. Neither does a CSV name column under an unlisted header (`Kontakt`, `nombre`),
+  unless the row has exactly two fields.
+- A list key that is not a header key is read only as a YAML list: a one-line
+  `Attendees: Ana Ruiz, Ion Popescu` registers nothing, and neither does
+  `{"contributors": ["Ana Ruiz"]}` in JSON.
+- A display name that looks like a person but is a product or a sender
+  (`Spotify Premium <premium@example.com>`, `Visit Barcelona <info@example.com>`) is
+  registered and redacted. Use `--keep` to leave it.
+- Scripts without letter case (Chinese, Japanese, Korean, Arabic, Hebrew, Thai) are not
+  read on identity lines, since a name is found by its capital letters.
+- Names written with HTML entities, byte escapes or a soft hyphen inside
+  (`N&uacute;&ntilde;ez`) are not found.
+- Some identity lines name a place or a list instead of a person: a block of tab-separated
+  counts such as `12<TAB>San Francisco` then `9<TAB>New York`, a two-field CSV row with a
+  place and an email, or a mailing list with a person-like display name. These are
+  redacted; use `--keep` to leave them.
+- A person whose surname is on the team or placeholder lists (a "Site", a "Board", a
+  "Bar"), or who is called John Doe, is not found from an identity line. Pass the name with
+  `--name`.
+- ALL CAPS display names (`ANA RUIZ <ar@example.com>`) are read only in `git blame` and
+  `git shortlog` output.
+- `Ruiz, Ana María` as a header value splits at the comma and registers "Ana María", and
+  "Ruiz" stays unless it belongs to a known person. In a mail header or a quoted field it
+  is not turned around either, since two words follow the comma. Pass such a name with
+  `--name`.
+- A JSON object that holds a display name but no email key is not read.
+- A phrase in front of a name and its email (`Sent by`, `Approved by`, `Forwarded from`,
+  `Reach out to`, `Talk to`) stops the reading, so these lines register nothing. Pass the
+  name with `--name`.
+- An email written with a full-width at sign (`＠`) is redacted, but the name before it is
+  not read as an identity line.
 - `restore` under a Windows-1252 map takes a UTF-8 reply as UTF-8 only when it has a
   character Windows-1252 text almost never produces: one written with a C2 or C3 lead
   byte (such as "é" or "¿") or any 3- or 4-byte character. A UTF-8 reply whose only

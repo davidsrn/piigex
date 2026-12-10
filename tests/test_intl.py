@@ -28,8 +28,19 @@ VALID_BICS = _valid_bics()
 
 @pytest.mark.parametrize("v", VALID_BICS)
 def test_bic_valid(bic_scrubber: Scrubber, v: str) -> None:
-    matches = bic_scrubber.scan(v)
+    matches = bic_scrubber.scan(f"BIC {v}")
     assert len(matches) == 1 and matches[0].valid
+
+
+@pytest.mark.parametrize("v", VALID_BICS)
+def test_bic_all_letters_needs_keyword(bic_scrubber: Scrubber, v: str) -> None:
+    # A BIC made only of letters reads like a code word (DATABASE), so bare it
+    # is not a candidate; one with a digit (CITIUS33) still matches bare.
+    matches = bic_scrubber.scan(v)
+    if v.isalpha():
+        assert matches == []
+    else:
+        assert len(matches) == 1 and matches[0].valid
 
 
 def test_bic_invalid(bic_scrubber: Scrubber) -> None:
@@ -55,9 +66,9 @@ def test_bic_8char_and_11char(bic_scrubber: Scrubber) -> None:
     bic8 = next((b for b in VALID_BICS if len(b) == 8), None)
     bic11 = next((b for b in VALID_BICS if len(b) == 11), None)
     if bic8:
-        assert bic_scrubber.scan(bic8)[0].valid
+        assert bic_scrubber.scan(f"SWIFT: {bic8}")[0].valid
     if bic11:
-        assert bic_scrubber.scan(bic11)[0].valid
+        assert bic_scrubber.scan(f"SWIFT: {bic11}")[0].valid
 
 
 # ---------------------------------------------------------------------------
@@ -175,16 +186,23 @@ def ipv4_scrubber() -> Scrubber:
 VALID_IPV4S = [
     "192.168.1.1",
     "10.0.0.1",
-    "255.255.255.255",
-    "0.0.0.0",
     "172.16.254.1",
 ]
+
+# Addresses that never name a host: matched, but not redacted.
+SKIPPED_IPV4S = ["255.255.255.255", "0.0.0.0", "127.0.0.1", "255.255.255.0", "224.0.0.251"]
 
 
 @pytest.mark.parametrize("v", VALID_IPV4S)
 def test_ipv4_valid(ipv4_scrubber: Scrubber, v: str) -> None:
     matches = ipv4_scrubber.scan(v)
     assert len(matches) == 1 and matches[0].valid
+
+
+@pytest.mark.parametrize("v", SKIPPED_IPV4S)
+def test_ipv4_skipped(ipv4_scrubber: Scrubber, v: str) -> None:
+    matches = ipv4_scrubber.scan(v)
+    assert len(matches) == 1 and not matches[0].valid
 
 
 def test_ipv4_embedded(ipv4_scrubber: Scrubber) -> None:
@@ -205,6 +223,47 @@ def test_ipv4_no_fire_on_too_few_octets(ipv4_scrubber: Scrubber) -> None:
 
 def test_ipv4_no_fire_on_too_many_octets(ipv4_scrubber: Scrubber) -> None:
     assert ipv4_scrubber.scan("192.168.1.1.1") == []
+    assert ipv4_scrubber.scan("version 1.2.3.4.5") == []
+    assert ipv4_scrubber.scan("1.2.3.45.6") == []
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        ("ip 10.0.0.5.", "ip {{IPV4}}."),
+        ("10.0.0.5.\n", "{{IPV4}}.\n"),
+        ("(10.0.0.5).", "({{IPV4}})."),
+        ("Server at 192.168.1.20. Then", "Server at {{IPV4}}. Then"),
+        ("at 10.0.0.5.\n", "at {{IPV4}}.\n"),
+        ("ip=10.0.0.5.;", "ip={{IPV4}}.;"),
+    ],
+)
+def test_ipv4_before_a_full_stop(ipv4_scrubber: Scrubber, text: str, expected: str) -> None:
+    assert ipv4_scrubber.clean(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "python-3.10.0.1.tar.gz",
+        "pkg-1.2.3.4.whl",
+        "jdk-11.0.2.1.zip",
+        "app 4.8.0.1.dev0",
+        "lib 2.4.1.0.post1",
+        "ver 6.1.0.12.el8",
+        "fw 1.0.0.1.bin",
+        "1.2.3.4.a",
+        "00:11:22:33:44:55.txt",
+        "1.2.3.4.5",
+        "v1.2.3.4.5",
+        "192.168.1.20.0",
+        "mac 0011.2233.4455.6677",
+        "10.0.0.5.example.com",
+        "file 10.0.0.5.log",
+    ],
+)
+def test_ip_and_mac_not_before_a_word(text: str) -> None:
+    assert Scrubber(detectors=["intl_ipv4", "intl_mac"]).clean(text) == text
 
 
 def test_ipv4_no_fire_on_leading_zeros(ipv4_scrubber: Scrubber) -> None:
@@ -281,6 +340,24 @@ VALID_MACS = [
 def test_mac_valid(mac_scrubber: Scrubber, v: str) -> None:
     matches = mac_scrubber.scan(v)
     assert len(matches) == 1 and matches[0].valid
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        ("MAC 00:11:22:33:44:55.", "MAC {{MAC}}."),
+        ("MAC 0011.2233.4455.", "MAC {{MAC}}."),
+        ("mac 0011.2233.4455.", "mac {{MAC}}."),
+        ("MAC 00-11-22-33-44-55.\n", "MAC {{MAC}}.\n"),
+    ],
+)
+def test_mac_before_a_full_stop(mac_scrubber: Scrubber, text: str, expected: str) -> None:
+    assert mac_scrubber.clean(text) == expected
+
+
+def test_mac_no_fire_before_more_groups(mac_scrubber: Scrubber) -> None:
+    assert mac_scrubber.scan("0011.2233.4455.6677") == []
+    assert mac_scrubber.scan("00:11:22:33:44:55.66") == []
 
 
 def test_mac_embedded(mac_scrubber: Scrubber) -> None:

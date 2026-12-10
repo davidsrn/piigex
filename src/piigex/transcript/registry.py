@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 from urllib.parse import quote, quote_plus
 
+from piigex._fold import fold_text
 from piigex._valuemap import MAP_WARNING, TOKEN_RE
 from piigex.core import Scrubber
 from piigex.detectors import get_registry
@@ -41,7 +42,7 @@ _LEFT = (
 )
 _DOMAIN_SUFFIX = re.compile(r"(?P<base>[^.]{1,64})\.(?P<dom>[A-Z0-9][A-Z0-9-]{1,14})")
 _STRENGTH_RANK: dict[str, int] = {"seed": 0, "strong": 1, "weak": 1, "confirm": 2}
-Twin = tuple[tuple[str, ...], tuple[str, ...], bool]
+Twin = tuple[tuple[str, ...], tuple[str, ...], bool, bool]
 _SUFFIX = re.compile(r"['’][^\W\d_]{1,9}(?![^\W_])")
 
 
@@ -110,8 +111,10 @@ class Person:
     merged: tuple[tuple[str, bool, bool], ...] = ()
     # Words a TR pack cue saw with a case suffix that was cut ("Yılmaz'dır").
     uncut: tuple[str, ...] = ()
-    # Names an existing cue gave before a suffix was cut: (tokens, words, cap_common). Each
-    # keeps every variant it had, so the cut never redacts less.
+    # Names an existing cue gave before a suffix was cut: (tokens, words, cap_common, False).
+    # Each keeps every variant it had, so the cut never redacts less. A written twin (True)
+    # holds the name as an identity line wrote it (with initials or reordered) and the name
+    # words it gave.
     twins: tuple[Twin, ...] = ()
 
     @property
@@ -348,6 +351,9 @@ class Registry:
             groups.setdefault(_norm(c.name), []).append(c)
         multi = [(k, g) for k, g in groups.items() if len(g[0].words) >= 2]
         single = [(k, g) for k, g in groups.items() if len(g[0].words) < 2]
+        # Persons found only through identity anchors. A one-word name an existing cue gave
+        # that folds into one of them keeps the alias it would get as a person of its own.
+        identity_only: set[int] = set()
         # A kept name holding no seed gives no person. One word is dropped only where it
         # would be a person of its own, so a longer person never loses a variant.
         for key, group in multi:
@@ -355,8 +361,12 @@ class Registry:
                 self.kept += 1
                 continue
             # A group with any existing-cue candidate is built from those candidates only, so
-            # it is the same person it is without the packs.
-            basis = [c for c in group if not c.packs] or group
+            # it is the same person it is without the packs. Identity anchors only add to a
+            # group that other cues found: the person keeps their packs and marks.
+            core = [c for c in group if c.rule not in capture.IDENTITY_RULES] or group
+            if core is group and all(c.rule in capture.IDENTITY_RULES for c in group):
+                identity_only.add(len(self.persons))
+            basis = [c for c in core if not c.packs] or core
             best = min(basis, key=lambda c: (_STRENGTH_RANK[c.strength], c.order))
             seed = any(c.strength == "seed" for c in basis)
             cap_common = any(c.cap_common for c in basis)
@@ -368,7 +378,7 @@ class Registry:
                     best.words,
                     seed,
                     cap_common=cap_common,
-                    packs=_group_packs(group),
+                    packs=_group_packs(core),
                     uncut=_group_uncut(group),
                     twins=_group_twins(group),
                 )
@@ -383,6 +393,14 @@ class Registry:
                 and len(p.words) >= 2
                 and word in (lx.key(p.words[0]), lx.key(p.words[-1]))
             ]
+            # A kept word gets no alias of its own from an identity-only person, as it gets
+            # none as a person of its own.
+            absorbed = [p for p in matches if p.index in identity_only]
+            if absorbed and key in kept and not seed:
+                self.kept += 1
+            elif any(not c.packs for c in group):
+                for p in absorbed:
+                    p.merged += ((group[0].words[0], seed, True),)
             if len(matches) == 1:
                 matches[0].seed = matches[0].seed or seed
                 matches[0].uncut += _group_uncut(group)
@@ -584,12 +602,32 @@ class Registry:
                 self._word_variants(word, True, variants, lambda _w: True)
             else:
                 self._word_variants(word, p.seed, variants, weak)
-        for toks, words, cap_common in dict.fromkeys(p.twins):
+        for toks, words, cap_common, written in dict.fromkeys(p.twins):
+            if written:
+                self._written_aliases(p, toks, words, cap_common, variants)
+                continue
             twin = Person(p.index, " ".join(toks), toks, words, p.seed, cap_common=cap_common)
             for v, insensitive in self._person_aliases(twin)[0].items():
                 _put(variants, (v,), insensitive)
         _apostrophes(variants)
         return variants, base
+
+    # The written form is one full-span alias (separators, case, folds, escapes); every
+    # single-word alias comes from the name words, never from an initial or a reordered token.
+    def _written_aliases(
+        self,
+        p: Person,
+        toks: tuple[str, ...],
+        words: tuple[str, ...],
+        cap_common: bool,
+        variants: dict[str, bool],
+    ) -> None:
+        insensitive = not all(p.common_like(w) for w in words)
+        for sep in (" ", "_", "-", ".", ""):
+            _put(variants, _expand(sep.join(toks), upper=True), insensitive)
+        twin = Person(p.index, " ".join(words), words, words, p.seed, cap_common=cap_common)
+        for v, ins in self._person_aliases(twin)[0].items():
+            _put(variants, (v,), ins)
 
     def _compile(self) -> None:
         person_variants: dict[str, bool] = {}
@@ -824,7 +862,7 @@ class Registry:
             if not m.valid or m.end <= m.start or taken.overlaps(m.start, m.end):
                 continue
             det = dets.get(m.name)
-            normalized = det.normalize(m.value) if det is not None else m.value
+            normalized = det.normalize(fold_text(m.value)) if det is not None else m.value
             tok = "{{" + f"{m.token}_{token_map.get(m.name, normalized)}" + "}}"
             values.record(tok, m.name, m.value)
             spans.append((m.start, m.end, tok))
@@ -961,7 +999,9 @@ def _apostrophes(variants: dict[str, bool]) -> None:
 
 def _group_twins(group: Sequence[NameCandidate]) -> tuple[Twin, ...]:
     return tuple(
-        dict.fromkeys((c.raw_tokens, c.raw_words, c.cap_common) for c in group if c.raw_tokens)
+        dict.fromkeys(
+            (c.raw_tokens, c.raw_words, c.cap_common, c.written) for c in group if c.raw_tokens
+        )
     )
 
 

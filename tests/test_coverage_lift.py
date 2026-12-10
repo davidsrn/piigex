@@ -63,7 +63,7 @@ NORMALIZE_VECTORS = [
     ("hr_oib", "33392005961"),
     ("hu_anum", "12892312"),
     ("ie_pps", "1234567FA"),
-    ("intl_bic", "DEUTDEFF"),
+    ("intl_bic", "CITIUS33"),
     ("intl_credit_card", "4111-1111-1111-1111"),
     ("intl_email", "Alice@EXAMPLE.com"),
     ("intl_eu_vat", "ESA78304516"),
@@ -201,9 +201,9 @@ def test_scan_json_uses_bracket_path_for_dotted_keys() -> None:
 
 
 def test_empty_scrubber_scan_returns_empty() -> None:
-    # Construct a Scrubber whose filter excludes every detector.
+    # Excluding every detector with no regions or detectors given is allowed.
     all_names = list(get_registry())
-    s = Scrubber(detectors=all_names, exclude=all_names)
+    s = Scrubber(exclude=all_names)
     assert s.scan("anything 12345678Z") == []
     assert s.clean("anything 12345678Z") == "anything 12345678Z"
 
