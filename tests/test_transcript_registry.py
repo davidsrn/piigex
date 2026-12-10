@@ -1492,11 +1492,8 @@ def test_single_no_alias_surname_salutation_registers_nothing() -> None:
 @pytest.mark.parametrize(
     ("text", "full", "prose"),
     [
-        ("Thanks Ana Bravo!", "Ana Bravo", "Bravo! bravo"),
         ("Regards,\nJo Read", "Jo Read", "Read the file. Read(file_path)"),
-        ("Hallo Jo Winter,", "Jo Winter", "Im Winter ist es kalt. Der Winter kommt."),
         ("Hi Jo Long,", "Jo Long", "Long story short, it works."),
-        ("Hola Ana Cuesta,", "Ana Cuesta", "Cuesta mucho dinero."),
         ("Bonjour Ana Petit,", "Ana Petit", "Petit à petit on avance."),
         ("Hi Ana Green,", "Ana Green", "Green means go."),
     ],
@@ -1512,6 +1509,51 @@ def test_no_alias_surname_redacts_full_name_only(text: str, full: str, prose: st
 def test_alias_surname_keeps_capitalized_alias() -> None:
     run = Run(build(["Hi Jo Park,"]))
     assert run("Park agreed in the park") == "{{PERSON_1}} agreed in the park"
+
+
+@pytest.mark.parametrize(
+    ("text", "later"),
+    [
+        ("my name is Jo Fischer", "Fischer said, fischer ok"),
+        ("Author: Jo Weber <jo.weber@example.com>", "Weber merged it"),
+        ("my name is Jo Schneider", "Schneider agreed"),
+        ("my name is Ana Koch", "Koch said no"),
+    ],
+)
+def test_no_alias_surname_keeps_alias_outside_the_exception(text: str, later: str) -> None:
+    # Only a person accepted through the common-surname exception loses the alias.
+    out = Run(build([text]))(later)
+    assert all(w not in out for w in ("Fischer", "fischer", "Weber", "Schneider", "Koch")), out
+
+
+@pytest.mark.parametrize(
+    ("text", "prose"),
+    [
+        ("Hi Ana Field,", "Field is required."),
+        ("Hola Ana Campo,", "Campo obligatorio."),
+        ("Hola Ana Rosa,", "Rosa es un color."),
+    ],
+)
+def test_moved_surnames_leave_prose_alone(text: str, prose: str) -> None:
+    run = Run(build([text]))
+    assert run(prose) == prose
+
+
+@pytest.mark.parametrize(
+    ("text", "prose"),
+    [
+        ("Thanks Ana Bravo!", "Bravo! bravo"),
+        ("Hallo Jo Winter,", "Der Winter kommt."),
+        ("Hola Ana Cuesta,", "Cuesta mucho dinero."),
+        ("Hallo Jo Pastor,", "Der Pastor sagt nein."),
+        ("Hola Ana Fuente,", "Fuente: INE"),
+    ],
+)
+def test_uncommon_surname_keeps_its_alias(text: str, prose: str) -> None:
+    # A surname that is not a common word is found by the ordinary rules and keeps
+    # the case-insensitive alias: over-redaction is preferred to a leaked surname.
+    out = Run(build([text]))(prose)
+    assert out != prose and "{{PERSON_1}}" in out
 
 
 @pytest.mark.parametrize(

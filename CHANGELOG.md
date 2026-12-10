@@ -428,8 +428,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   middle name (`I'm Ana Abril Gil`), and greetings, signatures and titles whose
   surname is on a curated list of surnames that are also common words. On one
   list the surname also matches alone, capitalized only (`Hi Jo Park,` then
-  `Park`). On the other, for words such as `Bravo`, `Read` or the German noun
-  `Winter`, only the full name is redacted. It ends an introduction at `Can` or
+  `Park`). On the other, for words such as `Read`, `Long` or `Field`, only the
+  full name is redacted. It ends an introduction at `Can` or
   `Will` after two name words. It captures accounts and hosts from `ssh` and
   `mosh` targets anywhere on a line, and from `scp`, `sftp` and `rsync` targets
   where a command starts: at a line start, after a prompt, a backtick, `sudo`,

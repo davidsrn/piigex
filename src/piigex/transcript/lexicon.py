@@ -582,12 +582,12 @@ EXCLUDED_HOSTS = frozenset(
 # full name is redacted.
 COMMON_SURNAMES = _words(
     """
-    park lane king hill wood bell moore fox stone marsh field fields ward bush banks mills lake
-    hall wells shaw holmes rivers baker turner carter walker hunter archer mason porter fisher
-    cooper miller taylor webb butler bishop knight marshall woods brooks reed glass hart rice wall
-    sierra prieto calvo leal rubio blanco rojo delgado alegre santos cano pastor herrero molina
-    castillo romero serrano campos montes vega iglesias rey cruz duque conde lobo rico prado toro
-    campo rosa paz luz sol valle rio río monte torre fuente olmo
+    park lane king hill wood bell moore fox stone marsh ward bush banks mills lake
+    wells shaw holmes rivers baker turner carter walker hunter archer mason porter fisher
+    cooper miller taylor webb butler bishop knight marshall woods brooks reed glass hart rice
+    prieto calvo leal rubio blanco rojo delgado alegre cano herrero molina
+    castillo romero serrano montes iglesias rey duque conde lobo prado toro
+    paz luz sol valle torre olmo
     blanc roux brun fontaine chevalier mercier bonnet marchand berger moulin lebrun lacroix roy
     leroy
     becker wagner meyer neumann krause roth
@@ -600,6 +600,8 @@ NOALIAS_SURNAMES = _words(
     young green black gray grey cook hunt cross ford burns rose ball cuesta petit bois boucher
     winter sommer wolf koch bauer weber fischer schneider hahn vogel kaiser könig graf berg
     stein busch engel kraft fuchs klein lang jung weiss schwarz braun mann
+    pastor field fields campo campos fuente hall wall sierra monte rico rio río cruz rosa
+    santos vega
     """
 )
 
