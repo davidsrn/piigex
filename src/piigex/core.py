@@ -42,22 +42,24 @@ def _checked(check: Callable[[str], bool], value: str) -> bool:
 
 def _checked_keywords(det: Detector) -> tuple[str, ...]:
     keywords = det.context
-    if not isinstance(keywords, (tuple, list)):
+    if not isinstance(keywords, tuple):
         raise ValueError(f"Detector {det.name!r} context must be a tuple of keywords")
     for kw in keywords:
+        # " ".join(kw.split()) == kw rules out an empty keyword, leading or
+        # trailing whitespace, repeated spaces and any whitespace but a space.
         if (
             not isinstance(kw, str)
+            or " ".join(kw.split()) != kw
             or not kw
-            or kw != kw.strip()
             or kw != kw.lower()
             or len(kw) > _MAX_KEYWORD
         ):
             raise ValueError(
                 f"Detector {det.name!r} context keyword {kw!r} must be a non-empty "
-                f"lowercase string of at most {_MAX_KEYWORD} characters with no "
-                "leading or trailing spaces"
+                f"lowercase string of at most {_MAX_KEYWORD} characters, with words "
+                "separated by single spaces"
             )
-    return tuple(keywords)
+    return keywords
 
 
 @lru_cache(maxsize=256)
