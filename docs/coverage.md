@@ -432,7 +432,7 @@ Each detector pairs a pre-compiled regex with a checksum validator. Validators d
 
 ## Notes on opt-in detectors
 
-Phone numbers and shape-only identifiers (passports, vehicle plates, French CNI, Belgian payment references) are off by default. They either lack a strong checksum or share a shape with plenty of non-PII strings. Bare digit IDs with a weak check digit (`au_tfn`, `au_acn`, `no_orgnr`) are off too: a mod-10 or mod-11 check on an 8- or 9-digit number passes by chance too often, and these shapes overlap `us_ssn`, `fr_siren` and `nl_bsn`. Enable them by name:
+Phone numbers and shape-only identifiers (passports, vehicle plates, French CNI, Belgian payment references) are off by default. They either lack a strong checksum or share a shape with plenty of non-PII strings. Bare digit IDs with a weak check digit (`au_tfn`, `au_acn`, `no_orgnr`, `il_idnr`) are off too: a mod-10 or mod-11 check on an 8- or 9-digit number passes by chance too often, and these shapes overlap `us_ssn`, `fr_siren` and `nl_bsn`. Enable them by name:
 
 ```python
 from piigex import Scrubber
