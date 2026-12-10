@@ -25,9 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as written becomes one token, and an initial never becomes an alias. Team, service,
   company and calendar display names and placeholders such as `Foo Bar` or `John Doe` are
   skipped through two new word lists, and `--keep` drops a name found this way like any
-  other. A person another cue found keeps the aliases that cue gives. Output for the
-  bundled sample transcripts is unchanged. The new anchors and their known limits are
-  described in docs/transcript.md.
+  other. A person another cue found keeps the aliases that cue gives. The new anchors and
+  their known limits are described in docs/transcript.md.
 
 - `Detector.needs_context`: a pattern for values that count only after one of the
   detector's `context` keywords on the same line, or under a JSON key that names one.
@@ -48,7 +47,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     text and keeps what it finds outside the folded matches, so folding never
     redacts less than the same detectors would on the unfolded text.
     `scripts/compare_matching.py` checks that the new patterns never redact less
-    than 0.9.0 on its corpora. A zero-width space that joins a card
+    than the previous ones on its corpora. A zero-width space that joins a card
     number to the next digits still leaves the card redacted. Where a folded match
     covers only part of such a match, the rest is reported as a fragment, and a
     mask hides it as a fixed run of 8 characters.
@@ -65,19 +64,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     one space.
   - `intl_email` accepts accented Latin letters in the local part and the domain,
     composed or decomposed, `%40` for `@`, and punycode TLDs such as `xn--p1ai`.
-    0.9.0 turned `núñez@example.com` into `núñ{{EMAIL}}`. Addresses in other
+    Earlier versions turned `núñez@example.com` into `núñ{{EMAIL}}`. Addresses in other
     scripts, such as Cyrillic or Greek, are still not matched.
   - Stable tokens and hash digests use the folded value, so the ASCII and
     Arabic-Indic spellings of one card number share a token and a digest, and the
-    composed and decomposed spellings of one email share a token. Digests of ASCII
-    values are the same as in 0.9.0. The map keeps the first raw spelling.
+    composed and decomposed spellings of one email share a token. The map keeps the
+    first raw spelling.
   - Custom detectors receive folded candidates in `validate()` and `normalize()`. A
     pattern that relies on a no-break space or a full-width character still matches
     through the scan of the original text.
   - Cost: text with no foldable character pays one regex check, about 1.6% of a
     scan on 1 KB of non-ASCII text. Text with a no-break space or any other folded
     character runs both scans, so NBSP-heavy French text cleans at about 40% of
-    0.9.0's throughput on the bench corpus, and CJK text with full-width punctuation
+    the throughput without folding on the bench corpus, and CJK text with full-width punctuation
     at about 44%. The mixed and transcript corpora run at about 87% and 89%, and CJK,
     Thai, Cyrillic and Arabic text with no folded character at about 69%. These are
     medians of five alternating runs on a slow, shared virtual machine.
@@ -90,7 +89,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   folding table.
 - Digits right after a digit and a full stop no longer start a match, so `-3.7037902`
   stays as written. Integer parts still match: `4111111111111111.0` is a card. The
-  same rule leaves `backup.2024.12.10.123456789` alone, which 0.9.0 redacted.
+  same rule leaves `backup.2024.12.10.123456789` alone, which earlier versions redacted.
 - `intl_bic` redacts a BIC made only of letters (`DEUTDEDB`) only after BIC, SWIFT,
   bank or IBAN on the same line, or under a JSON key with one of those words.
   `DATABASE` and `USERNAME` stay as written. BICs with digits (`CITIUS33`) are
@@ -135,7 +134,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Behaviour change.** Code that passed unknown names or codes, an opt-in-only
   region or a selection with no detector, all silently accepted before, now gets
   `ValueError`. `detectors` and `exclude` now ignore case like `regions` and
-  `prefer`: on 0.9.0, `--detectors ES_DNI` matched nothing. A single string for
+  `prefer`: before, `--detectors ES_DNI` matched nothing. A single string for
   `detectors` or `exclude` is now one entry; before, it was tested as a substring,
   so `detectors="es_dni"` also matched any detector name inside that string.
   `min_feasibility` ignores case too: `"High"` used to fall back to medium
