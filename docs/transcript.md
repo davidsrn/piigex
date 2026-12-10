@@ -206,7 +206,9 @@ never register as people.
 
 `secrets_assignment` is on in transcript mode and reads `key=value` and `key: value`
 wherever the key names a credential, code included. Three rules keep code readable.
-Each one looks at a single line, and none of them can uncover a secret:
+Each one looks at a single line. None of them leaves a character of a value in clear,
+except a closing bracket that the first rule reads as code: `echo (PASSWORD=Tr0ub4dor)`
+keeps its `)`.
 
 - A closing `)`, `]` or `}` at the end of an unquoted value stays in place when the value
   has no partner for it and an opener of the same kind is still open before the key on
@@ -381,6 +383,13 @@ only after the map.
 
 ## Known limits
 
+- An all-letter BIC (`DEUTDEFF`) is redacted only after `BIC`, `SWIFT`, `bank` or
+  `IBAN` on the same line, or under a JSON key with one of those words. `swift` and
+  `bank` also appear in coding prose, so `Swift PACKAGES and SETTINGS` redacts both
+  words. The gate reads each value on its own: in
+  `{"bic": "DEUTDEFF", "note": "pay to DEUTDEFF"}` the value under `bic` is redacted
+  and the same code in `note` is not. Both follow the M6.6 design and will be
+  revisited with the transcript precision profile.
 - Names need an anchor (see above). Pass people who are only mentioned with `--name`
   or a names file.
 - A greeting or sign-off after a speaker label on the same line is not read
