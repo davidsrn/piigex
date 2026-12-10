@@ -123,7 +123,17 @@ piigex transcript session.jsonl -o shared.jsonl --map session.map.json
 piigex restore reply.txt --map session.map.json
 ```
 
-Options, refusal rules and exit codes are in [transcript.md](transcript.md).
+Options for naming people:
+
+| Flag | Description |
+|---|---|
+| `--name "FULL NAME"` | redact this person in every form; repeat for more people |
+| `--names-file FILE` | redact every person listed in `FILE`, one full name per line; `#` lines are skipped |
+| `--keep "FULL NAME"` | never take this whole name for a person when it is found automatically (a place, product or team) |
+| `--keep-file FILE` | read `--keep` names from `FILE`, one per line |
+| `--self` | also redact this machine's git user name, OS account and host name |
+
+The other options, refusal rules and exit codes are in [transcript.md](transcript.md).
 `piigex restore` also takes maps written by `piigex scrub --map`.
 
 ## Exit codes
