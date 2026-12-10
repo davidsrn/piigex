@@ -38,6 +38,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `prefer`: on 0.9.0, `--detectors ES_DNI` matched nothing. A single string for
   `detectors` or `exclude` is now one entry; before, it was tested as a substring,
   so `detectors="es_dni"` also matched any detector name inside that string.
+  `min_feasibility` ignores case too: `"High"` used to fall back to medium
+  silently and now means high, and an unknown value raises.
 
 ## [0.9.0] - 2026-12-10
 

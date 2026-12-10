@@ -157,6 +157,7 @@ The other options, refusal rules and exit codes are in [transcript.md](transcrip
 - `0`: success.
 - `1`: `piigex transcript` strict audit failure.
 - `2`: an argparse argument error, an unknown detector name or region code, a
+  region with only opt-in detectors, `--regions secrets` with `--no-secrets`, a
   selection with no detector, a refused path, a failed write, `scrub --json` or
   `scan --json` input that is not UTF-8 (`piigex: JSON input must be UTF-8`), or
   invalid JSON input to either (`piigex: invalid JSON input ...`).
