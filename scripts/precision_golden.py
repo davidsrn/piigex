@@ -6,7 +6,9 @@ Scrubber(detectors=["secrets_assignment"]). The corpus: the scripts/bench.py
 mixed and transcript corpora at 0.2 MB each with their default seed (line by
 line), the BIC word set bare and as "class WORD:", tests/fixtures/precision/
 cases.txt, and every literal VALID_* and INVALID_* list in tests/test_*.py of the
-base commit (read with ast, never imported).
+base commit (read with ast, never imported). The bench lines are not stored; the
+header keeps a sha256 of each corpus, and a corpus line with no match on either
+scrubber is left out.
 
 Run from the repo root; regenerate whenever the branch is rebased onto a newer dev:
 
@@ -17,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import hashlib
 import json
 import shutil
 import subprocess
@@ -78,6 +81,35 @@ def literal_lists(tests: Path) -> tuple[list[str], int, int]:
     return out, read, skipped
 
 
+# The bench corpora are not stored: the test rebuilds them and checks these hashes.
+CORPORA = (("mixed", "build_corpus"), ("transcript", "build_transcript"))
+CORPUS_MB = 0.2
+
+
+def corpus_lines(bench: Any) -> tuple[dict[str, str], list[tuple[str, int, str]]]:
+    # (sha256 of each corpus, then (corpus, line number, line) for every line)
+    hashes: dict[str, str] = {}
+    lines: list[tuple[str, int, str]] = []
+    for name, build in CORPORA:
+        text = getattr(bench, build)(CORPUS_MB)
+        hashes[name] = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        lines.extend((name, i, line) for i, line in enumerate(text.split("\n")))
+    return hashes, lines
+
+
+def unique_inputs(
+    lines: list[tuple[str, int, str]], others: list[str]
+) -> list[tuple[str | None, int, str]]:
+    # Corpus lines first, then the other inputs; each text once, empty ones dropped.
+    seen: set[str] = set()
+    out: list[tuple[str | None, int, str]] = []
+    for corpus, n, text in [*lines, *((None, -1, t) for t in others)]:
+        if text and text not in seen:
+            seen.add(text)
+            out.append((corpus, n, text))
+    return out
+
+
 def _emit(tree: Path, sha: str, out: Path, cases: Path) -> None:
     sys.path.insert(0, str(tree / "scripts"))
     sys.path.insert(0, str(tree / "src"))
@@ -88,21 +120,23 @@ def _emit(tree: Path, sha: str, out: Path, cases: Path) -> None:
 
     if not Path(piigex.__file__).resolve().is_relative_to(tree.resolve()):
         raise SystemExit(f"piigex was imported from {piigex.__file__}, not from the base tree")
-    inputs: list[str] = []
-    inputs.extend(bench.build_corpus(0.2).split("\n"))
-    inputs.extend(bench.build_transcript(0.2).split("\n"))
+    hashes, lines = corpus_lines(bench)
+    others: list[str] = []
     for word in BIC_WORDS:
-        inputs.extend([word, f"class {word}:"])
-    inputs.extend(read_cases(cases))
+        others.extend([word, f"class {word}:"])
+    others.extend(read_cases(cases))
     listed, read, skipped = literal_lists(tree / "tests")
-    inputs.extend(listed)
-    seen: set[str] = set()
-    unique = [t for t in inputs if t and not (t in seen or seen.add(t))]
+    others.extend(listed)
+    unique = unique_inputs(lines, others)
     default = Scrubber()
     secrets = Scrubber(detectors=["secrets_assignment"])
 
-    def rows(s: Scrubber, text: str) -> list[list[Any]]:
-        return [[m.name, m.start, m.end, m.valid] for m in s.scan(text)]
+    # A match is stored as [name index, start, end, valid as 0 or 1].
+    names = sorted(d.name for d in default._detectors + secrets._detectors)
+    index = {name: i for i, name in enumerate(names)}
+
+    def rows(s: Scrubber, text: str) -> list[list[int]]:
+        return [[index[m.name], m.start, m.end, int(m.valid)] for m in s.scan(text)]
 
     out.parent.mkdir(parents=True, exist_ok=True)
     with out.open("w", encoding="utf-8", newline="\n") as f:
@@ -112,11 +146,24 @@ def _emit(tree: Path, sha: str, out: Path, cases: Path) -> None:
             "lists_read": read,
             "lists_skipped": skipped,
             "inputs": len(unique),
+            "corpus_mb": CORPUS_MB,
+            "corpora": hashes,
+            "names": names,
         }
         f.write(json.dumps(header, ensure_ascii=True) + "\n")
-        for text in unique:
-            line = {"text": text, "default": rows(default, text), "secrets": rows(secrets, text)}
-            f.write(json.dumps(line, ensure_ascii=True) + "\n")
+        for corpus, n, text in unique:
+            d, sec = rows(default, text), rows(secrets, text)
+            if corpus is None:
+                line: dict[str, Any] = {"t": text}
+            elif d or sec:
+                line = {"c": corpus, "n": n}
+            else:
+                continue
+            if d:
+                line["d"] = d
+            if sec:
+                line["s"] = sec
+            f.write(json.dumps(line, ensure_ascii=True, separators=(",", ":")) + "\n")
 
 
 def _git(*args: str) -> str:
