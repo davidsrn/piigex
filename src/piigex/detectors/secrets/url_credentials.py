@@ -21,7 +21,8 @@ class UrlCredentialsDetector(Detector):
     pattern = re.compile(r"(?<=://)[^\s/:@]{0,256}:[^\s/?#]{1,256}(?=@)", re.ASCII)
 
     def validate(self, candidate: str) -> bool:
-        return not is_placeholder(candidate.split(":", 1)[1])
+        password = candidate.split(":", 1)[1]
+        return password.lower() != "password" and not is_placeholder(password)
 
     def normalize(self, candidate: str) -> str:
         return candidate

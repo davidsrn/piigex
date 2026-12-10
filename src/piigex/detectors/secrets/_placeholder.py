@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 
 # Shared placeholder filter for secrets_assignment and secrets_url_credentials.
+# "password" is a placeholder only in a URL (user:password@host).
 
 _WORDS = frozenset(
     {
@@ -14,7 +15,6 @@ _WORDS = frozenset(
         "undefined",
         "changeme",
         "redacted",
-        "password",
         "secret",
         "bearer",
         "basic",

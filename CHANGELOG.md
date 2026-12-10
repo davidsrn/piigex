@@ -29,6 +29,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   bundled sample transcripts is unchanged. The new anchors and their known limits are
   described in docs/transcript.md.
 
+- `Detector.needs_context`: a pattern for values that count only after one of the
+  detector's `context` keywords on the same line, or under a JSON key that names one.
+
 ### Changed
 
 - **Separator and Unicode tolerant matching.** Detectors now match on a folded copy
@@ -85,6 +88,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   tree and another checkout on fixed-seed corpora and fails when a character the
   other checkout redacts is in clear now. `scripts/gen_fold_table.py` writes the
   folding table.
+- Digits right after a digit and a full stop no longer start a match, so `-3.7037902`
+  stays as written. Integer parts still match: `4111111111111111.0` is a card. The
+  same rule leaves `backup.2024.12.10.123456789` alone, which 0.9.0 redacted.
+- `intl_bic` redacts a BIC made only of letters (`DEUTDEDB`) only after BIC, SWIFT,
+  bank or IBAN on the same line, or under a JSON key with one of those words.
+  `DATABASE` and `USERNAME` stay as written. BICs with digits (`CITIUS33`) are
+  unchanged.
+- `intl_ipv4` no longer redacts `0.0.0.0`, loopback, `255.255.255.255`, netmasks,
+  multicast or reserved addresses. Private and link-local addresses are still redacted.
+- `intl_mac` no longer redacts `00:00:00:00:00:00` or `ff:ff:ff:ff:ff:ff`.
+- `secrets_assignment` keeps a closing bracket that belongs to a call before the key
+  (`f(token=abc123def)`), leaves `str`, `bytes`, `int`, `bool`, `Any`, `SecretStr`,
+  `SecretBytes` and `Optional[...]` of those alone inside an argument list, and in
+  `key: T = value` redacts the value, plus `T` unless it is one of those types, so
+  `password: str = "hunter22"` no longer leaks. `password=password` is now redacted.
+  Code such as `await getToken();`, `$(cat ~/.openai)`, backtick commands and
+  `api_key=api_key` is still redacted on purpose: a Markdown-quoted password looks the
+  same.
 
 ### Fixed
 
@@ -119,6 +140,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   so `detectors="es_dni"` also matched any detector name inside that string.
   `min_feasibility` ignores case too: `"High"` used to fall back to medium
   silently and now means high, and an unknown value raises.
+- `intl_ipv4` and `intl_mac` now redact an address right before a full stop that
+  ends it, as at the end of a sentence (`ip 10.0.0.5.`). A full stop followed by a
+  letter, digit, `_`, `-` or another full stop still blocks the match, so version
+  strings and file names such as `1.2.3.4.5`, `pkg-1.2.3.4.whl` and
+  `00:11:22:33:44:55.txt` stay as written.
 
 ## [0.9.0] - 2026-12-10
 

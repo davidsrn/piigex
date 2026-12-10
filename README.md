@@ -208,7 +208,7 @@ they produce more false positives. Turn them on by name with `detectors=[...]`.
 | CH | `ch_ahv`, `ch_uid`, `ch_vat` |
 | TR | `tr_tckimlik` |
 | US | `us_ssn`, `us_ein`, `us_itin`, `us_atin`, `us_ptin`, `us_rtn`, `us_npi`, `us_dea`, `us_mbi` |
-| intl | `intl_iban`, `intl_eu_vat`, `intl_bic`, `intl_credit_card`, `intl_email`, `intl_ipv4`, `intl_ipv6`, `intl_mac` |
+| intl | `intl_iban`, `intl_eu_vat`, `intl_bic` (all-letter form needs a keyword), `intl_credit_card`, `intl_email`, `intl_ipv4` (skips `0.0.0.0`, loopback, `255.255.255.255`, netmasks, multicast and reserved), `intl_ipv6`, `intl_mac` (skips all-`0` and all-`f`) |
 
 Countries with VAT coverage only (via `intl_eu_vat`): CY, LU, MT.
 

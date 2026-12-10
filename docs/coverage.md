@@ -65,7 +65,7 @@ Each detector pairs a pre-compiled regex with a checksum validator. Validators d
 
 | Detector name | Token | Feasibility | Default |
 |---|---|---|---|
-| `intl_bic` | `{{BIC}}` | high | on |
+| `intl_bic` | `{{BIC}}` | high | on (all-letter form needs a keyword) |
 | `intl_credit_card` | `{{CREDIT_CARD}}` | high | on |
 | `intl_email` | `{{EMAIL}}` | high | on |
 | `intl_eu_vat` | `{{EU_VAT}}` | high | on |
@@ -412,9 +412,13 @@ Each detector pairs a pre-compiled regex with a checksum validator. Validators d
 
 **`es_nie`**: NIE numbers appear on both the standalone NIE document and the TIE (Tarjeta de Identidad de Extranjero) card. The detector covers both because the number format and checksum are identical.
 
+**`intl_bic`**: A BIC with a digit in the location or branch code (`CITIUS33`) matches anywhere. One made only of letters (`DEUTDEDB`) also spells code words such as `DATABASE` and `USERNAME`, so it counts only after `BIC`, `SWIFT`, `bank` or `IBAN` on the same line, or under a JSON key with one of those words (`bic_code`, not `bicCode`).
+
 **`intl_email`**: The pattern covers common real-world addresses (RFC 5321 practical subset). Quoted local parts, IP literals, and other RFC 5322 extensions are not matched.
 
-**`intl_mac`**: MAC addresses can identify network hardware and, under GDPR Article 4(1), constitute personal data when linkable to an individual (e.g. device logs, network traffic records).
+**`intl_ipv4`**: Addresses that never name a host are left alone: `0.0.0.0`, loopback `127.0.0.0/8`, `255.255.255.255`, netmasks such as `255.255.255.0`, multicast `224.0.0.0/4` and reserved `240.0.0.0/4`. Private, CGNAT, link-local and documentation addresses are still redacted.
+
+**`intl_mac`**: MAC addresses can identify network hardware and, under GDPR Article 4(1), constitute personal data when linkable to an individual (e.g. device logs, network traffic records). The all-zero and all-`f` addresses (`00:00:00:00:00:00`, `ff:ff:ff:ff:ff:ff`) are left alone.
 
 ## Region notes
 

@@ -413,7 +413,8 @@ def test_corpus_exercises_context_keywords(monkeypatch: pytest.MonkeyPatch) -> N
     # above cover the keyword step and not only the plain tie-break.
     with_context = Scrubber(detectors=ALL)
     for det in get_registry().values():
-        monkeypatch.setattr(type(det), "context", ())
+        if det.needs_context is None:
+            monkeypatch.setattr(type(det), "context", ())
     plain = Scrubber(detectors=ALL)
     changed = [t for t in CORPUS if with_context.scan(t) != plain.scan(t)]
     assert len(changed) > 5

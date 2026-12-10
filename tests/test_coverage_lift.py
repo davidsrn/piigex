@@ -63,7 +63,7 @@ NORMALIZE_VECTORS = [
     ("hr_oib", "33392005961"),
     ("hu_anum", "12892312"),
     ("ie_pps", "1234567FA"),
-    ("intl_bic", "DEUTDEFF"),
+    ("intl_bic", "CITIUS33"),
     ("intl_credit_card", "4111-1111-1111-1111"),
     ("intl_email", "Alice@EXAMPLE.com"),
     ("intl_eu_vat", "ESA78304516"),

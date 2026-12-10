@@ -6,7 +6,10 @@ Do not optimise this file: it is the behavioural reference. The context keyword
 step from M2.1 is written here the plain way: every candidate is validated, and
 every keyword pattern runs on every tie. Folding, retreat and the floor scan of
 M6.3 (docs/specs/tolerant-matching.md) are written from the spec, character by
-character, without importing piigex._fold.
+character, without importing piigex._fold. The M6.6 start guard and keyword
+gate are written the plain way too, in both the folded and the floor scan: a
+digit after "<digit>." starts nothing, and a gated candidate without a keyword
+before it is dropped before validation.
 """
 
 from __future__ import annotations
@@ -14,6 +17,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from bisect import bisect_left, bisect_right
+from typing import Any
 
 from piigex import Scrubber
 from piigex.detectors.base import Detector
@@ -113,23 +117,25 @@ class ReferenceEngine:
     def scan(self, text: str) -> list[Match]:
         return self.scan_marked(text)[0]
 
-    def scan_marked(self, text: str) -> tuple[list[Match], frozenset[tuple[int, int]]]:
-        results, fixed = self._scan_folded(text)
+    def scan_marked(
+        self, text: str, hint: str | None = None
+    ) -> tuple[list[Match], frozenset[tuple[int, int]]]:
+        results, fixed = self._scan_folded(text, hint)
         if self._grouped:
             results = self._merge_grouped(text, results)
         return results, frozenset(fixed)
 
-    def _scan_folded(self, text: str) -> tuple[list[Match], set[tuple[int, int]]]:
+    def _scan_folded(self, text: str, hint: str | None) -> tuple[list[Match], set[tuple[int, int]]]:
         folded, index = fold(text)
         if folded == text:
-            return self._scan_main(text, retreat=True), set()
+            return self._scan_main(text, True, hint), set()
         index.append(len(text))
         mapped: list[Match] = []
-        for m in self._scan_main(folded, retreat=True):
+        for m in self._scan_main(folded, True, hint):
             start = index[m.start]
             end = index[m.end - 1] + 1 if m.end > m.start else start
             mapped.append(Match(m.name, m.token, start, end, text[start:end], m.valid))
-        floor = self._scan_main(text, retreat=True)
+        floor = self._scan_main(text, True, hint)
         strong_mapped = [m for m in mapped if self._strong(m)]
         covered: set[int] = set()
         for m in strong_mapped:
@@ -184,21 +190,18 @@ class ReferenceEngine:
     def _grouped_candidates(self, text: str) -> list[Match]:
         out: list[Match] = []
         for det in self._grouped:
-            g = str(det.value_group)
             pos = 0
+            memo: dict[str, Any] = {}
             while True:
                 dm = det.pattern.search(text, pos)
                 if dm is None:
                     break
-                nxt = dm.end() if dm.end() > dm.start() else dm.start() + 1
-                value = dm.group(g)
-                if value is None:
-                    pos = nxt
-                    continue
-                s, e = dm.span(g)
-                valid = det.validate(value)
-                out.append(Match(det.name, det.token, s, e, value, valid))
-                pos = nxt if valid or s <= dm.start() else s
+                pos = dm.end() if dm.end() > dm.start() else dm.start() + 1
+                for s, e, valid, shown in det._value_spans(text, dm, det.validate, memo):
+                    if shown:
+                        out.append(Match(det.name, det.token, s, e, text[s:e], valid))
+                    if not valid and dm.start() < s < pos:
+                        pos = s
         out.sort(key=lambda m: (m.start, -m.end))
         return out
 
@@ -258,7 +261,7 @@ class ReferenceEngine:
         rank = self._prefer_rank
         return bool(rank) and rank[cand.name] < rank[same[0].name]
 
-    def _scan_main(self, text: str, retreat: bool) -> list[Match]:
+    def _scan_main(self, text: str, retreat: bool, hint: str | None = None) -> list[Match]:
         results: list[Match] = []
         invalid: list[Match] = []
         if not self._main:
@@ -270,12 +273,30 @@ class ReferenceEngine:
             if m is None:
                 break
             start = m.start()
+            if (
+                1 < start < text_len
+                and text[start] in "0123456789"
+                and text[start - 1] == "."
+                and text[start - 2] in "0123456789"
+            ):
+                pos = start + 1
+                continue
             candidates: list[tuple[Detector, int, str, bool]] = []
             for det in self._main:
                 dm = det.pattern.match(text, start)
                 if dm is None:
                     continue
                 value = dm.group(0)
+                gate = det.needs_context
+                keywords = keyword_regex(det.context) if gate is not None else None
+                if (
+                    keywords is not None
+                    and gate is not None
+                    and gate.fullmatch(value)
+                    and keyword_distance(keywords, text, start) == float("inf")
+                    and (hint is None or keywords.search(hint) is None)
+                ):
+                    continue
                 valid = det.validate(value)
                 end = dm.end()
                 if retreat and self._validate and det._retreat_seps and not valid:

@@ -198,23 +198,43 @@ class _ReservingTokenMap(TokenMap):
             self._counters[detector_name] = upto
 
 
+_Scanned = tuple[list[Match], frozenset[tuple[int, int]]]
+
+
 class _MemoScrubber(Scrubber):
-    # scan() is a pure function of the text. Transcripts repeat strings (cwd,
-    # session ids, versions) and the audit re-scans unchanged values, so cache.
+    # scan() is a pure function of the text and the JSON key it sits under (hint,
+    # set per segment). Transcripts repeat strings (cwd, session ids, versions)
+    # and the audit re-scans unchanged values, so cache.
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        self._memo: dict[str, list[Match]] = {}
+        self._memo: dict[tuple[str, str | None], _Scanned] = {}
         self._memo_chars = 0
+        self.hint: str | None = None
 
     def scan(self, text: str) -> list[Match]:
-        hit = self._memo.get(text)
+        return self._scan(text, self.hint)[0]
+
+    def _clean_text(self, text: str, tm: TokenMap | None, hint: str | None = None) -> str:
+        # clean() and clean_json() take their hint from the argument, not from
+        # self.hint, so they must not run while a segment's hint is set.
+        assert self.hint is None, "clean() would drop the segment's key hint"
+        return super()._clean_text(text, tm, hint)
+
+    def _scan(self, text: str, hint: str | None = None) -> _Scanned:
+        key = (text, hint)
+        hit = self._memo.get(key)
         if hit is not None:
             return hit
-        out = super().scan(text)
+        out = super()._scan(text, hint)
         if self._memo_chars + len(text) <= _MEMO_CHARS:
-            self._memo[text] = out
+            self._memo[key] = out
             self._memo_chars += len(text)
         return out
+
+
+def _key_hint(seg: Segment) -> str | None:
+    # The last string key on the segment's path, as clean_json passes it.
+    return next((p for p in reversed(seg.key_path) if isinstance(p, str)), None)
 
 
 def _secret_key(seg: Segment) -> bool:
@@ -413,7 +433,7 @@ class TranscriptRedactor:
     # --- pipeline -------------------------------------------------------------------------
 
     def _utf8_hits(
-        self, alt: str, output: str, fmt: Format, reg: Registry, scrubber: Scrubber
+        self, alt: str, output: str, fmt: Format, reg: Registry, scrubber: _MemoScrubber
     ) -> int:
         # Read the redacted Windows-1252 output back as UTF-8 and count what the
         # registries, watchers and detectors find there that touches a character
@@ -429,9 +449,12 @@ class TranscriptRedactor:
             alt_segments, names=self.names, keep=self.keep, redact_remotes=self.redact_remotes
         )
         check = _StrayCheck([reg, alt_reg], scrubber)
-        return sum(check.count_utf8(s.text) for s in out_segments) + sum(
-            check.count_utf8(k) for k in keys
-        )
+        hits = 0
+        for seg in out_segments:
+            scrubber.hint = _key_hint(seg)
+            hits += check.count_utf8(seg.text)
+        scrubber.hint = None
+        return hits + sum(check.count_utf8(k) for k in keys)
 
     def _check_active(self) -> None:
         # The secrets region counts as selected when the secrets detectors are on;
@@ -494,9 +517,11 @@ class TranscriptRedactor:
         values = ValueStore()
         new_texts: dict[int, str] = {}
         for seg in segments:
+            scrubber.hint = _key_hint(seg)
             out = _redact_segment(seg, reg, bare, tm, scrubber, values, keyed)
             if out != seg.text:
                 new_texts[seg.index] = out
+        scrubber.hint = None
         output = formats.write(text, fmt, segments, new_texts)
         stray = _StrayCheck([reg] if shadow_reg is None else [reg, shadow_reg], scrubber)
         audit = _audit(output, fmt, segments, reg, scrubber, keyed, stray)
@@ -591,7 +616,7 @@ def _audit(
     fmt: Format,
     before: Sequence[Segment],
     reg: Registry,
-    scrubber: Scrubber,
+    scrubber: _MemoScrubber,
     keyed: Detector | None,
     stray: _StrayCheck,
 ) -> _Audit:
@@ -600,8 +625,9 @@ def _audit(
     if len(after) != len(before):
         result.failures["structure"] += 1
     watch = _Watch(reg)
-    memo: dict[str, int] = {}
+    memo: dict[tuple[str, str | None], int] = {}
     for old, seg in zip(before, after, strict=False):
+        scrubber.hint = _key_hint(seg)
         escaped = stray.count(seg.text)
         if escaped:
             result.failures["stray_bytes"] += escaped
@@ -622,13 +648,14 @@ def _audit(
             ):
                 result.failures["structural"] += 1
             continue
-        n = memo.get(seg.text)
+        n = memo.get((seg.text, scrubber.hint))
         if n is None:
             n = reg.audit(seg.text, scrubber=scrubber)
-            memo[seg.text] = n
+            memo[(seg.text, scrubber.hint)] = n
         if n:
             _failure_kinds(seg.text, reg, scrubber, result.failures)
         watch.unspread_hits(seg.text, result.warnings)
+    scrubber.hint = None
     if fmt != "text":
         for key, count in Counter(formats.read_keys(output, fmt)).items():
             escaped = stray.count(key)
