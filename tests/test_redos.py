@@ -143,6 +143,23 @@ def test_load_on_the_first_check_does_not_skip_escalation() -> None:
     assert not ok, (small, large)
 
 
+def test_quadratic_at_the_slack_boundary_is_escalated() -> None:
+    # t(n) sits right at the slack, where 4 t(n) is about 3 t(n) + slack, so the
+    # n vs 2n check alone can pass a quadratic; the escalation must still run.
+    cfg = Config()
+    per = cfg.slack_s / cfg.n**2
+
+    def quadratic(text: str) -> None:
+        t0 = time.thread_time()
+        while time.thread_time() - t0 < per * len(text) ** 2:
+            pass
+
+    ok, small, _, _, _ = _check_growth(
+        quadratic, lambda n: "a" * n, cfg.n, cfg.slack_s, cfg, lambda: None
+    )
+    assert not ok, small
+
+
 def test_harness_flags_sparse_quadratic() -> None:
     # One trigger every 165 characters keeps t(n) near 5 ms at the default n,
     # below the slack, so only the 4n vs 16n escalation can catch the growth.
