@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import re
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -261,8 +262,10 @@ def test_initials_never_become_aliases(line: str, expected: str) -> None:
     res = red(line + "\nSee M. Dupont and Fig. M. 3")
     assert res.text == expected + "\nSee M. Dupont and Fig. M. 3"
     reg = Registry.build(formats.read_segments(line, "text"))
+    assert reg.persons
     for p in reg.persons:
-        assert "M." not in p.aliases and "M" not in p.aliases
+        variants = reg._person_aliases(p)[0]
+        assert "M." not in variants and "M" not in variants
 
 
 # --- intro_from ------------------------------------------------------------------------------
@@ -374,27 +377,63 @@ def test_json_text_pairs_within_300_characters() -> None:
 # --- keep ------------------------------------------------------------------------------------
 
 KEEP_CASES = [
-    ("identity", "text", "Ana Ruiz <ar@example.com>"),
-    ("mail_list", "text", "From: Ruiz, Ana <ar@example.com>"),
-    ("shortlog", "text", "42\tAna Ruiz\n17\tIon Popescu"),
-    ("blame", "text", "3f1c2a9e (Ana Ruiz 2026-10-01 12:00:00 +0200  3) x = 1"),
-    ("header_key", "text", "owner: Ana Ruiz"),
-    ("csv", "text", "name,email\nAna Ruiz,ana@example.com"),
-    ("intro_from", "text", "This is Ana Ruiz from accounting."),
-    ("json_pair", "json", json.dumps({"firstName": "Ana", "lastName": "Ruiz"})),
-    ("json_name", "json", json.dumps({"contact": {"name": "Ana Ruiz"}})),
-    ("json_list", "json", json.dumps({"authors": ["Ana Ruiz"]})),
+    ("identity", "text", "Ana Ruiz <ar@example.com>", "Ana Ruiz <{{EMAIL_1}}>"),
+    ("mail_list", "text", "From: Ruiz, Ana <ar@example.com>", "From: Ruiz, Ana <{{EMAIL_1}}>"),
+    ("shortlog", "text", "42\tAna Ruiz\n17\tAna Ruiz", "42\tAna Ruiz\n17\tAna Ruiz"),
+    (
+        "blame",
+        "text",
+        "3f1c2a9e (Ana Ruiz 2026-10-01 12:00:00 +0200  3) x = 1",
+        "3f1c2a9e (Ana Ruiz 2026-10-01 12:00:00 +0200  3) x = 1",
+    ),
+    ("header_key", "text", "owner: Ana Ruiz", "owner: Ana Ruiz"),
+    ("csv", "text", "name,email\nAna Ruiz,ana@example.com", "name,email\nAna Ruiz,{{EMAIL_1}}"),
+    (
+        "intro_from",
+        "text",
+        "This is Ana Ruiz from accounting.",
+        "This is Ana Ruiz from accounting.",
+    ),
+    (
+        "json_pair",
+        "json",
+        json.dumps({"firstName": "Ana", "lastName": "Ruiz"}),
+        json.dumps({"firstName": "Ana", "lastName": "Ruiz"}),
+    ),
+    (
+        "json_name",
+        "json",
+        json.dumps({"contact": {"name": "Ana Ruiz"}}),
+        json.dumps({"contact": {"name": "Ana Ruiz"}}),
+    ),
+    (
+        "json_list",
+        "json",
+        json.dumps({"authors": ["Ana Ruiz"]}),
+        json.dumps({"authors": ["Ana Ruiz"]}),
+    ),
 ]
 
 
-@pytest.mark.parametrize(("rule", "fmt", "text"), KEEP_CASES, ids=[c[0] for c in KEEP_CASES])
-def test_keep_drops_every_identity_rule(rule: str, fmt: Format, text: str) -> None:
+def _no_anchors(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(capture, "_identity_lines", lambda *_a, **_k: None)
+    monkeypatch.setattr(capture, "_json_names", lambda *_a, **_k: None)
+    monkeypatch.setattr(capture, "INTRO_FROM", re.compile(r"(?!)"))
+
+
+@pytest.mark.parametrize(
+    ("rule", "fmt", "text", "expected"), KEEP_CASES, ids=[c[0] for c in KEEP_CASES]
+)
+def test_keep_drops_every_identity_rule(
+    rule: str, fmt: Format, text: str, expected: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     assert rule in rules(text, fmt)
     assert "Ana Ruiz" in registered(text, fmt)
     res = red(text, fmt, keep=["Ana Ruiz"])
-    assert "Ana Ruiz" not in map_values(res)
-    assert "Ruiz" in res.text
-    assert res.report["kept"] >= 1
+    assert res.text == expected
+    assert res.report["kept"] == 1
+    _no_anchors(monkeypatch)
+    assert red(text, fmt).text == expected
 
 
 # --- noise -----------------------------------------------------------------------------------
@@ -512,6 +551,10 @@ ADVERSARIAL = [
     "Ana Ruiz (3):\n" * 20_000,
     "This is " * 20_000,
     "[" * 50_000 + '"name": "Ana Ruiz"',
+    "maintainers:\n" + "  - name: Ana Ruiz\n" * 5_000,
+    "- maintainers:\n" * 20_000,
+    "maintainers:\n" + "- Ana Ruiz\n" * 20_000,
+    "     1→" + "x" * 10 + "\n" + "     2→owner: Ana Ruiz\n" * 20_000,
 ]
 
 
@@ -519,3 +562,113 @@ ADVERSARIAL = [
 def test_identity_anchors_are_fast_on_adversarial_input(text: str) -> None:
     segs = formats.read_segments(text, "text")
     assert cpu_per_call(capture.capture, segs) < 1.0
+
+
+# --- review round 1 --------------------------------------------------------------------------
+
+
+def test_identity_person_keeps_a_one_word_cue_alias() -> None:
+    # dev: "My name is {{PERSON_1}}.\n{{PERSON_1}} Nowak <{{EMAIL_1}}>\n{{PERSON_1}} left."
+    res = red("My name is Will.\nWill Nowak <wn@example.com>\nWill left.")
+    assert res.text == "My name is {{PERSON_1}}.\n{{PERSON_1}} <{{EMAIL_1}}>\n{{PERSON_1}} left."
+    res = red("My name is Mark.\nname,email\nMark Nowak,mn@example.com\nMark left.")
+    assert res.text == (
+        "My name is {{PERSON_1}}.\nname,email\n{{PERSON_1}},{{EMAIL_1}}\n{{PERSON_1}} left."
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "Pani Anna Park przyszła.\nAnna Park <ap@example.com>\nPark wyszła.",
+            "Pani {{PERSON_1}} przyszła.\n{{PERSON_1}} <{{EMAIL_1}}>\n{{PERSON_1}} wyszła.",
+        ),
+        (
+            "Merhaba Jo Park!\nJo Park <jo@example.com>\nPark did it",
+            "Merhaba {{PERSON_1}}!\n{{PERSON_1}} <{{EMAIL_1}}>\n{{PERSON_1}} did it",
+        ),
+        (
+            "Merhaba Jo Park!\nowner: Jo Park\nPark did it",
+            "Merhaba {{PERSON_1}}!\nowner: {{PERSON_1}}\n{{PERSON_1}} did it",
+        ),
+        (
+            "Merhaba Jo Park!\nname,email\nJo Park,jo@example.com\nPark did it",
+            "Merhaba {{PERSON_1}}!\nname,email\n{{PERSON_1}},{{EMAIL_1}}\n{{PERSON_1}} did it",
+        ),
+        (
+            'Merhaba Jo Park!\n{"first_name": "Jo", "last_name": "Park"}\nPark did it',
+            'Merhaba {{PERSON_1}}!\n{"first_name": "{{PERSON_1}}", "last_name": "{{PERSON_1}}"}'
+            "\n{{PERSON_1}} did it",
+        ),
+        (
+            "Pan Will Nowak przyszedł.\nMy name is Will.\nWill Nowak <wn@example.com>\nWill left.",
+            "Pan {{PERSON_1}} przyszedł.\nMy name is {{PERSON_1}}.\n{{PERSON_1}} <{{EMAIL_1}}>"
+            "\n{{PERSON_1}} left.",
+        ),
+    ],
+)
+def test_identity_anchor_keeps_a_pack_person_as_on_dev(text: str, expected: str) -> None:
+    assert red(text).text == expected
+
+
+def test_text_email_pair_must_be_near_the_name() -> None:
+    far = '{"email": "ip@example.com", ' + "word " * 80 + '"name": "Ion Popescu"}'
+    assert registered(tool_result(far), "jsonl") == []
+    filler = "x" * 320
+    log = "".join(
+        f'2026-11-09T10:00:0{i}Z INFO "email": "user{i}@example.com" trace={filler}\n'
+        for i in range(3)
+    )
+    assert registered(tool_result(log + '"name": "Ioana Marin"'), "jsonl") == []
+    near = '"email": "im@example.com", "name": "Ioana Marin"'
+    assert registered(tool_result(near), "jsonl") == ["Ioana Marin"]
+
+
+READ_CASES = [
+    ("     1→# contacts\n     2→Ana Ruiz <ar@example.com>", "     2→{{PERSON_1}} <{{EMAIL_1}}>"),
+    ("     1→From: Ruiz, Ana <ar@example.com>", "     1→From: {{PERSON_1}} <{{EMAIL_1}}>"),
+    ("     1→name,email\n     2→Ana Ruiz,ar@example.com", "     2→{{PERSON_1}},{{EMAIL_1}}"),
+    ("     1→owner: Ana Ruiz", "     1→owner: {{PERSON_1}}"),
+    (
+        "     1→maintainers:\n     2→  - Ana Ruiz\n     3→  - name: Ion Popescu",
+        "     2→  - {{PERSON_1}}\n     3→  - name: {{PERSON_2}}",
+    ),
+    (
+        "     1→cff-version: 1.2.0\n     2→authors:\n     3→  - family-names: Ruiz\n"
+        "     4→    given-names: Ana",
+        "     3→  - family-names: {{PERSON_1}}\n     4→    given-names: {{PERSON_1}}",
+    ),
+    (
+        '     1→{\n     2→  "first_name": "Ana",\n     3→  "last_name": "Ruiz"\n     4→}',
+        '     2→  "first_name": "{{PERSON_1}}",\n     3→  "last_name": "{{PERSON_1}}"',
+    ),
+]
+
+
+@pytest.mark.parametrize(("text", "expected"), READ_CASES)
+def test_identity_lines_inside_claude_code_read_output(text: str, expected: str) -> None:
+    line = tool_result(text)
+    assert registered(line, "jsonl") in (["Ana Ruiz"], ["Ana Ruiz", "Ion Popescu"])
+    out = json.loads(red(line, "jsonl").text)
+    assert expected in out["message"]["content"][0]["content"]
+
+
+def test_yaml_list_at_the_key_column() -> None:
+    assert registered("maintainers:\n- Ana Ruiz\n- Ion Popescu") == ["Ana Ruiz", "Ion Popescu"]
+    assert registered("maintainers:\n- Ana Ruiz\nnotes: x\n- Ion Popescu") == ["Ana Ruiz"]
+    assert registered("- maintainers:\n- Ana Ruiz") == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["New York Times <news@example.com>", "Contact: Data Protection Officer <dpo@example.com>"],
+)
+def test_leading_words_stop_at_a_display_name_word(text: str) -> None:
+    assert registered(text) == []
+
+
+def test_identity_cache_is_cleared_after_capture() -> None:
+    capture.capture(formats.read_segments("Ana Ruiz <ar@example.com>", "text"))
+    assert capture._identity_shape.cache_info().currsize == 0
+    assert capture.identity_name("Ana Ruiz " * 30) is None
