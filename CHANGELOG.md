@@ -18,7 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   host names in paths, prompts and Claude Code folder names become `{{USER_n}}` and
   `{{HOST_n}}`. The default detectors and the `secrets` detectors (on by default
   here) use numbered tokens from one shared map. Names come from anchors
-  (self-introductions in seven languages, greetings, sign-offs, honorifics, speaker
+  (self-introductions in fifteen languages, greetings, sign-offs, honorifics, speaker
   labels, git author lines, name fields, `--name`, `--self`), not from a model.
   - JSON is spliced in place: only changed string values are rewritten, and the
     output is parsed and compared with the input before it is written. UUIDs,
@@ -49,6 +49,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     A reply that is clearly in another encoding is detected instead, with a note,
     and a restored value that Windows-1252 cannot hold makes the output UTF-8.
     The transcript code loads on first use, so `import piigex` is not slower.
+  - Cue packs for Polish, Czech, Swedish, Danish, Norwegian, Finnish, Romanian and
+    Turkish add self-introductions, "I am" forms (not for Turkish), greetings,
+    sign-offs and, for Polish, Czech, Romanian and Turkish, honorifics. Each pack
+    has its own weekdays, months, nationalities, addressees, polite pronouns and
+    about 300 common words. These apply only to the pack's own cues and to people
+    found only through them, so the first seven languages give the same candidates
+    as before; a committed corpus test checks this. Spellings without diacritics
+    and the Romanian cedilla letters are matched, and a Turkish case ending after
+    an apostrophe is cut ("Yılmaz'dır"). Inflected later mentions ("Kowalskiej")
+    are not found; `docs/transcript.md` lists the known limits.
   - See `docs/transcript.md` and `examples/transcript_redact.py`.
 - `Scrubber(prefer=[...])` and `--prefer` on the CLI. Each entry is a region
   code or a detector name, in priority order. It only breaks ties between
@@ -484,6 +494,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- On Windows, `piigex transcript` and `piigex scrub` retry a rename for about 0.3 s
+  when it fails with "Access is denied": a virus scanner or the search indexer can hold
+  a just-written map open for a moment. A lasting failure still exits 2 as before.
 - `clean_json` with `stable_tokens=True` and no persistent `TokenMap` used a new map
   for every string, so two fields could both become `{{ES_DNI_1}}` for different
   values. It now uses one map per call, numbering `{{ES_DNI_1}}` and `{{ES_DNI_2}}`.
