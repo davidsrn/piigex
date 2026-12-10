@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 from urllib.parse import quote, quote_plus
 
+from piigex._fold import fold_text
 from piigex._valuemap import MAP_WARNING, TOKEN_RE
 from piigex.core import Scrubber
 from piigex.detectors import get_registry
@@ -856,7 +857,7 @@ class Registry:
             if not m.valid or m.end <= m.start or taken.overlaps(m.start, m.end):
                 continue
             det = dets.get(m.name)
-            normalized = det.normalize(m.value) if det is not None else m.value
+            normalized = det.normalize(fold_text(m.value)) if det is not None else m.value
             tok = "{{" + f"{m.token}_{token_map.get(m.name, normalized)}" + "}}"
             values.record(tok, m.name, m.value)
             spans.append((m.start, m.end, tok))

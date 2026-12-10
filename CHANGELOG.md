@@ -29,6 +29,97 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   bundled sample transcripts is unchanged. The new anchors and their known limits are
   described in docs/transcript.md.
 
+### Changed
+
+- **Separator and Unicode tolerant matching.** Detectors now match on a folded copy
+  of the text, so common spellings of an identifier no longer stay in clear. Every
+  Unicode space (no-break, narrow no-break, thin, ideographic) counts as a space,
+  line and paragraph separators as a line break, Unicode hyphens and the minus sign
+  as `-`, full-width ASCII as ASCII, and decimal digits of any script as ASCII
+  digits. Zero-width spaces, soft hyphens, direction marks and the BOM are ignored,
+  so `ES9121000418` + U+200B + `450200051332` is one IBAN instead of a leaked half
+  labelled `{{BG_PNF}}`. Offsets and `Match.value` still refer to the original text,
+  and the text around a match comes back byte for byte. See
+  [docs/api.md](docs/api.md#folded-characters-and-separators).
+  - When a text holds a character that folds, the engine also scans the original
+    text and keeps what it finds outside the folded matches, so folding never
+    redacts less than the same detectors would on the unfolded text.
+    `scripts/compare_matching.py` checks that the new patterns never redact less
+    than 0.9.0 on its corpora. A zero-width space that joins a card
+    number to the next digits still leaves the card redacted. Where a folded match
+    covers only part of such a match, the rest is reported as a fragment, and a
+    mask hides it as a fixed run of 8 characters.
+  - `intl_iban` accepts lowercase IBANs, groups split by `-` or `.`, and one line
+    break between two space-separated groups. A spaced IBAN followed by a short word
+    or number (`... 1332 AND more`, `... 1332 2024`) used to take the extra group,
+    fail the checksum and stay in clear; the match is now cut back to the longest
+    form that passes.
+  - `es_dni` accepts `12345678-Z`, `12.345.678-Z`, `12345678 Z` and `12345678z`.
+    A lowercase letter after a space is not accepted, because Spanish `y`, `a`,
+    `o` and `e` are words. `es_nie` accepts a `-` after the first letter, a `-` or
+    space before the check letter, and an all-lowercase form.
+  - `intl_credit_card` accepts groups split by dots, and one line break in place of
+    one space.
+  - `intl_email` accepts accented Latin letters in the local part and the domain,
+    composed or decomposed, `%40` for `@`, and punycode TLDs such as `xn--p1ai`.
+    0.9.0 turned `núñez@example.com` into `núñ{{EMAIL}}`. Addresses in other
+    scripts, such as Cyrillic or Greek, are still not matched.
+  - Stable tokens and hash digests use the folded value, so the ASCII and
+    Arabic-Indic spellings of one card number share a token and a digest, and the
+    composed and decomposed spellings of one email share a token. Digests of ASCII
+    values are the same as in 0.9.0. The map keeps the first raw spelling.
+  - Custom detectors receive folded candidates in `validate()` and `normalize()`. A
+    pattern that relies on a no-break space or a full-width character still matches
+    through the scan of the original text.
+  - Cost: text with no foldable character pays one regex check, about 1.6% of a
+    scan on 1 KB of non-ASCII text. Text with a no-break space or any other folded
+    character runs both scans, so NBSP-heavy French text cleans at about 40% of
+    0.9.0's throughput on the bench corpus, and CJK text with full-width punctuation
+    at about 44%. The mixed and transcript corpora run at about 87% and 89%, and CJK,
+    Thai, Cyrillic and Arabic text with no folded character at about 69%. These are
+    medians of five alternating runs on a slow, shared virtual machine.
+- `scripts/bench.py` has three more corpora: `--corpus script` (CJK, Korean, Thai,
+  Russian and Arabic lines with ASCII samples), `--corpus script_folded` (the same
+  with full-width punctuation in some lines) and `--corpus french` (French prose
+  with no-break spaces). `scripts/compare_matching.py --base PATH` runs the working
+  tree and another checkout on fixed-seed corpora and fails when a character the
+  other checkout redacts is in clear now. `scripts/gen_fold_table.py` writes the
+  folding table.
+
+### Fixed
+
+- **Unknown detector names and region codes now raise an error.** A typo such as
+  `Scrubber(detectors=["es_dnii"])` or `piigex scrub --detectors es_dnii` used to
+  run with no detector and return the text unredacted. Now every entry of
+  `detectors`, `exclude`, `regions` and `prefer` must be a registered detector name
+  or region code. `Scrubber`, `TranscriptRedactor` and `get_detectors` raise
+  `ValueError` naming each unknown entry, and `piigex scrub`, `scan` and
+  `transcript` print the message and exit with status 2 before reading input or
+  writing any file. `exclude` may still name a known detector that is not
+  active. On the command line, empty entries such as the one in
+  `--detectors es_dni,` are skipped. An entry that is not a string raises
+  `TypeError`, and an unknown `min_feasibility` raises `ValueError` instead of
+  falling back to `medium`.
+- **Regions with only opt-in detectors now raise an error.** `il` and `secrets`
+  have no default-on detector, so `regions=["es", "il"]` used to give the Spanish
+  detectors only. Naming such a region in `regions` or `--regions` now raises
+  `ValueError` that lists its detectors, to be named in `detectors` instead. The
+  transcript redactor adds the secrets detectors itself, so `regions=["secrets"]`
+  works there unless `secrets=False` (`--no-secrets`), which conflicts with it.
+- **A selection that leaves no detector now raises an error.** When `regions` or
+  a non-empty `detectors` is given and nothing is left to run, for example a
+  region whose detectors are all excluded, `Scrubber` and `TranscriptRedactor`
+  raise `ValueError("no detectors selected")` and the CLI exits with status 2. An
+  explicit `detectors=[]` still finds nothing without an error.
+- **Behaviour change.** Code that passed unknown names or codes, an opt-in-only
+  region or a selection with no detector, all silently accepted before, now gets
+  `ValueError`. `detectors` and `exclude` now ignore case like `regions` and
+  `prefer`: on 0.9.0, `--detectors ES_DNI` matched nothing. A single string for
+  `detectors` or `exclude` is now one entry; before, it was tested as a substring,
+  so `detectors="es_dni"` also matched any detector name inside that string.
+  `min_feasibility` ignores case too: `"High"` used to fall back to medium
+  silently and now means high, and an unknown value raises.
+
 ## [0.9.0] - 2026-12-10
 
 ### Added

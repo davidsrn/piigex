@@ -17,13 +17,17 @@ class DniDetector(Detector):
     feasibility = "high"
     default_enabled = True
 
-    pattern = re.compile(r"(?<![A-Za-z0-9])\d{8}[A-Z](?![A-Za-z0-9])", re.ASCII)
+    pattern = re.compile(
+        r"(?<![A-Za-z0-9])(?:\d{8}|(?<!\.)\d{2}\.\d{3}\.\d{3})"
+        r"(?:[ -]?[A-Z]|-?[a-z])(?![A-Za-z0-9])",
+        re.ASCII,
+    )
 
     def validate(self, candidate: str) -> bool:
-        return bool(_stdnum.is_valid(candidate))
+        return bool(_stdnum.is_valid(candidate.replace(".", "")))
 
     def normalize(self, candidate: str) -> str:
-        return str(_stdnum.compact(candidate))
+        return str(_stdnum.compact(candidate.replace(".", "")))
 
 
 register(DniDetector())

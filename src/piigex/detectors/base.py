@@ -15,6 +15,9 @@ class Detector(ABC):
     value_group: ClassVar[str | None] = None
     key_aware: ClassVar[bool] = False
     context: ClassVar[tuple[str, ...]] = ()
+    # With validate=True, a failing candidate is cut back to its longest valid
+    # form that ends right before one of these separators (docs/extending.md).
+    _retreat_seps: ClassVar[str] = ""
 
     @abstractmethod
     def validate(self, candidate: str) -> bool: ...
