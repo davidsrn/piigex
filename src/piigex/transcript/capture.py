@@ -368,7 +368,8 @@ _CLAUSE_TEXT = (
     "soy es estoy pero je et mais ich und aber sono sou mas ik en maar"
 )
 _CLAUSE_WORDS = frozenset(lx.key(w) for w in _CLAUSE_TEXT.split())
-_LABEL_SURNAMES = frozenset({"pro", "con"})
+# Label words that are also surnames ("Bruker" is a German one) do not end a name after a cue.
+_LABEL_SURNAMES = frozenset({"pro", "con", "bruker", "bruger"})
 _NAME_STARTERS = frozenset(k for k in _SENTENCE_STARTERS if k in lx.AMBIGUOUS_NAMES) | {"can"}
 
 
@@ -1518,7 +1519,7 @@ def _speaker_labels(segments: Sequence[Segment], out: list[NameCandidate]) -> No
             parsed = full_name(label, strict=True)
             if parsed is None:
                 continue
-            role = all(lx.key(w) in lx.ROLE_WORDS for w in parsed.words)
+            role = all(lx.is_role_label(w) for w in parsed.words)
             if not role and any(lx.is_label_stop(w) for w in parsed.words):
                 continue
             k = lx.key(" ".join(parsed.tokens))

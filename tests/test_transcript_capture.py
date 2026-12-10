@@ -9,6 +9,7 @@ from _timing import cpu_per_call
 
 from piigex.transcript import capture
 from piigex.transcript.capture import SelfIdentity, iter_contexts, read_tokens
+from piigex.transcript.redactor import TranscriptRedactor
 from piigex.transcript.segments import Segment, Zone
 
 # All names, accounts and hosts below are fictional.
@@ -30,6 +31,10 @@ def names(
     text: str, zone: Zone = "conversation", key_path: tuple[str | int, ...] = ()
 ) -> list[str]:
     return [c.name for c in capture.capture([seg(text, zone, key_path)]).names]
+
+
+def red(text: str) -> str:
+    return TranscriptRedactor().redact_text(text, format="text").text
 
 
 def accounts(text: str) -> list[str]:
@@ -385,6 +390,49 @@ def test_speaker_label_needs_two_lines_and_two_labels() -> None:
 
 def test_speaker_labels_with_roles_count_as_distinct() -> None:
     assert names("User: hi\nMarta: hey\nUser: ok\nMarta: fine") == ["Marta"]
+
+
+_LOCAL_ROLE_LABELS = [
+    ("Użytkownik", "Asystent"),
+    ("Uzytkownik", "Asystentka"),
+    ("Uživatel", "Asistent"),
+    ("Uzivatel", "Asistentka"),
+    ("Användare", "Assistent"),
+    ("Anvandare", "Assistenten"),
+    ("Bruger", "Assistent"),
+    ("Bruker", "Assistent"),
+    ("Käyttäjä", "Avustaja"),
+    ("Kayttaja", "Avustaja"),
+    ("Utilizator", "Asistent"),
+    ("Utilizatorul", "Asistentul"),
+    ("Kullanıcı", "Asistan"),
+    ("Kullanici", "Asistan"),
+    ("Usuario", "Asistente"),
+    ("Benutzer", "Assistent"),
+    ("Utente", "Assistente"),
+    ("Gebruiker", "Assistent"),
+]
+
+
+@pytest.mark.parametrize(("user", "assistant"), _LOCAL_ROLE_LABELS)
+def test_localized_role_labels_register_no_person(user: str, assistant: str) -> None:
+    text = f"{user}: hi\n{assistant}: hello\n{user}: ok\n{assistant}: fine\n**{user}:** more"
+    assert names(text) == []
+    assert red(text) == text
+
+
+@pytest.mark.parametrize(("user", "assistant"), _LOCAL_ROLE_LABELS)
+def test_localized_role_labels_count_as_distinct(user: str, assistant: str) -> None:
+    text = f"{user}: hi\nAnna Kowalska: hey\n{assistant}: ok\nAnna Kowalska: fine\n{user}: bye"
+    assert names(text) == ["Anna Kowalska"]
+    out = red(text)
+    assert "Anna" not in out and "Kowalska" not in out
+    assert out.startswith(f"{user}: hi\n{{{{PERSON_1}}}}: hey\n{assistant}: ok")
+
+
+def test_label_surname_does_not_end_an_intro() -> None:
+    assert names("my name is Anna Bruker") == ["Anna Bruker"]
+    assert names("Jeg heter Ingrid Bruker.") == ["Ingrid Bruker"]
 
 
 @pytest.mark.parametrize(
