@@ -100,6 +100,12 @@ register(ExampleDetector())
   space or a full-width character still matches: when the text holds a foldable
   character the engine also scans the original text and keeps what that scan
   finds outside the folded matches.
+- Retreat is internal, and only `intl_iban` uses it. A detector that sets the
+  private `_retreat_seps` class attribute to a string of separators gets, with
+  `validate=True`, its failing candidate replaced by the longest shorter match that
+  ends between a letter or digit and one of those separators and passes `validate()`.
+  This lets a grouped pattern take an extra group (`... 1332 AND`) without leaving
+  the valid value in clear.
 
 ### Redacting part of a match with `value_group`
 

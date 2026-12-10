@@ -183,7 +183,9 @@ A few detectors also accept more separators, each with the same checksum:
 
 Stable tokens and hash digests use the folded value, so the ASCII and Arabic-Indic
 spellings of one card number, or the composed and decomposed spellings of one email,
-share a token. The map keeps the first raw spelling, which `restore` puts back.
+share a token. The map keeps the first raw spelling it sees. When one text holds
+two spellings of a value, `restore` puts back the first spelling for both, so the
+restored text can differ from the input there.
 
 ### Tokens
 
