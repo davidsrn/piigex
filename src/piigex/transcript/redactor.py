@@ -310,6 +310,14 @@ class _Watch:
             for p in reg.persons
             if len(p.words) >= 2 or not p.common_like(p.name)
         ]
+        # A word from an existing cue or a seed that was folded into a pack-only person keeps
+        # the needle it would have as a person of its own.
+        persons += [
+            _name_needle(w)
+            for p in reg.persons
+            for w, seed, existing in p.merged
+            if (seed or existing) and not lx.is_common_like(w)
+        ]
         accounts = [
             re.escape(lx.fold(v))
             for a in reg.accounts

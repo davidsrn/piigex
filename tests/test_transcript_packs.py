@@ -18,7 +18,7 @@ import pytest
 from piigex.transcript import _packs, capture, formats
 from piigex.transcript import lexicon as lx
 from piigex.transcript.capture import SelfIdentity
-from piigex.transcript.redactor import TranscriptRedactor
+from piigex.transcript.redactor import TranscriptRedactor, _Watch
 from piigex.transcript.registry import TOKEN_RE, Registry
 from piigex.transcript.segments import Segment, Zone
 
@@ -669,7 +669,7 @@ def test_corpus_is_large_enough() -> None:
     assert corpus == _script("gen_cue_corpus").build()
 
 
-def test_corpus_candidates_with_packs_on_and_off(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_corpus_candidates_with_packs_on_and_off() -> None:
     gen = _script("gen_cue_corpus")
     corpus = gen.build()
     on = Counter(gen.names(corpus, packs=True))
@@ -701,6 +701,43 @@ def test_corpus_redaction_with_packs_on_and_off(monkeypatch: pytest.MonkeyPatch)
             folded = lx.key(src)
             assert _pack_cue_in(src) or any(w in folded for w in pack_words), src
     assert changed > 0
+
+
+_WATCH_HEAD = r"(?<![^\W_])(?:"
+_WATCH_TAIL = r")(?![^\W_])"
+
+
+def _needles(text: str) -> set[str]:
+    pattern = _Watch(Registry.build(formats.read_segments(text, "text"))).persons
+    if pattern is None:
+        return set()
+    src = pattern.pattern
+    assert src.startswith(_WATCH_HEAD) and src.endswith(_WATCH_TAIL)
+    return set(re.split(r"(?<!\\)\|", src[len(_WATCH_HEAD) : -len(_WATCH_TAIL)]))
+
+
+def _needles_on_and_off(monkeypatch: pytest.MonkeyPatch, text: str) -> tuple[set[str], set[str]]:
+    on = _needles(text)
+    with monkeypatch.context() as m:
+        m.setattr(capture, "_PACKS", ())
+        off = _needles(text)
+    return on, off
+
+
+def test_audit_keeps_needle_of_word_folded_into_pack_person(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    on, off = _needles_on_and_off(
+        monkeypatch, "Hi Arslan,\nhow are you\n\nBenim adım Deniz Arslan."
+    )
+    assert "Arslan" in off
+    assert off <= on
+
+
+def test_corpus_audit_needles_with_packs_on_and_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    on, off = _needles_on_and_off(monkeypatch, _script("gen_cue_corpus").build())
+    assert off
+    assert off <= on
 
 
 # --- cost ------------------------------------------------------------------------------------
