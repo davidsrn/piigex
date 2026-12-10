@@ -23,7 +23,7 @@ class IdnrDetector(Detector):
         "steuer idnr",
         "steuerid",
         "steueridentifikationsnummer",
-        "identifikationsnummer",
+        "steuerliche identifikationsnummer",
     )
 
     pattern = re.compile(r"(?<!\d)[1-9]\d{10}(?!\d)", re.ASCII)

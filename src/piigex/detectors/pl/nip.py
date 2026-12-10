@@ -18,7 +18,7 @@ class PlNipDetector(Detector):
     region = "pl"
     feasibility = "high"
     default_enabled = True
-    context = ("nip",)
+    context = ("numer nip", "nr nip", "nip nr")
 
     pattern = re.compile(r"(?<!\d)\d{10}(?!\d)", re.ASCII)
 

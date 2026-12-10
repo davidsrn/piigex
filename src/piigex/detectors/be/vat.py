@@ -17,7 +17,15 @@ class VatDetector(Detector):
     region = "be"
     feasibility = "high"
     default_enabled = True
-    context = ("vat", "btw", "tva", "ondernemingsnummer", "numéro d'entreprise")
+    context = (
+        "vat",
+        "btw nummer",
+        "btw nr",
+        "btw id",
+        "tva",
+        "ondernemingsnummer",
+        "numéro d'entreprise",
+    )
 
     pattern = re.compile(
         r"(?<![A-Za-z0-9])"

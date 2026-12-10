@@ -17,7 +17,7 @@ class NifDetector(Detector):
     region = "pt"
     feasibility = "high"
     default_enabled = True
-    context = ("nif", "contribuinte")
+    context = ("nif", "número de contribuinte", "numero de contribuinte")
 
     pattern = re.compile(r"(?<!\d)[1-9]\d{8}(?!\d)", re.ASCII)
 

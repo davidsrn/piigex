@@ -16,7 +16,7 @@ class RtnDetector(Detector):
     region = "us"
     feasibility = "high"
     default_enabled = True
-    context = ("rtn", "aba", "routing")
+    context = ("rtn", "routing", "aba routing", "aba number")
 
     pattern = re.compile(r"(?<!\d)\d{9}(?!\d)", re.ASCII)
 

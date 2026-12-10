@@ -19,7 +19,7 @@ class SkRcDetector(Detector):
     region = "sk"
     feasibility = "high"
     default_enabled = True
-    context = ("rodné číslo", "rodne cislo", "rč")
+    context = ("rodné číslo", "rodne cislo", "rč", "r č")
 
     pattern = re.compile(r"(?<!\d)\d{6}/?[\d]{3,4}(?!\d)", re.ASCII)
 
