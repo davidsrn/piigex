@@ -12,7 +12,7 @@ from typing import Any, Literal, cast
 
 from piigex._valuemap import RestoredText, restore
 from piigex.core import Scrubber
-from piigex.detectors import get_detectors
+from piigex.detectors import as_list, check_active, check_selection, get_detectors
 from piigex.detectors.base import Detector
 from piigex.presets import SECRET_DETECTORS, is_secret_key
 from piigex.tokens import TokenMap
@@ -360,6 +360,14 @@ class TranscriptRedactor:
         secrets: bool = True,
         keep: Sequence[str] = (),
     ) -> None:
+        # Each option is read once (it may be a generator) and checked before use.
+        self.detectors = as_list(detectors, "detectors")
+        self.exclude = as_list(exclude, "exclude")
+        self.regions = as_list(regions, "regions")
+        self.prefer = as_list(prefer, "prefer")
+        check_selection(
+            detectors=self.detectors, regions=self.regions, exclude=self.exclude, prefer=self.prefer
+        )
         if isinstance(names, str):
             names = (names,)
         if isinstance(keep, str):
@@ -368,15 +376,8 @@ class TranscriptRedactor:
         self.keep: tuple[str, ...] = tuple(k for k in (s.strip() for s in keep) if k)
         self.self_identity = self_identity
         self.redact_remotes = redact_remotes
-        self.detectors = list(detectors) if detectors is not None else None
-        self.exclude = list(exclude) if exclude is not None else None
-        if isinstance(regions, str):
-            regions = [regions]
-        if isinstance(prefer, str):
-            prefer = [prefer]
-        self.regions = list(regions) if regions is not None else None
-        self.prefer = list(prefer) if prefer is not None else None
         self.secrets = secrets
+        self._check_active()
 
     # --- public ---------------------------------------------------------------------------
 
@@ -451,6 +452,22 @@ class TranscriptRedactor:
             hits += check.count_utf8(seg.text)
         scrubber.hint = None
         return hits + sum(check.count_utf8(k) for k in keys)
+
+    def _check_active(self) -> None:
+        # The secrets region counts as selected when the secrets detectors are on;
+        # naming it with secrets=False is a contradiction, not a request to add them.
+        problems: tuple[list[str], list[str]] = ([], [])
+        named = [r for r in self.regions or () if r.lower() == "secrets"]
+        if self.detectors is None and named and not self.secrets:
+            problems[0].append(f"regions entry {named[0]!r} conflicts with secrets=False")
+            problems[1].append("--regions secrets conflicts with --no-secrets")
+        check_active(
+            self._detectors(),
+            detectors=self.detectors,
+            regions=self.regions,
+            covered=["secrets"],
+            problems=problems,
+        )
 
     def _detectors(self) -> list[Detector]:
         if self.detectors is not None:
