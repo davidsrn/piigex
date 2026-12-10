@@ -8,14 +8,16 @@ from collections.abc import Callable
 from functools import lru_cache, partial
 from typing import Any, NamedTuple
 
+from piigex._fold import FOLDABLE, View, fold_text
 from piigex._prefilter import CATEGORIES, plan_lanes, searchable, shape, stands_alone
 from piigex.detectors import as_list, check_active, check_selection, get_detectors
 from piigex.detectors.base import Detector
-from piigex.strategies import Hash, Mask, _canonical, _digest_form
+from piigex.strategies import _EXACT, Hash, Mask, _canonical, _digest_form
 from piigex.tokens import TokenMap
 from piigex.types import Match
 
 _SAFE_FLAGS = re.ASCII
+_NO_FIXED: frozenset[tuple[int, int]] = frozenset()
 # Context keywords count only within this many characters before a match, on
 # the same line, and may be at most _MAX_KEYWORD characters long.
 _WINDOW = 48
@@ -182,6 +184,15 @@ def _checked_spans(
         return [(min(s for s, _ in spans), max(e for _, e in spans), True, True)]
 
 
+def _at(value: str) -> str:
+    # An email written with %40 for @ (see EmailDetector.validate).
+    return value if "@" in value else value.replace("%40", "@", 1)
+
+
+def _overlaps(a: Match, b: Match) -> bool:
+    return a.start < b.end and b.start < a.end
+
+
 def _merge_invalid(valid: list[Match], invalid: list[Match]) -> list[Match]:
     # Both lists are sorted by start and valid matches never overlap each other.
     # Keep an invalid match only where it overlaps no valid match and no
@@ -336,16 +347,33 @@ class Scrubber:
             any(d.name in self._gates for d in b.dets) for b in table
         )
         self._gate_everyone: bool = bool(self._gates)
+        # Detectors that cut a failing candidate back to a valid shorter form
+        # (validate=True only), per dispatch entry like the context flags.
+        self._retreat_dispatch: tuple[bool, ...] = tuple(
+            any(d._retreat_seps for d in b.dets) for b in table
+        )
+        self._retreat_everyone: bool = any(d._retreat_seps for d in self._main)
+        self._retreat: bool = validate and self._retreat_everyone
 
     def scan(self, text: str) -> list[Match]:
-        return self._scan(text, None)
+        return self._scan(text)[0]
 
-    def _scan(self, text: str, hint: str | None) -> list[Match]:
-        # hint is the JSON key the text sits under, if any.
-        results = self._scan_main(text, hint)
+    def _scan(
+        self, text: str, hint: str | None = None
+    ) -> tuple[list[Match], frozenset[tuple[int, int]]]:
+        # hint is the JSON key the text sits under, if any. Returns the matches,
+        # and the spans of floor fragments: parts of a match on the original text
+        # that a folded match covers only partly. A mask hides those as a fixed
+        # run. clean() goes through this method, not scan(), so
+        # a subclass that overrides scan() does not change what clean() redacts.
+        # The spans are taken before _merge_grouped, which is safe: that merge
+        # only keeps or drops main matches and never changes their spans, and a
+        # kept match that overlaps a redactable value is masked as a fixed run
+        # by _mask_text anyway.
+        results, fixed = self._scan_main(text, hint)
         if self._grouped:
             results = self._merge_grouped(text, results)
-        return results
+        return results, fixed
 
     def _strong(self, m: Match) -> bool:
         # A match that clean() would redact.
@@ -435,7 +463,79 @@ class Scrubber:
         rank = self._prefer_rank
         return bool(rank) and rank[cand.name] < rank[same[0].name]
 
-    def _scan_main(self, text: str, hint: str | None = None) -> list[Match]:
+    def _scan_main(
+        self, text: str, hint: str | None = None
+    ) -> tuple[list[Match], frozenset[tuple[int, int]]]:
+        # Detectors see the folded view (docs/specs/tolerant-matching.md): text
+        # with no foldable character is scanned as is. Otherwise the folded
+        # matches are mapped back to the original, and the same scan on the
+        # original text without folding (the floor) adds whatever the folded
+        # matches leave in clear, so folding never redacts less.
+        if not self._main:
+            return [], _NO_FIXED
+        if text.isascii() or FOLDABLE.search(text) is None:
+            return self._scan_text(text, self._retreat, hint), _NO_FIXED
+        view = View(text).fold()
+        span = view.span
+        folded: list[Match] = []
+        for m in self._scan_text(view.text, self._retreat, hint):
+            s, e = span(m.start, m.end)
+            folded.append(Match(m.name, m.token, s, e, text[s:e], m.valid))
+        return self._merge_floor(text, folded, self._scan_text(text, self._retreat, hint))
+
+    def _merge_floor(
+        self, text: str, folded: list[Match], floor: list[Match]
+    ) -> tuple[list[Match], frozenset[tuple[int, int]]]:
+        # Both lists are sorted and non-overlapping. A strong floor match is kept
+        # where no strong folded match covers it: whole when none overlaps it,
+        # else as fragments over the uncovered parts. Invalid folded matches
+        # that overlap a kept floor match or fragment are dropped.
+        strong = self._strong
+        cover = [m for m in folded if m.end > m.start and strong(m)]
+        empty = {m.start for m in folded if m.end == m.start and strong(m)}
+        starts = [m.start for m in cover]
+        ends = [m.end for m in cover]
+        kept: list[Match] = []
+        fixed: set[tuple[int, int]] = set()
+        for r in floor:
+            if not strong(r):
+                continue
+            s, e = r.start, r.end
+            if s == e:
+                i = bisect_right(ends, s)
+                if not (i < len(cover) and starts[i] <= s) and s not in empty:
+                    kept.append(r)
+                continue
+            pieces: list[tuple[int, int]] = []
+            pos = s
+            for i in range(bisect_right(ends, s), bisect_left(starts, e)):
+                if starts[i] > pos:
+                    pieces.append((pos, starts[i]))
+                pos = max(pos, ends[i])
+            if pos < e:
+                pieces.append((pos, e))
+            if pieces == [(s, e)]:
+                kept.append(r)
+                continue
+            for a, b in pieces:
+                kept.append(Match(r.name, r.token, a, b, text[a:b], r.valid))
+                fixed.add((a, b))
+        if not kept:
+            return folded, _NO_FIXED
+        # kept is sorted and non-overlapping, so its ends are sorted too and the
+        # first one past m.start is the only one that can overlap m first.
+        k_ends = [m.end for m in kept]
+        out = list(kept)
+        for m in folded:
+            if not strong(m):
+                i = bisect_right(k_ends, m.start)
+                if i < len(kept) and _overlaps(m, kept[i]):
+                    continue
+            out.append(m)
+        out.sort(key=lambda m: (m.start, m.end))
+        return out, frozenset(fixed)
+
+    def _scan_text(self, text: str, retreat: bool, hint: str | None = None) -> list[Match]:
         # Equivalent to: at each position where some detector pattern matches,
         # earliest first, skip it when a digit follows "<digit>.", match every
         # detector there, drop the candidates whose needs_context finds no keyword
@@ -462,6 +562,7 @@ class Scrubber:
         dispatch = self._dispatch
         ctx_dispatch = self._ctx_dispatch
         gate_dispatch = self._gate_dispatch
+        retreat_dispatch = self._retreat_dispatch
         validate = self._validate
         rank = self._prefer_rank
         order = (lambda c: (-c[1], rank[c[0].name])) if rank else (lambda c: -c[1])
@@ -492,10 +593,12 @@ class Scrubber:
                 bucket = dispatch[slot]
                 has_ctx = ctx_dispatch[slot]
                 gated = gate_dispatch[slot]
+                may_retreat = retreat and retreat_dispatch[slot]
             else:
                 bucket = self._everyone
                 has_ctx = self._ctx_everyone
                 gated = self._gate_everyone
+                may_retreat = retreat and self._retreat_everyone
             cands = bucket.candidates(text, start)
             if gated and cands:
                 cands = self._ungated(text, start, cands, hint)
@@ -505,6 +608,14 @@ class Scrubber:
                 # could with the single combined regex before.
                 pos = start + 1
                 continue
+            if may_retreat:
+                # A failing candidate is replaced by its longest valid shorter
+                # form; the sort below then ranks it by its new end.
+                for ci, (det, end) in enumerate(cands):
+                    if det._retreat_seps:
+                        k = _retreat(det, text, start, end, memo)
+                        if k != end:
+                            cands[ci] = (det, k)
             tied = len(cands) > 1
             if tied:
                 cands.sort(key=order)
@@ -664,11 +775,11 @@ class Scrubber:
         return None
 
     def _clean_text(self, text: str, tm: TokenMap | None, hint: str | None = None) -> str:
-        matches = self._scan(text, hint)
+        matches, fixed = self._scan(text, hint)
         if self._validate:
             matches = [m for m in matches if m.valid]
         if self._kind == _MASK:
-            return self._mask_text(text, matches)
+            return self._mask_text(text, matches, fixed)
 
         parts: list[str] = []
         pos = 0
@@ -679,7 +790,9 @@ class Scrubber:
         parts.append(text[pos:])
         return "".join(parts)
 
-    def _mask_text(self, text: str, matches: list[Match]) -> str:
+    def _mask_text(
+        self, text: str, matches: list[Match], fixed_spans: frozenset[tuple[int, int]]
+    ) -> str:
         mask = self._mask
         assert mask is not None
         fixed = self._fixed_mask
@@ -699,7 +812,11 @@ class Scrubber:
         for m in matches:
             parts.append(text[pos : m.start])
             i = bisect_left(starts, m.end) - 1
-            if m.name in fixed or (i >= 0 and reach[i] > m.start):
+            if (
+                m.name in fixed
+                or (i >= 0 and reach[i] > m.start)
+                or (m.start, m.end) in fixed_spans
+            ):
                 parts.append(mask._fixed())
             else:
                 parts.append(mask._apply(m.value))
@@ -720,9 +837,11 @@ class Scrubber:
         return token
 
     def _normalized(self, m: Match) -> str:
+        # Folded spellings of one value (Arabic-Indic and ASCII digits, NBSP and
+        # space) share a token; the map still keeps the first raw value.
         det = self._det_by_name[m.name]
         try:
-            return det.normalize(m.value)
+            return det.normalize(fold_text(m.value))
         except Exception:
             return m.value
 
@@ -735,10 +854,16 @@ class Scrubber:
             h = self._hash
             assert h is not None
             form = self._digest_forms[m.name]
-            digest = h._digest(m.value, form)
+            # Folded spellings share a digest; ASCII values hash as before.
+            value = m.value
+            if form != _EXACT:
+                value = fold_text(value)
+                if m.name == "intl_email":
+                    value = _at(value)
+            digest = h._digest(value, form)
             token = self._token_format.replace("{name}", f"{m.token}_{digest}")
             if tm is not None:
-                tm._record(token, m.name, _canonical(m.value, form), m.value)
+                tm._record(token, m.name, _canonical(value, form), m.value)
             return token
         fn = self._fn
         assert fn is not None
@@ -812,7 +937,7 @@ class Scrubber:
         self, obj: Any, path: str, results: list[Match], hint: str | None = None
     ) -> None:
         if isinstance(obj, str):
-            for m in self._scan(obj, hint):
+            for m in self._scan(obj, hint)[0]:
                 results.append(dataclasses.replace(m, path=path))
             return
         if isinstance(obj, dict):
@@ -993,6 +1118,36 @@ def _next_trigger(lane: _Lane, text: str, pos: int, none: int) -> int:
         pos = 1
     m = lane.pattern.search(text, pos + k)
     return m.start() - k if m is not None else none
+
+
+def _retreat(
+    det: Detector, text: str, start: int, end: int, memo: dict[tuple[str, str], bool]
+) -> int:
+    # The end of the longest valid form of the candidate text[start:end]: the
+    # candidate itself when it validates, else the longest shorter match that
+    # ends between a letter or digit and one of the detector's separators.
+    value = text[start:end]
+    key = (det.name, value)
+    ok = memo.get(key)
+    if ok is None:
+        ok = memo[key] = _checked(det.validate, value)
+    if ok:
+        return end
+    seps = det._retreat_seps
+    pattern = det.pattern
+    for k in range(end - 1, start, -1):
+        if text[k] not in seps or not text[k - 1].isalnum():
+            continue
+        if pattern.fullmatch(text, start, k) is None:
+            continue
+        value = text[start:k]
+        key = (det.name, value)
+        ok = memo.get(key)
+        if ok is None:
+            ok = memo[key] = _checked(det.validate, value)
+        if ok:
+            return k
+    return end
 
 
 _default: Scrubber | None = None

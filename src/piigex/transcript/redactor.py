@@ -198,18 +198,21 @@ class _ReservingTokenMap(TokenMap):
             self._counters[detector_name] = upto
 
 
+_Scanned = tuple[list[Match], frozenset[tuple[int, int]]]
+
+
 class _MemoScrubber(Scrubber):
     # scan() is a pure function of the text and the JSON key it sits under (hint,
     # set per segment). Transcripts repeat strings (cwd, session ids, versions)
     # and the audit re-scans unchanged values, so cache.
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        self._memo: dict[tuple[str, str | None], list[Match]] = {}
+        self._memo: dict[tuple[str, str | None], _Scanned] = {}
         self._memo_chars = 0
         self.hint: str | None = None
 
     def scan(self, text: str) -> list[Match]:
-        return self._scan(text, self.hint)
+        return self._scan(text, self.hint)[0]
 
     def _clean_text(self, text: str, tm: TokenMap | None, hint: str | None = None) -> str:
         # clean() and clean_json() take their hint from the argument, not from
@@ -217,7 +220,7 @@ class _MemoScrubber(Scrubber):
         assert self.hint is None, "clean() would drop the segment's key hint"
         return super()._clean_text(text, tm, hint)
 
-    def _scan(self, text: str, hint: str | None) -> list[Match]:
+    def _scan(self, text: str, hint: str | None = None) -> _Scanned:
         key = (text, hint)
         hit = self._memo.get(key)
         if hit is not None:

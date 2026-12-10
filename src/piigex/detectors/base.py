@@ -19,6 +19,9 @@ class Detector(ABC):
     # A candidate whose value fullmatches needs_context counts only when one of
     # the context keywords sits before it on the line, or names its JSON key.
     needs_context: ClassVar[re.Pattern[str] | None] = None
+    # With validate=True, a failing candidate is cut back to its longest valid
+    # form that ends right before one of these separators (docs/extending.md).
+    _retreat_seps: ClassVar[str] = ""
 
     @abstractmethod
     def validate(self, candidate: str) -> bool: ...

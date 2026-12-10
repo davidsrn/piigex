@@ -19,6 +19,7 @@ from piigex._prefilter import anchors, shape, signature
 from piigex.detectors import get_registry
 
 PALETTE = "abkxyzABKXYZ0129_-.$@'\" \n\t" + "\u00e9\u00d1\u0130\u0131\u017f\u212a\u0663\uff11\u00a0"
+PALETTE += "\u200b\u200e\u202f"
 
 TRICKY = [
     r"(?i:k)\d",

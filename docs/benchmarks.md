@@ -46,6 +46,16 @@ text, and every value in them is fictional.
   lines, and lines of generated identifiers. These include IBANs that pass and
   fail the checksum, card numbers, Spanish DNIs, SSN-shaped numbers, IPv4 and
   IPv6 addresses, digit runs, phone numbers, dates, amounts and hex strings.
+- `--corpus script` holds short lines in Japanese, Chinese, Korean, Thai, Russian
+  and Arabic, some with a sample from the mixed list glued to the text. It holds no
+  character the engine folds. `--corpus script_folded` is the same text with
+  full-width punctuation, an ideographic space, or Thai or Arabic-Indic digits in a
+  fifth of the lines, so the engine runs both scans on it, as on the French corpus.
+- `--corpus french` is French prose with a no-break space before `:`, `;`, `?` and
+  `!` and inside guillemets, narrow no-break spaces in amounts, and IBANs and card
+  numbers whose groups are split by no-break spaces. Almost every line holds a
+  character that folds, so the engine runs both the folded scan and the scan of the
+  original text on it.
 
 ## Results
 

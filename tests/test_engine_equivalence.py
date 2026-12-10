@@ -30,9 +30,11 @@ TESTS = Path(__file__).parent
 SEPARATORS = [" ", " ", " ", "\n", "\t", ", ", "-", ".", "/", ":", "=", '"', "'", "(", ")"]
 SEPARATORS += ["@", "+", "_", "\r\n", "\\n", "; ", " - ", "  ", "#", "|", " "]
 # Accented letters, a non-ASCII digit, superscript, CJK, Kelvin sign, dotted I,
-# long s, emoji, no-break space, fullwidth digit and a Spanish N with tilde.
+# long s, emoji, no-break space, fullwidth digit and a Spanish N with tilde, and the
+# zero-width space, direction mark, narrow no-break space and soft hyphen that fold.
 UNICODE = ["é", "Ñ", "ß", "٣", "²", "東", "K", "İ"]
 UNICODE += ["ſ", "\U0001f600", " ", "１", "ñ"]
+UNICODE += ["\u200b", "\u200e", "\u202f", "\u00ad", "\uff14\uff11"]
 PROSE = ["the", "account", "was", "opened", "by", "Ana", "on", "Monday", "and", "closed"]
 PROSE += ["later", "with", "no", "reason", "given"]
 # Context keywords in any case, so values tied on a span sometimes follow one.
@@ -99,7 +101,7 @@ def _mutate(rng: random.Random, s: str) -> str:
         return re.sub(r"[ .\-/]", "", s)
     if kind == 4 and len(s) > 3:
         i = rng.randrange(1, len(s) - 1)
-        return s[:i] + rng.choice([" ", "-", ".", "/"]) + s[i:]
+        return s[:i] + rng.choice([" ", "-", ".", "/", "\u00a0", "\u200b", "\n"]) + s[i:]
     if kind == 5:
         return rng.choice("0123456789Ab") + s
     if kind == 6:
@@ -238,6 +240,7 @@ def _check(make: Callable[[], Scrubber], texts: list[str], *, oracle: bool = Fal
     twin = make()
     engine = _OracleEngine(twin) if oracle else ReferenceEngine(twin)
     twin.scan = engine.scan  # type: ignore[method-assign]
+    twin._scan = engine.scan_marked  # type: ignore[method-assign]
     for text in texts:
         assert s.scan(text) == twin.scan(text), f"scan differs on {text!r}"
     for text in texts[:CLEAN_TEXTS]:
