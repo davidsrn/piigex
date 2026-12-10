@@ -183,10 +183,10 @@ never register as people.
   Dag, Mark) counts when a surname that is not a common word follows it: "Mr Ali Demir"
   registers "Ali Demir", and a later "Demir" is redacted while "Ali" alone stays, because
   "ali" is also Portuguese for "there". Other common words do not start a name there, so
-  "Hello Docker Desktop!" registers nothing. For a
-  person found only through the cues of the eight added languages, a word that is common
-  in that language counts the same way: after "Jag heter Liv Lindqvist", "Liv" alone is
-  left in place, because "liv" is also the Swedish word for "life".
+  "Hello Docker Desktop!" registers nothing. For a person found only through the cues of
+  the eight added languages, a word that is common in that language counts the same way:
+  after "Jag heter Liv Lindqvist", "Liv" alone is left in place, because "liv" is also the
+  Swedish word for "life".
 - JSON keys. They are schema, not content. The audit warns when a known name or a
   valid identifier appears in a key.
 - Opaque values: UUIDs, timestamps, long base64 blobs such as thinking signatures and
