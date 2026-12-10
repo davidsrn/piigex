@@ -215,16 +215,18 @@ s.clean("DNI 12345678Z")  # -> "DNI {{ES_DNI_3fa9c0d1e2b4}}" (digest depends on 
 ```
 
 The digest is the first `length` hex characters of HMAC-SHA256 over a canonical form
-of the matched text, rendered through `token_format`. The canonical form depends on the
-text alone, never on the detector: the text is NFKC-normalised and casefolded, and only
-its letters and digits are kept. When nothing is left, the casefolded text is used. The
-result is encoded as UTF-8. Case and separator variants of one value share a digest
-(`12.345.678-Z` and `12345678z`, or a spaced and a compact IBAN). The digest stays the
-same when a value gets another label (through `prefer`, a context keyword or a new
-detector); only the prefix changes. As a result, two tokens with different labels and
-the same digest hold the same letters and digits. A detector's `normalize()` plays no
-part, so changing it does not change pseudonyms. Pseudonyms are stable for the same key,
-value and piigex version.
+of the matched text, encoded as UTF-8 and rendered through `token_format`. For
+structured identifiers the text is NFKC-normalised and casefolded and only its letters
+and digits are kept, so separator and case variants share a pseudonym (`12.345.678-Z`
+and `12345678z`, or a spaced and a compact IBAN). Emails and IP addresses are
+normalised and casefolded but keep their separators, so `ab@cd.example.com` and
+`abc@d.example.com` stay apart, and secrets are hashed exactly as written, since they
+are case-sensitive. The form depends on the kind of detector, and detectors that can
+match the same value use the same form, so the digest stays the same when a value gets
+another label (through `prefer`, a context keyword or a new detector); only the prefix
+changes. As a result, two tokens with different labels and the same digest hold the
+same value. A detector's `normalize()` plays no part, so changing it does not change
+pseudonyms. Pseudonyms are stable for the same key, value and piigex version.
 
 `key` must be `bytes` (a `str` or `bytearray` raises `TypeError`) of at least 16 bytes,
 and `length` must be 12 to 64. `repr(Hash(...))` leaves the key out, no error message

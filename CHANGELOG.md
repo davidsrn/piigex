@@ -411,13 +411,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     keyed JSON secrets and any match that overlaps a credential value always become 8
     mask characters, so their tail and length stay hidden. The tail of other values is
     real data, so a mask is not anonymisation.
-  - A hash renders `{{ES_DNI_<digest>}}`, where the digest is HMAC-SHA256, under a key
-    of at least 16 bytes, of the matched text after NFKC normalisation and casefolding
-    with only letters and digits kept, cut to 12 to 64 hex characters. The detector
-    plays no part, so a value keeps its digest when it changes label, and case and
-    separator variants share one. The key is not shown in `repr()`, in error messages
-    or in maps, but a pickled `Hash` holds it. Anyone with the key can recover values
-    by trying candidates.
+  - A hash renders `{{ES_DNI_<digest>}}`, where the digest is HMAC-SHA256 of the
+    matched text under a key of at least 16 bytes, cut to 12 to 64 hex characters, and
+    a value keeps its digest when it changes label. Separator and case variants share a
+    pseudonym for structured IDs; emails and IPs keep their separators, and secrets are
+    hashed exactly. The key is not shown in `repr()`, in error messages or in maps, but
+    a pickled `Hash` holds it. Anyone with the key can recover values by trying
+    candidates.
 - **Reversible `clean`.** `TokenMap` now records each token it hands out with the
   detector and the first raw value, and `TokenMap.to_map()` returns the map format of
   the transcript redactor. `restore` reads it, so `restore(clean(text), tm.to_map())`
