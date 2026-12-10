@@ -9,7 +9,7 @@ from types import ModuleType
 import pytest
 from _timing import cpu_per_call
 
-from piigex import Scrubber, clean, clean_json, scan, scan_json
+from piigex import Match, Scrubber, clean, clean_json, scan, scan_json
 from piigex.detectors import get_registry
 from piigex.transcript.redactor import TranscriptRedactor
 
@@ -80,24 +80,24 @@ def test_r2_bic_word_set_unchanged(word: str) -> None:
     assert all(m.name != "intl_bic" for m in scan(word))
 
 
-@pytest.mark.parametrize(
-    "text", [f"class{NBSP}DATABASE:", "DEUTDEDB", '["DEUTDEDB"]', "DEUTDEDB (BIC)"]
-)
+R2_UNCHANGED = [f"class{NBSP}DATABASE:", "DEUTDEDB", '["DEUTDEDB"]', "DEUTDEDB (BIC)"]
+
+R2_REDACTED = [
+    ("BIC: DEUTDEDB", "BIC: {{BIC}}"),
+    ("BIC/SWIFT: DEUTDEDB", "BIC/SWIFT: {{BIC}}"),
+    ("IBAN DE89370400440532013000 BIC DEUTDEDDXXX", "IBAN {{IBAN}} BIC {{BIC}}"),
+    ("CITIUS33", "{{BIC}}"),
+    ("swift code DEUTDEDB", "swift code {{BIC}}"),
+    ("bank: DEUTDEDB", "bank: {{BIC}}"),
+]
+
+
+@pytest.mark.parametrize("text", R2_UNCHANGED)
 def test_r2_unchanged(text: str) -> None:
     assert clean(text) == text
 
 
-@pytest.mark.parametrize(
-    "text,expected",
-    [
-        ("BIC: DEUTDEDB", "BIC: {{BIC}}"),
-        ("BIC/SWIFT: DEUTDEDB", "BIC/SWIFT: {{BIC}}"),
-        ("IBAN DE89370400440532013000 BIC DEUTDEDDXXX", "IBAN {{IBAN}} BIC {{BIC}}"),
-        ("CITIUS33", "{{BIC}}"),
-        ("swift code DEUTDEDB", "swift code {{BIC}}"),
-        ("bank: DEUTDEDB", "bank: {{BIC}}"),
-    ],
-)
+@pytest.mark.parametrize("text,expected", R2_REDACTED)
 def test_r2_redacted(text: str, expected: str) -> None:
     assert clean(text) == expected
 
@@ -218,12 +218,15 @@ def test_r3_unchanged(text: str) -> None:
     assert clean(text) == text
 
 
-@pytest.mark.parametrize("text", R3_IPV4_REDACTED)
-def test_r3_ipv4_redacted(text: str) -> None:
-    out = clean(text)
+def _ipv4_redacted(text: str) -> str:
     addr = re.search(r"\d+\.\d+\.\d+\.\d+", text)
     assert addr is not None
-    assert out == text.replace(addr.group(0), "{{IPV4}}")
+    return text.replace(addr.group(0), "{{IPV4}}")
+
+
+@pytest.mark.parametrize("text", R3_IPV4_REDACTED)
+def test_r3_ipv4_redacted(text: str) -> None:
+    assert clean(text) == _ipv4_redacted(text)
 
 
 def test_r3_mac_redacted() -> None:
@@ -367,6 +370,55 @@ def test_r4_cost_is_linear(secrets: Scrubber, text: str, control: str) -> None:
     spent = min(cpu_per_call(secrets.scan, text) for _ in range(3))
     base = min(cpu_per_call(secrets.scan, control) for _ in range(3))
     assert spent < 2.5 * base, f"{spent:.3f}s against {base:.3f}s"
+
+
+# Floor scan (M6.3) ----------------------------------------------------------
+
+CLEAN_ROWS = (
+    R1_ROWS
+    + [(w, w) for w in BIC_WORDS]
+    + [(f"class {w}:", f"class {w}:") for w in BIC_WORDS]
+    + [(t, t) for t in R2_UNCHANGED]
+    + R2_REDACTED
+    + [(t, t) for t in R3_UNCHANGED]
+    + [(t, _ipv4_redacted(t)) for t in R3_IPV4_REDACTED]
+    + [("00:11:22:33:44:55", "{{MAC}}"), ("00:00:00:00:00:01", "{{MAC}}")]
+)
+
+
+@pytest.mark.parametrize("text,expected", CLEAN_ROWS)
+def test_floor_scan_nbsp_prefix(monkeypatch: pytest.MonkeyPatch, text: str, expected: str) -> None:
+    # A leading NBSP sends the line through the folded scan and the floor scan,
+    # and the floor scan sees the original text.
+    seen: list[str] = []
+    real = Scrubber._scan_text
+
+    def spy(self: Scrubber, t: str, retreat: bool, hint: str | None = None) -> list[Match]:
+        seen.append(t)
+        return real(self, t, retreat, hint)
+
+    monkeypatch.setattr(Scrubber, "_scan_text", spy)
+    assert clean(NBSP + text) == NBSP + expected
+    assert NBSP + text in seen
+
+
+@pytest.mark.parametrize("text,expected", ALL_R4)
+def test_floor_scan_nbsp_prefix_secrets(secrets: Scrubber, text: str, expected: str) -> None:
+    assert secrets.clean(NBSP + text) == NBSP + expected
+
+
+@pytest.mark.parametrize("text", [f"lat{NBSP}-3.7037902", f"class{NBSP}DATABASE:"])
+def test_floor_scan_alone_applies_r1_and_r2(text: str) -> None:
+    s = Scrubber()
+    assert [m for m in s._scan_text(text, s._retreat) if m.valid] == []
+
+
+def test_floor_scan_gets_key_hint() -> None:
+    s = Scrubber(detectors=["intl_bic"])
+    assert [m.name for m in s._scan_text(f"x{NBSP}DEUTDEDB", True, "bic")] == ["intl_bic"]
+    assert s._scan_text(f"x{NBSP}DEUTDEDB", True, None) == []
+    assert clean_json({"bic": f"{NBSP}DEUTDEDB"}) == {"bic": f"{NBSP}{{{{BIC}}}}"}
+    assert clean_json({"id": f"{NBSP}DEUTDEDB"}) == {"id": f"{NBSP}DEUTDEDB"}
 
 
 def test_url_credentials_keep_password_placeholder() -> None:
