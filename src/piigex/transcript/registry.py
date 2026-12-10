@@ -350,6 +350,9 @@ class Registry:
             groups.setdefault(_norm(c.name), []).append(c)
         multi = [(k, g) for k, g in groups.items() if len(g[0].words) >= 2]
         single = [(k, g) for k, g in groups.items() if len(g[0].words) < 2]
+        # Persons found only through identity anchors. A one-word name an existing cue gave
+        # that folds into one of them keeps the alias it would get as a person of its own.
+        identity_only: set[int] = set()
         # A kept name holding no seed gives no person. One word is dropped only where it
         # would be a person of its own, so a longer person never loses a variant.
         for key, group in multi:
@@ -357,8 +360,12 @@ class Registry:
                 self.kept += 1
                 continue
             # A group with any existing-cue candidate is built from those candidates only, so
-            # it is the same person it is without the packs.
-            basis = [c for c in group if not c.packs] or group
+            # it is the same person it is without the packs. Identity anchors only add to a
+            # group that other cues found: the person keeps their packs and marks.
+            core = [c for c in group if c.rule not in capture.IDENTITY_RULES] or group
+            if core is group and all(c.rule in capture.IDENTITY_RULES for c in group):
+                identity_only.add(len(self.persons))
+            basis = [c for c in core if not c.packs] or core
             best = min(basis, key=lambda c: (_STRENGTH_RANK[c.strength], c.order))
             seed = any(c.strength == "seed" for c in basis)
             cap_common = any(c.cap_common for c in basis)
@@ -370,7 +377,7 @@ class Registry:
                     best.words,
                     seed,
                     cap_common=cap_common,
-                    packs=_group_packs(group),
+                    packs=_group_packs(core),
                     uncut=_group_uncut(group),
                     twins=_group_twins(group),
                 )
@@ -385,6 +392,9 @@ class Registry:
                 and len(p.words) >= 2
                 and word in (lx.key(p.words[0]), lx.key(p.words[-1]))
             ]
+            for p in matches:
+                if p.index in identity_only and any(not c.packs for c in group):
+                    p.merged += ((group[0].words[0], seed, True),)
             if len(matches) == 1:
                 matches[0].seed = matches[0].seed or seed
                 matches[0].uncut += _group_uncut(group)

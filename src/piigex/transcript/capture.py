@@ -937,7 +937,7 @@ _ROBOT_LOCALS = ("noreply", "no-reply", "donotreply", "mailer-daemon", "postmast
 _POSTNOMINAL = re.compile(r",[ \t]{0,3}(?:(?i:jr|sr|phd|md|mba|esq)\.?|III|II)[ \t]{0,3}\Z")
 _DOT_LETTER = re.compile(r"\.(?=[^\W\d_])")
 MAIL_HEADER = re.compile(
-    r"^[ \t]{0,8}(?i:from|to|cc|bcc|reply-to):[ \t]{0,8}(?P<v>[^\n]{1,2000})", re.MULTILINE
+    r"^[ \t]{0,24}(?i:from|to|cc|bcc|reply-to):[ \t]{0,8}(?P<v>[^\n]{1,2000})", re.MULTILINE
 )
 _MAIL_SPLIT = re.compile(r";|(?<=>)[ \t]{0,8},")
 SHORTLOG_LINE = re.compile(r"^[ \t]{0,12}(?P<n>\d{1,9})\t(?P<v>[^\t\r\n]{1,120})\r?$", re.MULTILINE)
@@ -950,6 +950,21 @@ BLAME = re.compile(
 )
 PORCELAIN = re.compile(
     r"^(?P<k>author|committer) (?P<v>[^\n]{1,120}?)\r?\n(?P=k)-mail <", re.MULTILINE
+)
+# Rules of the identity anchors. The registry builds a person from other cues first.
+IDENTITY_RULES = frozenset(
+    {
+        "identity",
+        "mail_list",
+        "shortlog",
+        "blame",
+        "header_key",
+        "csv",
+        "intro_from",
+        "json_pair",
+        "json_name",
+        "json_list",
+    }
 )
 _HEADER_WORDS = (
     "author",
@@ -965,7 +980,7 @@ _HEADER_WORDS = (
 )
 _LIST_WORDS = ("contributors", "members", "attendees")
 HEADER_KEY = re.compile(
-    r"^(?P<i>[ \t]{0,12})(?:[-*+][ \t]{1,4})?(?:\*\*)?(?P<q>[\"']?)(?P<k>(?i:(?:"
+    r"^(?P<i>[ \t]{0,24})(?P<d>[-*+][ \t]{1,4})?(?:\*\*)?(?P<q>[\"']?)(?P<k>(?i:(?:"
     + "|".join(_HEADER_WORDS)
     + r")s?|"
     + "|".join(_LIST_WORDS)
@@ -983,6 +998,7 @@ TEXT_PAIR = re.compile(
     r"|(?P<o>[{\[]))"
 )
 _BRACKET = re.compile(r"[{}\[\]]")
+_READ_PREFIX = re.compile(r"^[ \t]{0,8}\d{1,9}→", re.MULTILINE)
 _QUOTED = re.compile(r"\"([^\"\\\n]{1,300})\"|\\\"([^\"\\\n]{1,300})\\\"|'([^'\\\n]{1,300})'")
 
 
@@ -1015,6 +1031,7 @@ PATTERNS: tuple[re.Pattern[str], ...] = (
     PACK_HONORIFIC,
     PACK_SALUTATION,
     _TR_SUFFIX,
+    _READ_PREFIX,
     INTRO_FROM,
     _ANGLE_EMAIL,
     _POSTNOMINAL,
@@ -1892,6 +1909,8 @@ def identity_name(
     order: Order = (2, 0, 0),
     rule: str = "identity",
 ) -> NameCandidate | None:
+    if len(stretch) > 240:
+        return None
     shape = _identity_shape(stretch, reorder, strict)
     if shape is None:
         return None
@@ -1904,7 +1923,8 @@ def identity_name(
 
 
 # Tokens, words and, when initials were dropped or the name was turned around, the stretch as
-# written. Shortlog, CSV and JSON repeat the same values, so the results are cached.
+# written. Shortlog, CSV and JSON repeat the same values, so the results are cached for one
+# capture() call.
 @lru_cache(maxsize=4096)
 def _identity_shape(
     stretch: str, reorder: bool, strict: bool
@@ -1996,7 +2016,24 @@ def _angle_names(seg: Segment, out: list[NameCandidate], git: frozenset[Order]) 
             if c is not None:
                 out.append(c)
                 break
+            if not _droppable(words[0]):
+                break
             words = words[1:]
+
+
+# Words that may come before a name on an identity line ("Please email Ana Ruiz <...>").
+# A capitalized word that is no sentence starter or contact verb belongs to the display name
+# ("New York Times", "Data Protection Officer"), so nothing is dropped after it.
+_CONTACT_VERBS = _keys(["contact", "email", "e-mail", "mail", "write", "ask", "ping", "cc", "via"])
+
+
+def _droppable(word: str) -> bool:
+    k = lx.key(word)
+    if k in _CONTACT_VERBS:
+        return True
+    if lx.is_org_word(word) or lx.is_placeholder(word):
+        return False
+    return not word[:1].isupper() or k in _SENTENCE_STARTERS
 
 
 def _mail_names(seg: Segment, out: list[NameCandidate]) -> None:
@@ -2080,22 +2117,26 @@ def _list_item(fields: dict[str, str], scalar: str | None, order: Order) -> Name
     return identity_name(f"{_scalar(given)} {_scalar(family)}", order=order, rule="json_pair")
 
 
-# A key with an empty value reads the YAML list items indented deeper below it: "- Name",
-# "- Name <email>", "- name: Name" or a CITATION.cff "given-names"/"family-names" pair.
+# A key with an empty value reads the YAML list items below it, at the key's column or deeper:
+# "- Name", "- Name <email>", "- name: Name" or a CITATION.cff "given-names"/"family-names"
+# pair. The list ends at the first line that is neither a "- " item at that column nor
+# deeper. Two keys at one column never read the same line, and a key's column is at most 30,
+# so every line is read a bounded number of times.
 def _yaml_list(
-    seg: Segment, lines: Sequence[tuple[int, str]], at: int, out: list[NameCandidate]
+    seg: Segment, lines: Sequence[tuple[int, str]], at: int, col: int, out: list[NameCandidate]
 ) -> None:
-    base = _indent(lines[at][1])
     items: list[tuple[int, dict[str, str], str | None]] = []
     item_indent = -1
-    for off, line in lines[at + 1 : at + 201]:
+    for i in range(at + 1, len(lines)):
+        off, line = lines[i]
         if not line.strip():
             continue
         ind = _indent(line)
-        if ind <= base:
-            break
         body = line.strip()
-        if body.startswith("- ") or body == "-":
+        dash = body.startswith("- ") or body == "-"
+        if ind < col or (ind == col and not dash):
+            break
+        if dash and (not items or ind <= item_indent):
             item_indent = ind
             items.append((off, {}, None))
             body = body[2:].strip()
@@ -2125,7 +2166,8 @@ def _header_names(seg: Segment, out: list[NameCandidate]) -> None:
         if not lines:
             lines = list(_lines(text))
             starts = [off for off, _ in lines]
-        _yaml_list(seg, lines, bisect.bisect_right(starts, m.start()) - 1, out)
+        col = len(m.group("i")) + len(m.group("d") or "")
+        _yaml_list(seg, lines, bisect.bisect_right(starts, m.start()) - 1, col, out)
 
 
 _CSV_EMAIL_HEADS = frozenset({"email", "e-mail", "mail", "email address"})
@@ -2353,44 +2395,62 @@ def _text_json(seg: Segment, out: list[NameCandidate]) -> None:
 
 def _text_object(seg: Segment, st: _Stretch, out: list[NameCandidate]) -> None:
     parent = st.parent if st.opener == "{" else None
-    email = any(k in _EMAIL_KEYS and _is_email(v.strip()) for _s, _e, k, v in st.pairs)
     for n, (start, _end, key, value) in enumerate(st.pairs):
         order = _order(seg, start)
-        named = (
-            key in _TEXT_NAME_KEYS
-            or (key in _DISPLAY_KEYS and email)
-            or (key == "name" and (email or parent in _TEXT_PARENTS))
-        )
+        named = key in _TEXT_NAME_KEYS or (key == "name" and parent in _TEXT_PARENTS)
+        if not named and (key in _DISPLAY_KEYS or key == "name"):
+            named = _near(st.pairs, n, _email_pair) is not None
         if named:
             _add_identity(out, identity_name(value, order=order, rule="json_name"))
         elif key in _HEADER_KEYS or key in _HEADER_PLURALS:
             _split_names(value, order, "header_key", out)
         if key not in _FIRST_KEYS:
             continue
-        last = _near_last(st.pairs, n)
+        last = _near(st.pairs, n, _last_pair)
         if last is not None:
-            _json_pair(value, last, order, out)
+            _json_pair(value, last[3], order, out)
 
 
-# The value of the nearest last-name pair at most 300 characters after or before pair n.
-def _near_last(pairs: Sequence[tuple[int, int, str, str]], n: int) -> str | None:
+_Pair = tuple[int, int, str, str]
+
+
+def _email_pair(pair: _Pair) -> bool:
+    return pair[2] in _EMAIL_KEYS and _is_email(pair[3].strip())
+
+
+def _last_pair(pair: _Pair) -> bool:
+    return pair[2] in _LAST_KEYS
+
+
+# The nearest pair after or before pair n, at most 300 characters away, that pred accepts.
+def _near(pairs: Sequence[_Pair], n: int, pred: Callable[[_Pair], bool]) -> _Pair | None:
     start, end = pairs[n][0], pairs[n][1]
     k = n + 1
     while k < len(pairs) and pairs[k][0] - end <= 300:
-        if pairs[k][2] in _LAST_KEYS:
-            return pairs[k][3]
+        if pred(pairs[k]):
+            return pairs[k]
         k += 1
     k = n - 1
     while k >= 0 and start - pairs[k][1] <= 300:
-        if pairs[k][2] in _LAST_KEYS:
-            return pairs[k][3]
+        if pred(pairs[k]):
+            return pairs[k]
         k -= 1
     return None
+
+
+# Claude Code's Read output numbers each line ("     2→Ana Ruiz <ar@example.com>"). The line
+# anchors read a view where the number and arrow are spaces, so every offset stays the same.
+def _read_view(seg: Segment) -> Segment:
+    if "→" not in seg.text:
+        return seg
+    view = _READ_PREFIX.sub(lambda m: " " * len(m.group()), seg.text)
+    return seg if view == seg.text else replace(seg, text=view)
 
 
 def _identity_lines(
     seg: Segment, out: list[NameCandidate], git: frozenset[Order] = frozenset()
 ) -> None:
+    seg = _read_view(seg)
     text = seg.text
     if "<" in text:
         _angle_names(seg, out, git)
@@ -2423,4 +2483,5 @@ def capture(segments: Sequence[Segment]) -> Captures:
     _json_names(live, caps.names)
     caps.names.sort(key=lambda c: c.order)
     caps.capitalized = frozenset(capitalized)
+    _identity_shape.cache_clear()
     return caps
