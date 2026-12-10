@@ -426,12 +426,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   strong introductions whose first name is a weekday, month or nationality
   (`me llamo Domingo Gil`), weak introductions with a weekday or month as a
   middle name (`I'm Ana Abril Gil`), and greetings, signatures and titles whose
-  surname is on a curated list of surnames that are also common words
-  (`Hi Jo Park,`, where `Park` only matches capitalized). It ends an introduction
-  at `Can` or `Will` after two name words. It captures accounts and hosts from
-  `ssh` and `mosh` targets anywhere on a line, and from `scp`, `sftp` and `rsync`
-  targets at the start of a command line, where the arguments before the target
-  must be options or paths. It also reads indented prompts, octal escapes such as
+  surname is on a curated list of surnames that are also common words. On one
+  list the surname also matches alone, capitalized only (`Hi Jo Park,` then
+  `Park`). On the other, for words such as `Bravo`, `Read` or the German noun
+  `Winter`, only the full name is redacted. It ends an introduction at `Can` or
+  `Will` after two name words. It captures accounts and hosts from `ssh` and
+  `mosh` targets anywhere on a line, and from `scp`, `sftp` and `rsync` targets
+  where a command starts: at a line start, after a prompt, a backtick, `sudo`,
+  `&&`, `||`, `;`, `|` or `(`, or after a list marker. The arguments before the
+  target must be options or paths. It also reads indented prompts, octal escapes such as
   `\033` and `\007`, and more window title forms. A Windows profile now ends at
   `<DIR>`, `(`, a folder name such as `Desktop`, or a capitalized common word
   such as `Then`.
