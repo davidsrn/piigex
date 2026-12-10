@@ -387,11 +387,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - 41 default detectors have keywords: every detector in a colliding pair, plus
     `pl_pesel`, `pt_niss` and `tr_tckimlik`. The keywords are the identifier's
     official name and common abbreviations in English and the local language.
+    Abbreviations that are also everyday words ("btw", "nip", "cpr", "aba") are
+    used only inside phrases such as "btw nummer" or "numer nip", so chat like
+    "btw, here is the number" keeps the usual label.
   - `scripts/collisions.py` lists the default detectors that accept the same
     `VALID_*` test sample and writes `docs/collisions.md`. A test fails when a
     detector listed there has no `context`.
-  - `Scrubber` raises `ValueError` for a keyword that is empty, padded, not
-    lowercase or longer than 40 characters. `context` on `value_group` and
+  - `Scrubber` raises `ValueError` when `context` is not a tuple, or for a keyword
+    that is empty, not lowercase, longer than 40 characters, or has whitespace
+    other than single spaces between words. `context` on `value_group` and
     `key_aware` detectors is ignored.
   - With no keyword in range, the scan runs no extra validator calls. A tie only
     costs a keyword search over at most 49 characters.
@@ -402,7 +406,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `prefer=["us"]` still gets `pl_pesel` for a number written after "PESEL". This
   only happens when a keyword of one of the tied detectors is in range; otherwise
   `prefer` works as before.
-
 - The scan engine is much faster. Measured with `scripts/bench.py` on a busy machine
   (medians, see `docs/benchmarks.md`), `Scrubber().clean()` on the 2 MB mixed corpus
   went from 0.13 to 4.2 MB/s, and with every detector enabled from 0.08 to 1.8 MB/s.

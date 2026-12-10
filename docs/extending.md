@@ -134,14 +134,20 @@ the keyword, or a letter right after it, blocks the hit. A digit after it does
 not, so `PNF1234567893` counts for `"pnf"`. Keywords may use any script
 (`"лнч"`, `"isikukood"`).
 
-`Scrubber` raises `ValueError` naming the detector when a keyword is empty,
-has leading or trailing spaces, is not lowercase or is longer than 40
-characters. `context` on a `value_group` or `key_aware` detector is ignored.
+`Scrubber` raises `ValueError` naming the detector when `context` is not a
+tuple, or when a keyword is empty, is not lowercase, is longer than 40
+characters, or has whitespace other than single spaces between words.
+`context` on a `value_group` or `key_aware` detector is ignored.
 
 Pick keywords from the identifier's official name and its usual
-abbreviations, in English and in the local language. Leave out words that are
-common in any covered language, such as `"id"`, `"no"`, `"nr"`, `"tax"` or
-`"number"`. If your detector accepts values another detector also accepts,
+abbreviations, in English and in the local language. A keyword outranks
+`prefer`, so a single word that is also an everyday word in some covered
+language relabels values in ordinary chat: "btw" in English, "nip" in "nip
+over", "cpr" in "got CPR". Leave such words out, or use them only inside a
+phrase such as `"btw nummer"` or `"numer nip"`. `"id"`, `"no"`, `"nr"`,
+`"tax"` and `"number"` are too broad on their own as well. A test checks
+single-word keywords against the common-word lists in
+`piigex/transcript/lexicon.py`. If your detector accepts values another detector also accepts,
 run `python scripts/collisions.py` to regenerate
 [docs/collisions.md](collisions.md). A test fails when a detector listed there
 has no `context`.
