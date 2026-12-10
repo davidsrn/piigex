@@ -16,18 +16,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   or region code. `Scrubber`, `TranscriptRedactor` and `get_detectors` raise
   `ValueError` naming each unknown entry, and `piigex scrub`, `scan` and
   `transcript` print the message and exit with status 2 before reading input or
-  writing any file. A single string such as `regions="es,intl"` counts as one
-  entry and is rejected; pass a list. Matching stays case-insensitive, and
-  `exclude` may still name a known detector that is not active. On the command
-  line, empty entries such as the one in `--detectors es_dni,` are skipped.
+  writing any file. `exclude` may still name a known detector that is not
+  active. On the command line, empty entries such as the one in
+  `--detectors es_dni,` are skipped. An entry that is not a string raises
+  `TypeError`, and an unknown `min_feasibility` raises `ValueError` instead of
+  falling back to `medium`.
+- **Regions with only opt-in detectors now raise an error.** `il` and `secrets`
+  have no default-on detector, so `regions=["es", "il"]` used to give the Spanish
+  detectors only. Naming such a region in `regions` or `--regions` now raises
+  `ValueError` that lists its detectors, to be named in `detectors` instead. The
+  transcript redactor adds the secrets detectors itself, so `regions=["secrets"]`
+  works there unless `secrets=False` (`--no-secrets`), which conflicts with it.
 - **A selection that leaves no detector now raises an error.** When `regions` or
-  `detectors` is given and nothing is left to run, for example
-  `regions=["secrets"]` (those detectors are opt-in) or a region whose detectors
-  are all excluded, `Scrubber` and `TranscriptRedactor` raise
-  `ValueError("no detectors selected")` and the CLI exits with status 2. An
+  a non-empty `detectors` is given and nothing is left to run, for example a
+  region whose detectors are all excluded, `Scrubber` and `TranscriptRedactor`
+  raise `ValueError("no detectors selected")` and the CLI exits with status 2. An
   explicit `detectors=[]` still finds nothing without an error.
-- **Behaviour change:** code that passed unknown names, which were silently
-  ignored before, or a selection with no detector now gets `ValueError`.
+- **Behaviour change.** Code that passed unknown names or codes, an opt-in-only
+  region or a selection with no detector, all silently accepted before, now gets
+  `ValueError`. `detectors` and `exclude` now ignore case like `regions` and
+  `prefer`: on 0.9.0, `--detectors ES_DNI` matched nothing. A single string for
+  `detectors` or `exclude` is now one entry; before, it was tested as a substring,
+  so `detectors="es_dni"` also matched any detector name inside that string.
 
 ## [0.9.0] - 2026-12-10
 
