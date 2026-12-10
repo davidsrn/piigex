@@ -326,6 +326,18 @@ def test_broken_jsonl_line_redacted_as_text_and_counted() -> None:
     assert res.report["audit"]["failures"] == 0
 
 
+def test_jsonl_line_with_a_long_number_counts_as_parsed() -> None:
+    good = json.dumps(
+        {"type": "user", "message": {"role": "user", "content": "my name is Ana Ruiz"}}
+    )
+    long_line = '{"n": ' + "1" * 5000 + "}"
+    res = red(good + "\n" + long_line + "\n")
+    assert res.report["format"] == "jsonl"
+    assert res.report["unparsed_lines"] == 0
+    assert res.text.splitlines()[1] == long_line
+    assert "Ana" not in res.text
+
+
 def test_nested_json_inside_string() -> None:
     inner = json.dumps({"owner": "Marta Núñez", "path": "C:\\Users\\mnunez\\x"})
     doc = {"role": "user", "content": "my name is Marta Núñez", "tool": inner}

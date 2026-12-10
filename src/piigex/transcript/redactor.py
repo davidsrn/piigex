@@ -727,7 +727,7 @@ def _unparsed_lines(text: str) -> int:
         if not line.strip():
             continue
         try:
-            json.loads(line)
+            formats._loads(line)
         except (ValueError, RecursionError):
             n += 1
     return n
