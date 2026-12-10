@@ -590,6 +590,42 @@ MAILBOX_STOPLIST = _words(
     """
 )
 
+# Words that make a display name on an identity line an organization, team or service. Used
+# only by the identity anchors.
+ORG_WORDS = _words(
+    """
+    team teams engineering support reliability operations ops platform services service group
+    department dept office division unit committee council board staff desk helpdesk admin
+    administrators security release build infrastructure automation bot delivery subsystem
+    notifications site quality assurance compliance legal finance marketing sales research
+    analytics product products
+    foundation project community maintainers developers contributors authority association
+    society institute university labs lab packaging working
+    company corporation holdings partners consulting ventures capital associates enterprises
+    industries international global media agency bank insurance systems solutions technologies
+    software network cloud studio center centre
+    inc llc ltd corp co plc pty gmbh ag sa sl srl sarl sas spa bv nv oy ab as kg kft sro
+    calendar calendars holidays events schedule reminders newsletter digest updates alerts
+    """
+)
+# Two-letter legal suffixes are compared casefolded without accent folding, so the surname
+# "Ås" is not taken for "AS".
+_ORG_SHORT = _words("co ag sa sl bv nv oy ab as kg")
+
+# Words used in examples and test data instead of a person. Used only by the identity anchors.
+PLACEHOLDER_NAMES = _words(
+    """
+    foo bar baz qux quux corge grault garply plugh xyzzy thud
+    lorem ipsum dolor amet consectetur adipiscing
+    mustermann musterfrau fulano mengano zutano perengano tizio sempronio
+    example sample demo dummy placeholder test tester testing fake mock stub
+    user users admin default unknown anonymous anon nobody someone somebody guest null none
+    undefined new contact account production staging database server localhost root
+    hello world welcome
+    """
+)
+PLACEHOLDER_PAIRS = frozenset({"john doe", "jane doe", "richard roe", "jane roe"})
+
 EXCLUDED_ACCOUNTS = frozenset(
     {
         "public",
@@ -725,6 +761,8 @@ _KNOWN_SURNAME_KEYS = _COMMON_SURNAME_KEYS | _NOALIAS_SURNAME_KEYS
 _LABEL_STOP_KEYS = frozenset(key(w) for w in LABEL_STOPLIST)
 _ROLE_KEYS = frozenset(key(w) for w in ROLE_WORDS | LABEL_ROLE_WORDS)
 _MAILBOX_STOP_KEYS = frozenset(key(w) for w in MAILBOX_STOPLIST)
+_ORG_KEYS = frozenset(key(w) for w in ORG_WORDS - _ORG_SHORT)
+_PLACEHOLDER_KEYS = frozenset(key(w) for w in PLACEHOLDER_NAMES)
 
 
 _COMMON_RAW = frozenset(unicodedata.normalize("NFC", w) for w in COMMON_WORDS)
@@ -800,6 +838,18 @@ def is_label_stop(word: str) -> bool:
 
 def is_mailbox_stop(word: str) -> bool:
     return key(word) in _MAILBOX_STOP_KEYS
+
+
+def is_org_word(word: str) -> bool:
+    return key(word) in _ORG_KEYS or unicodedata.normalize("NFC", word).casefold() in _ORG_SHORT
+
+
+def is_placeholder(word: str) -> bool:
+    return key(word) in _PLACEHOLDER_KEYS
+
+
+def is_placeholder_pair(name: str) -> bool:
+    return key(" ".join(name.split())) in PLACEHOLDER_PAIRS
 
 
 def is_excluded_account(value: str) -> bool:
