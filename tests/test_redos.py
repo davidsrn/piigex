@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import re
 import time
+from collections.abc import Callable
 
+import _redos_harness
 import pytest
 from _redos_harness import (
     FULL,
@@ -22,8 +24,6 @@ from _redos_harness import (
     Job,
     Result,
     _check_growth,
-    _ratio_check,
-    _Rule,
     literal_prefix,
     run_probes,
 )
@@ -129,67 +129,84 @@ def test_harness_flags_quadratic_growth() -> None:
     assert results["linear_control"].ok, results["linear_control"].problems
 
 
-def test_load_on_the_first_check_does_not_skip_escalation() -> None:
-    # A quadratic cost that stays under the slack at n, plus a sleep that only
-    # inflates the wall time at 2n: the wall-clock check fails, the CPU-time
-    # confirmation passes, and the 4n vs 16n escalation must still flag it.
-    def quadratic(text: str) -> None:
-        sum(range(len(text) ** 2 // 1000))
-        if len(text) == 2 * cfg.n:
-            time.sleep(0.05)
+class _Clock:
+    """Virtual CPU and wall clocks for the harness, advanced by the timed function.
 
+    Real clocks make these synthetic cases flaky on Windows: thread CPU time is
+    charged at 15.6 ms timer ticks, and a function that sleeps wakes on a tick and
+    finishes before the next one, so its work is under-counted.
+    """
+
+    monotonic = staticmethod(time.monotonic)
+
+    def __init__(self) -> None:
+        self.cpu = 0.0
+        self.wall = 0.0
+
+    def thread_time(self) -> float:
+        return self.cpu
+
+    def perf_counter(self) -> float:
+        return self.wall
+
+    def run(self, cpu: float, idle: float = 0.0) -> None:
+        self.cpu += cpu
+        self.wall += cpu + idle
+
+
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch) -> _Clock:
+    fake = _Clock()
+    monkeypatch.setattr(_redos_harness, "time", fake)
+    return fake
+
+
+def _cost(
+    clock: _Clock, cfg: Config, lin: float, quad: float, idle_2n: float = 0.0
+) -> Callable[[str], None]:
+    # lin and quad are the linear and quadratic parts of t(n) at the default n.
+    def fn(text: str) -> None:
+        r = len(text) / cfg.n
+        clock.run(lin * r + quad * r * r, idle_2n if len(text) == 2 * cfg.n else 0.0)
+
+    return fn
+
+
+def _growth(fn: Callable[[str], None], cfg: Config) -> tuple[bool, int, int, float, float]:
+    return _check_growth(fn, lambda n: "a" * n, cfg.n, cfg.slack_s, cfg, lambda: None)
+
+
+def test_load_on_the_first_check_does_not_skip_escalation(clock: _Clock) -> None:
+    # A quadratic under the slack at n, with idle wall time only at 2n: the wall
+    # check fails, the CPU confirmation passes, and 4n vs 16n must still flag it.
     cfg = Config()
-    ok, small, large, ts, tl = _check_growth(
-        quadratic, lambda n: "a" * n, cfg.n, cfg.slack_s, cfg, lambda: None
-    )
-    assert not ok, (small, large, ts, tl)
+    ok, small, large, ts, tl = _growth(_cost(clock, cfg, 0.0, 0.005, idle_2n=0.05), cfg)
+    assert not ok and small == cfg.escalate * cfg.n, (small, large, ts, tl)
 
 
-def test_quadratic_just_above_the_slack_is_flagged() -> None:
-    # t(n) sits just above the slack, where 4 t(n) is close to 3 t(n) + slack, so
-    # the n vs 2n check can pass a quadratic. The slack-free re-check flags it
-    # at n vs 2n (or, when load pushes the CPU-time t(n) below the slack, the 4n vs
-    # 16n escalation does). The sparse quadratic base64 probe guards the cost. The
-    # busy wait uses perf_counter, which is finer than the 15.6 ms thread clock.
+def test_quadratic_just_above_the_slack_is_flagged(clock: _Clock) -> None:
+    # t(n) = 40 ms and t(2n) = 120 ms pass 3 t(n) + slack, with a suspect ratio.
+    # Between 1 and 4 slacks the slack-free re-check compares n vs 4n: 400 ms
+    # against 8 t(n) = 320 ms flags it without the costly 4n vs 16n escalation.
     cfg = Config()
-    per = 1.5 * cfg.slack_s / cfg.n**2
-
-    def quadratic(text: str) -> None:
-        t0 = time.perf_counter()
-        while time.perf_counter() - t0 < per * len(text) ** 2:
-            pass
-
-    ok, small, large, ts, tl = _check_growth(
-        quadratic, lambda n: "a" * n, cfg.n, cfg.slack_s, cfg, lambda: None
-    )
-    assert not ok, (small, large, ts, tl)
+    ok, small, large, ts, tl = _growth(_cost(clock, cfg, 0.02, 0.02), cfg)
+    assert not ok and (small, large) == (cfg.n, 4 * cfg.n), (small, large, ts, tl)
 
 
-def test_linear_cost_above_the_slack_passes_the_recheck() -> None:
-    # A linear cost with t(n) between 1 and 4 slacks reaches the slack-free
-    # n vs 4n re-check only when a noisy first ratio looks suspect; the re-check
-    # itself must pass it. Called directly so the band is exercised every run.
+def test_quadratic_far_above_the_slack_is_flagged(clock: _Clock) -> None:
+    # t(n) = 100 ms, t(2n) = 310 ms: under 3 t(n) + slack, over 3 t(n). From
+    # 4 slacks up the re-check stays at n vs 2n with no slack.
     cfg = Config()
-    per = 2.0 * cfg.slack_s / cfg.n
+    ok, small, large, ts, tl = _growth(_cost(clock, cfg, 0.045, 0.055), cfg)
+    assert not ok and (small, large) == (cfg.n, 2 * cfg.n), (small, large, ts, tl)
 
-    def linear(text: str) -> None:
-        t0 = time.perf_counter()
-        while time.perf_counter() - t0 < per * len(text):
-            pass
 
-    rule = _Rule(
-        cfg.escalate_step,
-        cfg.escalate_factor,
-        cfg.escalate_suspect,
-        cfg.retries,
-        0.0,
-        time.thread_time,
-        use_mean=True,
-        small_runs=5,
-        min_span=0.1,
-    )
-    ok, tn, t4n = _ratio_check(linear, lambda n: "a" * n, cfg.n, rule, lambda: None)
-    assert ok, (tn, t4n)
+def test_linear_cost_passes_the_recheck(clock: _Clock) -> None:
+    # Idle wall time at 2n makes a linear cost look suspect (110 ms vs 40 ms)
+    # without failing the first check; the n vs 4n CPU re-check must pass it.
+    cfg = Config()
+    ok, small, large, ts, tl = _growth(_cost(clock, cfg, 0.04, 0.0, idle_2n=0.03), cfg)
+    assert ok and (small, large) == (cfg.n, 4 * cfg.n), (small, large, ts, tl)
 
 
 def test_harness_flags_sparse_quadratic() -> None:

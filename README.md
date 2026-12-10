@@ -1,34 +1,36 @@
 # piigex
 
 A small PII detection and redaction library for structured identifiers. It uses regex
-plus checksum validation. There is no ML model, no NLP pipeline, and no large dependency tree.
+plus checksum validation. It needs no ML model or NLP pipeline, and its only runtime
+dependency is `python-stdnum`.
 
-Use it to sanitize chatbot input before it hits an LLM, scrub logs, or redact customer
-support transcripts. It covers identifiers from 42 countries: 24 EU member states, the United
-Kingdom, Iceland, Norway, Switzerland, the United States, Canada, Australia, New Zealand,
-Argentina, Brazil, Chile, Mexico, China, India, Israel, South Korea, Turkey and South Africa.
-Two more regions hold international identifiers (IBAN, BIC, credit cards, email, IP and MAC
-addresses) and API keys and other secrets, for 44 regions in total.
+Use it to redact AI transcripts, sanitize chatbot input before it hits an LLM, or scrub
+logs and customer support text. It has 127 detectors for identifiers from 42 countries,
+plus international and secrets detectors. See [Coverage](#coverage).
 
 ---
 
 ## Redacting AI transcripts
 
 The main use case: share a Claude Code, Codex, ChatGPT or Claude.ai transcript without
-sharing who you are. `piigex transcript` runs on your machine and keeps roles and
-structure intact. The same person gets the same `{{PERSON_n}}` token in every turn, OS
-accounts and host names in paths and prompts become `{{USER_n}}` and `{{HOST_n}}`, and
-IDs and pasted API keys get numbered tokens. A local map lets you put the values back
-into an AI reply.
+sharing who you are, and keep who said what. `piigex transcript` runs on your machine and
+keeps roles and structure intact. The same person gets the same `{{PERSON_n}}` token in
+every turn, OS accounts and host names in paths and prompts become `{{USER_n}}` and
+`{{HOST_n}}`, and IDs and pasted API keys get numbered tokens.
 
 ```sh
-piigex transcript session.jsonl -o shared.jsonl --map session.map.json
-piigex restore reply.txt --map session.map.json
+piigex transcript in.jsonl -o out.jsonl --map map.json
+piigex restore reply.txt --map map.json
 ```
 
-Names are found from anchors such as "my name is", greetings, speaker labels, git
-author lines and `--name`, not by a language model. See
-[docs/transcript.md](docs/transcript.md) for what is and is not redacted.
+Only `out.jsonl` leaves the machine. `map.json` holds the original values and stays
+local. When an AI reply quotes the tokens, `piigex restore` puts the real values back.
+Nothing is sent anywhere: there is no network call and no model.
+
+Names are found from anchors such as "my name is", greetings, speaker labels, git author
+lines and `--name`, not by a language model. The anchor phrases are available in several
+languages: see [docs/transcript.md](docs/transcript.md#languages). The same page lists
+what is and is not redacted.
 
 ---
 
@@ -85,9 +87,79 @@ cat payload.json | piigex scan  --json    # match list with "path" field
 
 ---
 
+## Masks, pseudonyms and reversible clean
+
+`strategy` chooses what replaces a match. The default is a `{{TOKEN}}`.
+
+```python
+from piigex import Scrubber
+from piigex.strategies import Hash
+
+Scrubber(strategy="mask").clean("card 4111 1111 1111 1111")
+# → "card **** **** **** 1111"
+Scrubber(strategy=Hash(key=b"sixteen byte key")).clean("DNI 12345678Z")
+# → "DNI {{ES_DNI_f0369c07c964}}"
+Scrubber(strategy=lambda m: f"<{m.name}>").clean("DNI 12345678Z")
+# → "DNI <es_dni>"
+```
+
+A mask keeps the last characters visible, so it is not anonymisation. A keyed hash is a
+pseudonym: anyone with the key can try candidates, so keep the key secret. A callable
+gets the `Match` and returns the text. Details are in [docs/api.md](docs/api.md#strategies).
+
+`clean` can also be reversed. Pass a `TokenMap`, keep `to_map()` local, and `restore`
+puts the values back:
+
+```python
+from piigex import Scrubber, TokenMap, restore
+
+tm = TokenMap()
+out = Scrubber(stable_tokens=True).clean("DNI 12345678Z", token_map=tm)
+# out == "DNI {{ES_DNI_1}}"
+restore("Reply about " + out, tm.to_map())
+# → "Reply about DNI 12345678Z"
+```
+
+On the command line, `piigex scrub -o shared.log --map shared.map.json < app.log` writes
+the same map, and `piigex restore` reads it. See [docs/cli.md](docs/cli.md).
+
+## Secrets
+
+The `secrets_*` detectors catch API keys, tokens, private keys, passwords in URLs and
+`KEY=value` assignments. They are off for a plain `Scrubber` and on in `piigex
+transcript`. Turn them on with the preset:
+
+```python
+from piigex import Scrubber
+from piigex.presets import SECRET_DETECTORS
+
+Scrubber(detectors=list(SECRET_DETECTORS)).clean("DB_PASSWORD=hunter22")
+# → "DB_PASSWORD={{SECRETS_ASSIGNMENT}}"
+```
+
+## Context keywords for label ties
+
+Some identifiers share a shape, so two detectors can claim the same digits. A keyword
+written just before the value, such as "NPI" or "PNF", picks the label. Without one,
+`prefer=[...]` or the alphabetical order decides. The value is scrubbed either way.
+
+```python
+s = Scrubber(detectors=["us_npi", "bg_pnf"])
+s.scan("NPI 1234567893")[0].name   # "us_npi"
+s.scan("1234567893")[0].name       # "bg_pnf"
+```
+
+See [docs/api.md](docs/api.md) for the keyword rules.
+
+---
+
 ## Coverage
 
-127 detectors across 44 regions. 93 are on by default. The other 34
+127 detectors across 44 regions: 24 EU member states, the United Kingdom, Iceland,
+Norway, Switzerland, the United States, Canada, Australia, New Zealand, Argentina,
+Brazil, Chile, Mexico, China, India, Israel, South Korea, Turkey and South Africa, plus
+international identifiers (IBAN, BIC, credit cards, email, IP and MAC addresses) and
+secrets. 93 are on by default. The other 34
 (phone numbers, low-risk shape-only IDs, bare digit IDs with a weak check digit
 and secrets) are off, since they produce more false positives. Turn them on by name
 with `detectors=[...]`.
@@ -190,6 +262,12 @@ about 150 KB. scrubadub 2.x pulls in scipy, numpy, scikit-learn, phonenumbers, f
 nltk, regex, and dateparser as transitive dependencies. Most of its install weight is
 that ML/data stack, not the detection code.
 
+Throughput: the default `Scrubber().clean` ran at a median of 3.7 MB/s on a 10 MB mixed
+corpus, and 1.9 MB/s with all 127 detectors on. These are the medians of three runs of the
+benchmark, measured on a slow Windows VM. Run `python scripts/bench.py` to get a figure
+for your machine; [docs/benchmarks.md](docs/benchmarks.md) has the details. The other
+libraries were not benchmarked here.
+
 ---
 
 ## API reference
@@ -250,22 +328,6 @@ s.clean(doc2, token_map=tm)  # same values → same indices across both docs
 values back into any text that quotes the tokens. On the command line,
 `piigex scrub --map FILE` writes the same map.
 
-### Masks and pseudonyms
-
-```python
-from piigex.strategies import Hash, Mask
-
-Scrubber(strategy="mask").clean("card 4111 1111 1111 1111")
-# → "card **** **** **** 1111"
-Scrubber(strategy=Hash(key=key)).clean("DNI 12345678Z")
-# → "DNI {{ES_DNI_3fa9c0d1e2b4}}": the same digest for the same key and value
-```
-
-A mask keeps the last characters visible, so it is not anonymisation. A keyed hash is a
-pseudonym: anyone with the key can recover a value by trying candidates, so keep the
-key secret. Secrets are always masked as a fixed run of 8 characters. See
-[docs/api.md](docs/api.md#strategies).
-
 ---
 
 ## When NOT to use this library
@@ -274,7 +336,7 @@ piigex only detects structured identifiers: tax codes, account numbers, social s
 numbers, and other formats that have a defined shape and a checksum algorithm.
 
 It will not detect:
-- Names, organizations, or postal addresses (no NER)
+- Names, organizations, or postal addresses outside the transcript redactor (no NER)
 - Dates of birth written in natural language
 - Free-form sensitive content
 
@@ -297,5 +359,5 @@ or a spaCy-based NER pipeline. Those tools require ML models. piigex deliberatel
 
 ## Scope
 
-Structured identifiers only. No NER, no ML. EU, UK, and US country coverage. The only
-runtime dependency is `python-stdnum`.
+Structured identifiers, plus names found from anchors in transcripts. No NER, no ML. The
+only runtime dependency is `python-stdnum`.
