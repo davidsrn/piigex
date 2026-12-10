@@ -197,7 +197,10 @@ class Scrubber:
             if d.region == "secrets" or d.value_group is not None or d.key_aware
         )
         self._prefer_rank: dict[str, int] = {}
+        if isinstance(prefer, str):
+            prefer = [prefer]
         if prefer:
+            prefer = [entry.lower() for entry in prefer]
             for d in self._detectors:
                 ranks = [i for i, entry in enumerate(prefer) if entry in (d.name, d.region)]
                 self._prefer_rank[d.name] = ranks[0] if ranks else len(prefer)

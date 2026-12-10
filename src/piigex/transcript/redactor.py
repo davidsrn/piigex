@@ -353,6 +353,10 @@ class TranscriptRedactor:
         self.redact_remotes = redact_remotes
         self.detectors = list(detectors) if detectors is not None else None
         self.exclude = list(exclude) if exclude is not None else None
+        if isinstance(regions, str):
+            regions = [regions]
+        if isinstance(prefer, str):
+            prefer = [prefer]
         self.regions = list(regions) if regions is not None else None
         self.prefer = list(prefer) if prefer is not None else None
         self.secrets = secrets

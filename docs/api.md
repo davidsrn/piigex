@@ -96,7 +96,8 @@ first. That is why a default `Scrubber()` labels a bare `1234567893` as
 
 `prefer` takes region codes and detector names, in priority order. A detector
 ranks at the first entry that equals its name or its region. Lower ranks win,
-and equal ranks fall back to alphabetical order. Unknown entries are ignored.
+and equal ranks fall back to alphabetical order. Entries are case-insensitive,
+and unknown entries are ignored.
 
 ```python
 Scrubber(prefer=["us"]).scan("1234567893")[0].name            # "us_npi"

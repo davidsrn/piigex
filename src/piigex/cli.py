@@ -52,6 +52,9 @@ def _load_json(text: str) -> tuple[Any, str | None]:
         return json.loads(text), None
     except json.JSONDecodeError as exc:
         return None, f"invalid JSON input at line {exc.lineno}, column {exc.colno}: {exc.msg}"
+    except ValueError:
+        # int() refuses more than sys.get_int_max_str_digits() digits (4300 by default).
+        return None, "invalid JSON input: number too long"
     except RecursionError:
         return None, "invalid JSON input: nesting too deep"
 
@@ -555,7 +558,8 @@ def _add_selection_args(parser: argparse.ArgumentParser) -> None:
         "--prefer",
         default=None,
         metavar="us,gb,us_npi",
-        help="Break equal-length label ties in favour of these regions or detectors.",
+        help="Break equal-length label ties in favour of these regions or detectors "
+        "(case-insensitive).",
     )
 
 

@@ -5,14 +5,18 @@ from __future__ import annotations
 import io
 import json
 import sys
+from pathlib import Path
 from typing import Any
 
 import pytest
 
-from piigex import Scrubber
+from piigex import Scrubber, TranscriptRedactor
 from piigex.cli import main
 
 # All identifiers below are published test samples.
+
+LONG_NUMBER = b"[" + b"1" * 5000 + b"]"
+KENNITALA = "120174-3399"
 
 IBAN = "GB29NWBK60161331926819"
 DNI = "12345678Z"
@@ -95,6 +99,65 @@ def test_too_deep_json_exits_2(cli: Any, command: str) -> None:
     )
 
 
+def test_scrub_json_number_too_long_exits_2(cli: Any, tmp_path: Path) -> None:
+    out, mp = tmp_path / "out.json", tmp_path / "m.json"
+    r = cli(["scrub", "--json", "-o", str(out), "--map", str(mp)], LONG_NUMBER)
+    assert r.code == 2
+    assert r.err == "piigex: invalid JSON input: number too long; nothing written\n"
+    assert r.out == b"" and list(tmp_path.iterdir()) == []
+
+
+def test_scan_json_number_too_long_exits_2(cli: Any) -> None:
+    r = cli(["scan", "--json"], LONG_NUMBER)
+    assert r.code == 2
+    assert r.err == "piigex: invalid JSON input: number too long\n"
+    assert r.out == b""
+
+
+@pytest.mark.parametrize("fmt", ["auto", "json", "jsonl"])
+def test_transcript_long_number_does_not_crash(cli: Any, tmp_path: Path, fmt: str) -> None:
+    # Transcript JSON keeps numbers as text, so the int() digit limit never applies.
+    out, mp = tmp_path / "out.json", tmp_path / "m.json"
+    r = cli(["transcript", "--format", fmt, "-o", str(out), "--map", str(mp), "-"], LONG_NUMBER)
+    assert r.code == 0 and "Traceback" not in r.err
+    assert out.read_bytes() == LONG_NUMBER
+
+
+def test_restore_map_with_long_number_exits_2(cli: Any, tmp_path: Path) -> None:
+    mp, reply = tmp_path / "m.json", tmp_path / "reply.txt"
+    mp.write_bytes(b'{"piigex_map": 1, "n": ' + b"1" * 5000 + b"}")
+    reply.write_text("hi", encoding="utf-8")
+    r = cli(["restore", str(reply), "--map", str(mp)])
+    assert r.code == 2 and r.err.startswith("piigex: the map is not valid JSON")
+    assert "1" * 50 not in r.err and r.out == b""
+
+
+@pytest.mark.parametrize("region", ["es", "ES"])
+def test_scrubber_takes_one_region_as_a_string(region: str) -> None:
+    s = Scrubber(regions=region)  # type: ignore[arg-type]
+    assert {d.region for d in s._detectors} == {"es"}
+    assert s.clean(f"DNI {DNI}") == "DNI {{ES_DNI}}"
+
+
+@pytest.mark.parametrize("regions", [["ES"], "ES"])
+def test_transcript_redactor_regions_are_case_insensitive(regions: Any) -> None:
+    out = TranscriptRedactor(regions=regions, secrets=False).redact_text(f"DNI {DNI}\n").text
+    assert out == "DNI {{ES_DNI_1}}\n"
+
+
+def test_prefer_is_case_insensitive() -> None:
+    assert Scrubber().scan(KENNITALA)[0].name == "dk_cpr"
+    for prefer in (["IS"], ["is"], "IS", ["IS_KENNITALA"]):
+        s = Scrubber(prefer=prefer)  # type: ignore[arg-type]
+        assert s.scan(KENNITALA)[0].name == "is_kennitala"
+        assert s.scan(f"kennitala {KENNITALA}")[0].name == "is_kennitala"
+
+
+def test_cli_prefer_is_case_insensitive(cli: Any) -> None:
+    r = cli(["scan", "--prefer", "IS"], KENNITALA.encode())
+    assert [m["name"] for m in json.loads(r.out)] == ["is_kennitala"]
+
+
 def test_scan_json_drops_byte_order_mark(cli: Any) -> None:
     r = cli(
         ["scan", "--json", "--detectors", "intl_iban"],
@@ -116,6 +179,12 @@ def test_scan_reads_utf8_and_offsets_skip_the_mark(cli: Any) -> None:
     [m] = json.loads(r.out)
     assert (m["start"], m["end"]) == (6, 6 + len(IBAN))
     assert text[m["start"] : m["end"]] == IBAN
+
+
+def test_scan_offsets_count_carriage_returns(cli: Any) -> None:
+    text = f"line one\r\nline two\r\n{IBAN}\r\n"
+    [m] = json.loads(cli(["scan", "--detectors", "intl_iban"], text.encode()).out)
+    assert m["start"] == 20 and text[m["start"] : m["end"]] == IBAN
 
 
 def test_scan_offsets_match_scrub_text(cli: Any) -> None:

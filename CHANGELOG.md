@@ -39,7 +39,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `piigex scan` reads stdin as UTF-8 and drops a byte order mark, as `scrub` does.
   It used the locale encoding and kept the mark, so `scan --json` failed on a file
   that `scrub --json` accepted, and offsets could differ from `scrub`'s text.
-  `scan --json` input that is not UTF-8 exits 2.
+  `scan --json` input that is not UTF-8 exits 2. Offsets now count code points of
+  the text after the mark. They also count each `\r` of a CRLF line ending, so on CRLF
+  input a match starts one character later for each line before it than in 0.2.0.
+- `piigex scrub --json` and `piigex scan --json` exit 2 with
+  `piigex: invalid JSON input: number too long` on an integer of more than 4,300 digits,
+  Python's limit for converting a string to an int, instead of a traceback.
+- `Scrubber(regions="es")` and `TranscriptRedactor(regions="es")` take a single string as
+  one region. Before, the string was split into letters and no regional detector ran.
+  `prefer` takes a single string the same way.
+- `prefer` and `--prefer` entries are case-insensitive, so `prefer=["IS"]` works like
+  `prefer=["is"]`.
 - `piigex --help` and the subcommand help describe `scan --json`, `scrub -o` and
   `restore` correctly, and `--regions`, `--detectors`, `--exclude`, `--no-secrets` and
   `restore --map` have help text.
