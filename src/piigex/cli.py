@@ -14,12 +14,15 @@ from pathlib import Path
 from typing import Any
 
 from piigex.core import Scrubber, map_format_error
-from piigex.detectors import check_selection
+from piigex.detectors import check_not_empty, check_selection, get_detectors
 from piigex.tokens import TokenMap
 
 
 def _csv(value: str | None) -> list[str] | None:
-    return [v.strip() for v in value.split(",")] if value else None
+    # Empty entries are dropped: "es_dni," is es_dni. Nothing left means the option
+    # was not given, as for an empty string.
+    entries = [v.strip() for v in value.split(",")] if value else []
+    return [v for v in entries if v] or None
 
 
 def _build_scrubber(args: argparse.Namespace) -> Scrubber:
@@ -676,6 +679,29 @@ def _add_restore_parser(sub: Any) -> None:
     p.set_defaults(func=_cmd_restore)
 
 
+def _check_selection_args(args: argparse.Namespace) -> None:
+    detectors, regions = _csv(args.detectors), _csv(args.regions)
+    exclude, prefer = _csv(args.exclude), _csv(args.prefer)
+    check_selection(detectors=detectors, regions=regions, exclude=exclude, prefer=prefer)
+    if args.command == "transcript":
+        from piigex.transcript.redactor import TranscriptRedactor
+
+        # Checks that the selection, with the secrets detectors unless --no-secrets,
+        # leaves at least one detector.
+        TranscriptRedactor(
+            detectors=detectors,
+            exclude=exclude,
+            regions=regions,
+            prefer=prefer,
+            secrets=not args.no_secrets,
+        )
+        return
+    active = get_detectors(
+        names=detectors, regions=regions, min_feasibility=args.min_feasibility, exclude=exclude
+    )
+    check_not_empty(active, detectors=detectors, regions=regions)
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="piigex", description="Detect and redact PII.")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -707,12 +733,7 @@ def main(argv: list[str] | None = None) -> None:
         # Before any input is read or any file written: a mistyped name must not
         # silently redact less.
         try:
-            check_selection(
-                detectors=_csv(args.detectors),
-                regions=_csv(args.regions),
-                exclude=_csv(args.exclude),
-                prefer=_csv(args.prefer),
-            )
+            _check_selection_args(args)
         except ValueError as exc:
             _err(str(exc))
             raise SystemExit(2) from None
