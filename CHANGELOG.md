@@ -7,53 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-
-- **Names file and keep list for transcripts.** `piigex transcript --names-file FILE`
-  reads people to redact from a UTF-8 file, one full name per line, and joins them to
-  `--name`. `--keep "FULL NAME"`, `--keep-file FILE` and `TranscriptRedactor(keep=...)`
-  stop automatic finding from taking a place, product or team name ("Hello Costa
-  Rica!") for a person.
-  - The keep list applies to every way a name can be found (cues, greetings, sign-offs,
-    speaker labels, JSON fields, git identities, mailboxes, host names) and matches
-    whole names, ignoring case and accents. `--keep "Costa Rica"` does not stop "Ana
-    Costa" from being redacted.
-  - A one-word entry never takes the first or last word away from a longer name that
-    was found, so a real person's first name or surname is still redacted. A middle
-    name has no such protection.
-  - Names given with `--name`, a names file or `--self` always win over the keep list.
-    The CLI warns once, with a count, when a name is in both.
-  - `result.report["kept"]` counts the names the keep list dropped.
-  - A names or keep file that is `-`, the output or the map is refused. An unreadable
-    or non-UTF-8 file exits 2 with a message that names the path only.
-
-### Fixed
-
-- Region codes are case-insensitive in `Scrubber(regions=...)`, `TranscriptRedactor`
-  and `--regions`. Before, `piigex scrub --regions ES,IT,intl`, the form its own help
-  suggested, matched no Spanish or Italian detector and left a DNI in the output. The
-  help now shows `es,it,intl`. A single string such as `regions="es"` counts as one
-  region.
-- `piigex scrub --json` and `piigex scan --json` exit 2 with
-  `piigex: invalid JSON input ...` on malformed or too deeply nested JSON, instead of
-  a traceback and exit 1.
-- `piigex scan` reads stdin as UTF-8 and drops a byte order mark, as `scrub` does.
-  It used the locale encoding and kept the mark, so `scan --json` failed on a file
-  that `scrub --json` accepted, and offsets could differ from `scrub`'s text.
-  `scan --json` input that is not UTF-8 exits 2. Offsets now count code points of
-  the text after the mark. They also count each `\r` of a CRLF line ending, so on CRLF
-  input a match starts one character later for each line before it than in 0.2.0.
-- `piigex scrub --json` and `piigex scan --json` exit 2 with
-  `piigex: invalid JSON input: number too long` on an integer of more than 4,300 digits,
-  Python's limit for converting a string to an int, instead of a traceback.
-- `piigex --help` and the subcommand help describe `scan --json`, `scrub -o` and
-  `restore` correctly, and `--regions`, `--detectors`, `--exclude`, `--no-secrets` and
-  `restore --map` have help text.
-- `piigex transcript` missed a `mosh user@host` target unless the text also held
-  `ssh`, `scp`, `sftp` or `rsync`. It now gives `{{USER_n}}@{{HOST_n}}` like the
-  others.
-
-## [0.3.0] - 2026-12-10
+## [0.9.0] - 2026-12-10
 
 ### Added
 
@@ -511,6 +465,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   file that standard input or standard output is redirected to, and `-o` is refused when
   it is the standard input file; nothing is written then.
 - `Scrubber.clean_json(obj, token_map=...)` takes a `TokenMap` like `clean()` does.
+- **Names file and keep list for transcripts.** `piigex transcript --names-file FILE`
+  reads people to redact from a UTF-8 file, one full name per line, and joins them to
+  `--name`. `--keep "FULL NAME"`, `--keep-file FILE` and `TranscriptRedactor(keep=...)`
+  stop automatic finding from taking a place, product or team name ("Hello Costa
+  Rica!") for a person.
+  - The keep list applies to every way a name can be found (cues, greetings, sign-offs,
+    speaker labels, JSON fields, git identities, mailboxes, host names) and matches
+    whole names, ignoring case and accents. `--keep "Costa Rica"` does not stop "Ana
+    Costa" from being redacted.
+  - A one-word entry never takes the first or last word away from a longer name that
+    was found, so a real person's first name or surname is still redacted. A middle
+    name has no such protection.
+  - Names given with `--name`, a names file or `--self` always win over the keep list.
+    The CLI warns once, with a count, when a name is in both.
+  - `result.report["kept"]` counts the names the keep list dropped.
+  - A names or keep file that is `-`, the output or the map is refused. An unreadable
+    or non-UTF-8 file exits 2 with a message that names the path only.
 
 ### Changed
 
@@ -608,6 +579,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `\033` and `\007`, and more window title forms. A Windows profile now ends at
   `<DIR>`, `(`, a folder name such as `Desktop`, or a capitalized common word
   such as `Then`.
+- Region codes are case-insensitive in `Scrubber(regions=...)`, `TranscriptRedactor`
+  and `--regions`. Before, `piigex scrub --regions ES,IT,intl`, the form its own help
+  suggested, matched no Spanish or Italian detector and left a DNI in the output. The
+  help now shows `es,it,intl`. A single string such as `regions="es"` counts as one
+  region.
+- `piigex scrub --json` and `piigex scan --json` exit 2 with
+  `piigex: invalid JSON input ...` on malformed or too deeply nested JSON, instead of
+  a traceback and exit 1.
+- `piigex scan` reads stdin as UTF-8 and drops a byte order mark, as `scrub` does.
+  It used the locale encoding and kept the mark, so `scan --json` failed on a file
+  that `scrub --json` accepted, and offsets could differ from `scrub`'s text.
+  `scan --json` input that is not UTF-8 exits 2. Offsets now count code points of
+  the text after the mark. They also count each `\r` of a CRLF line ending, so on CRLF
+  input a match starts one character later for each line before it than in 0.2.0.
+- `piigex scrub --json` and `piigex scan --json` exit 2 with
+  `piigex: invalid JSON input: number too long` on an integer of more than 4,300 digits,
+  Python's limit for converting a string to an int, instead of a traceback.
+- `piigex --help` and the subcommand help describe `scan --json`, `scrub -o` and
+  `restore` correctly, and `--regions`, `--detectors`, `--exclude`, `--no-secrets` and
+  `restore --map` have help text.
+- `piigex transcript` missed a `mosh user@host` target unless the text also held
+  `ssh`, `scp`, `sftp` or `rsync`. It now gives `{{USER_n}}@{{HOST_n}}` like the
+  others.
 
 ## [0.2.0] - 2026-05-18
 
