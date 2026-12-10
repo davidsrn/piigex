@@ -221,9 +221,10 @@ of an EU VAT), add the entry to `AMBIGUOUS_VECTORS` instead of
 python -m pytest -q
 python -m mypy --strict src
 python -m ruff check src tests
+python -m ruff format --check src tests
 ```
 
-All three must pass. CI runs the same on push.
+All four must pass. CI runs the same on push.
 
 ## 6. Regenerate the coverage page
 
@@ -234,6 +235,11 @@ python scripts/gen_coverage.py > docs/coverage.md
 Commit the regenerated file alongside the detector. Reviewers diff this to
 confirm the new detector landed in the right region with the right
 default/feasibility flags.
+
+For a new region, first add the country name to `REGION_NAMES` in
+`scripts/gen_coverage.py`, then add a row for the region to the coverage table
+in `README.md` and update the detector and region counts in the summary above
+the table.
 
 ## 7. CHANGELOG
 
