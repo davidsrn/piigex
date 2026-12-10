@@ -293,3 +293,17 @@ def test_transcript_redacts_folded_values(cli: Any) -> None:
     assert code == 0
     expected = raw.replace(iban, "{{IBAN_1}}").replace("12.345.678-Z", "{{ES_DNI_1}}")
     assert out.decode("utf-8") == expected
+
+
+def test_value_group_over_floor_matches_masks_a_fixed_run(stubs: list[str]) -> None:
+    # A credential value that covers a floor match (the card the zero-width space
+    # hides from the folded view) or a floor fragment (S after T_L) wins the merge
+    # and is masked as a fixed run, so no kept character shows.
+    card = Scrubber(detectors=["secrets_assignment", "intl_credit_card"], strategy=Mask(keep=2))
+    text = "password=4111111111111111\u200b1234 ok"
+    assert [m.name for m in card.scan(text)] == ["secrets_assignment"]
+    assert card.clean(text) == "password=******** ok"
+    frag = Scrubber(detectors=["secrets_assignment", *stubs], strategy=Mask(keep=2))
+    text = "password=QQ-RR\u200bSS ok"
+    assert [m.name for m in frag.scan(text)] == ["secrets_assignment"]
+    assert frag.clean(text) == "password=******** ok"

@@ -295,7 +295,12 @@ class Scrubber:
     def _scan(self, text: str) -> tuple[list[Match], frozenset[tuple[int, int]]]:
         # The matches, and the spans of floor fragments: parts of a match on the
         # original text that a folded match covers only partly. A mask hides
-        # those as a fixed run.
+        # those as a fixed run. clean() goes through this method, not scan(), so
+        # a subclass that overrides scan() does not change what clean() redacts.
+        # The spans are taken before _merge_grouped, which is safe: that merge
+        # only keeps or drops main matches and never changes their spans, and a
+        # kept match that overlaps a redactable value is masked as a fixed run
+        # by _mask_text anyway.
         results, fixed = self._scan_main(text)
         if self._grouped:
             results = self._merge_grouped(text, results)
