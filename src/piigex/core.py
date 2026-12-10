@@ -164,13 +164,22 @@ def _gates(dets: list[Detector]) -> dict[str, tuple[re.Pattern[str], re.Pattern[
 
 
 def _checked_spans(
-    det: Detector, text: str, m: re.Match[str], check: Callable[[str], bool]
+    det: Detector,
+    text: str,
+    m: re.Match[str],
+    check: Callable[[str], bool],
+    memo: dict[str, Any],
 ) -> list[tuple[int, int, bool, bool]]:
-    # A value_spans hook that raises falls back to the whole value, redacted.
+    # A value_spans hook that raises falls back to one redacted span over every
+    # named group that took part (in key: T = value, T and the value), so a
+    # crash never leaves a value in clear.
     try:
-        return det._value_spans(text, m, check)
+        return det._value_spans(text, m, check, memo)
     except Exception:
-        return Detector._value_spans(det, text, m, lambda _v: True)
+        spans = [m.span(g) for g in m.re.groupindex if m.start(g) >= 0]
+        if not spans:
+            return []
+        return [(min(s for s, _ in spans), max(e for _, e in spans), True, True)]
 
 
 def _merge_invalid(valid: list[Match], invalid: list[Match]) -> list[Match]:
@@ -341,6 +350,7 @@ class Scrubber:
         out: list[Match] = []
         for det in self._grouped:
             check = partial(_checked, det.validate)
+            memo: dict[str, Any] = {}
             pos = 0
             while True:
                 dm = det.pattern.search(text, pos)
@@ -348,7 +358,7 @@ class Scrubber:
                     break
                 nxt = dm.end() if dm.end() > dm.start() else dm.start() + 1
                 pos = nxt
-                for s, e, valid, shown in _checked_spans(det, text, dm, check):
+                for s, e, valid, shown in _checked_spans(det, text, dm, check, memo):
                     if shown:
                         out.append(Match(det.name, det.token, s, e, text[s:e], valid))
                     # A rejected value is searched again, so a credential nested in it

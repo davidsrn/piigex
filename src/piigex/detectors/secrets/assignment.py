@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import re
+from bisect import bisect_left
 from collections.abc import Callable
+from typing import Any
 
 from piigex.detectors import register
 from piigex.detectors.base import Detector
@@ -27,11 +29,9 @@ _CODE = re.compile(
 # T in key: T = value.
 _TYPES = frozenset({"str", "bytes", "int", "bool", "Any", "SecretStr", "SecretBytes"})
 _BRACKET = re.compile(r"[()\[\]{}]")
+_LINE_BRACKET = re.compile(r"[()\[\]{}\r\n]")
 _PARTNER = {")": "(", "]": "[", "}": "{"}
 _WORD = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_")
-# Brackets further back than this on the line are not read; missing an opener
-# only keeps more of the value redacted.
-_REACH = 4096
 
 
 def _is_type(value: str) -> bool:
@@ -40,21 +40,50 @@ def _is_type(value: str) -> bool:
     return value in _TYPES
 
 
-class _Line:
-    # Unclosed openers before the key on its line, read once per match.
-    def __init__(self, text: str, key: int) -> None:
-        lo = max(key - _REACH, 0)
-        cut = max(text.rfind("\n", lo, key), text.rfind("\r", lo, key))
-        lo = max(lo, cut + 1)
-        stacks: dict[str, list[int]] = {"(": [], "[": [], "{": []}
-        for b in _BRACKET.finditer(text, lo, key):
-            ch = b.group()
+class _Lines:
+    # The bracket state of one text, read forward once per scan. Keys come in
+    # increasing order, so the cost is linear in the text; open holds the
+    # unclosed openers before the last key, calls how many of the unclosed "("
+    # follow an identifier (an argument list).
+    def __init__(self, text: str) -> None:
+        self.text = text
+        self.events = [(b.start(), b.group()) for b in _LINE_BRACKET.finditer(text)]
+        self.i = 0
+        self.pos = 0
+        self._reset(0)
+
+    def at(self, key: int) -> _Lines:
+        if key < self.pos:
+            text = self.text
+            line = max(text.rfind("\n", 0, key), text.rfind("\r", 0, key)) + 1
+            self._reset(line)
+            self.i = bisect_left(self.events, (line, ""))
+        events = self.events
+        i = self.i
+        n = len(events)
+        stacks = self.open
+        while i < n and events[i][0] < key:
+            p, ch = events[i]
+            i += 1
             if ch in stacks:
-                stacks[ch].append(b.start())
-            elif stacks[_PARTNER[ch]]:
-                stacks[_PARTNER[ch]].pop()
-        self.open = {k: len(v) for k, v in stacks.items()}
-        self.in_args = any(_after_identifier(text, lo, i) for i in stacks["("])
+                call = ch == "(" and _after_identifier(self.text, self.line, p)
+                stacks[ch].append(call)
+                self.calls += call
+            elif ch in _PARTNER:
+                stack = stacks[_PARTNER[ch]]
+                if stack:
+                    self.calls -= stack.pop()
+            else:
+                self._reset(p + 1)
+                stacks = self.open
+        self.i = i
+        self.pos = key
+        return self
+
+    def _reset(self, line: int) -> None:
+        self.line = line
+        self.open: dict[str, list[bool]] = {"(": [], "[": [], "{": []}
+        self.calls = 0
 
 
 def _after_identifier(text: str, lo: int, i: int) -> bool:
@@ -64,22 +93,33 @@ def _after_identifier(text: str, lo: int, i: int) -> bool:
     return j < i and not text[j].isdigit()
 
 
-def _cut(text: str, s: int, e: int, line: _Line) -> int:
+def _cut(text: str, s: int, e: int, lines: _Lines) -> int:
     # Trailing closers with no partner in the value, as many of each kind as the
     # line has unclosed openers of that kind before the key.
-    depth = {"(": 0, "[": 0, "{": 0}
-    unmatched: set[int] = set()
-    for b in _BRACKET.finditer(text, s, e):
-        ch = b.group()
-        if ch in depth:
-            depth[ch] += 1
-        elif depth[_PARTNER[ch]]:
-            depth[_PARTNER[ch]] -= 1
-        else:
-            unmatched.add(b.start())
-    left = dict(line.open)
-    while e > s and e - 1 in unmatched and left[_PARTNER[text[e - 1]]]:
-        left[_PARTNER[text[e - 1]]] -= 1
+    if not lines.open[_PARTNER[text[e - 1]]]:
+        return e
+    value = text[s:e]
+    unmatched: set[int] | None = None
+    if "(" in value or "[" in value or "{" in value:
+        unmatched = set()
+        depth = {"(": 0, "[": 0, "{": 0}
+        for b in _BRACKET.finditer(text, s, e):
+            ch = b.group()
+            if ch in depth:
+                depth[ch] += 1
+            elif depth[_PARTNER[ch]]:
+                depth[_PARTNER[ch]] -= 1
+            else:
+                unmatched.add(b.start())
+    used = {")": 0, "]": 0, "}": 0}
+    while e > s:
+        ch = text[e - 1]
+        opener = _PARTNER.get(ch)
+        if opener is None or (unmatched is not None and e - 1 not in unmatched):
+            break
+        if used[ch] >= len(lines.open[opener]):
+            break
+        used[ch] += 1
         e -= 1
     return e
 
@@ -116,36 +156,32 @@ class AssignmentDetector(Detector):
         return not is_placeholder(candidate)
 
     def _value_spans(
-        self, text: str, m: re.Match[str], check: Callable[[str], bool]
+        self, text: str, m: re.Match[str], check: Callable[[str], bool], memo: dict[str, Any]
     ) -> list[tuple[int, int, bool, bool]]:
         out: list[tuple[int, int, bool, bool]] = []
-        line: _Line | None = None
-        if m.group("secrets_assignment_type") is not None:
-            s, e = m.span("secrets_assignment_type")
+        regs = m.regs
+        s, e = regs[_TYPE]
+        if s >= 0:
             if text[e - 1] in _PARTNER:
-                line = _Line(text, m.start())
-                e = _cut(text, s, e, line)
+                e = _cut(text, s, e, _lines(memo, text, m.start()))
             if s < e:
                 t = text[s:e]
                 ok = not _is_type(t) and check(t)
                 out.append((s, e, ok, ok))
-        if m.group("secrets_assignment_value") is None:
+        s, e = regs[_VALUE]
+        if s < 0:
             return out
-        s, e = m.span("secrets_assignment_value")
-        if m.group("secrets_assignment_quote") is not None:
+        if regs[_QUOTE][0] >= 0:
             out.append((s, e, check(text[s:e]), True))
             return out
         if text[e - 1] in _PARTNER:
-            line = line or _Line(text, m.start())
-            e = _cut(text, s, e, line)
+            e = _cut(text, s, e, _lines(memo, text, m.start()))
             if s == e:
                 return out
         value = text[s:e]
-        if _is_type(value):
-            line = line or _Line(text, m.start())
-            if line.in_args:
-                out.append((s, e, False, True))
-                return out
+        if _is_type(value) and _lines(memo, text, m.start()).calls:
+            out.append((s, e, False, True))
+            return out
         out.append((s, e, check(value), True))
         return out
 
@@ -157,6 +193,20 @@ class AssignmentDetector(Detector):
 
     def normalize(self, candidate: str) -> str:
         return candidate
+
+
+_GROUPS = AssignmentDetector.pattern.groupindex
+_TYPE = _GROUPS["secrets_assignment_type"]
+_QUOTE = _GROUPS["secrets_assignment_quote"]
+_VALUE = _GROUPS["secrets_assignment_value"]
+
+
+def _lines(memo: dict[str, Any], text: str, key: int) -> _Lines:
+    lines = memo.get("lines")
+    if lines is None:
+        lines = memo["lines"] = _Lines(text)
+    assert isinstance(lines, _Lines)
+    return lines.at(key)
 
 
 register(AssignmentDetector())

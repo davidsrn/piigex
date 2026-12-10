@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import re
 from bisect import bisect_left, bisect_right
+from typing import Any
 
 from piigex import Scrubber
 from piigex.detectors.base import Detector
@@ -85,12 +86,13 @@ class ReferenceEngine:
         out: list[Match] = []
         for det in self._grouped:
             pos = 0
+            memo: dict[str, Any] = {}
             while True:
                 dm = det.pattern.search(text, pos)
                 if dm is None:
                     break
                 pos = dm.end() if dm.end() > dm.start() else dm.start() + 1
-                for s, e, valid, shown in det._value_spans(text, dm, det.validate):
+                for s, e, valid, shown in det._value_spans(text, dm, det.validate, memo):
                     if shown:
                         out.append(Match(det.name, det.token, s, e, text[s:e], valid))
                     if not valid and dm.start() < s < pos:

@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from abc import ABC, abstractmethod
 from collections.abc import Callable
-from typing import ClassVar
+from typing import Any, ClassVar
 
 
 class Detector(ABC):
@@ -35,11 +35,12 @@ class Detector(ABC):
         return self.validate(value)
 
     def _value_spans(
-        self, text: str, m: re.Match[str], check: Callable[[str], bool]
+        self, text: str, m: re.Match[str], check: Callable[[str], bool], memo: dict[str, Any]
     ) -> list[tuple[int, int, bool, bool]]:
         # value_group detectors: (start, end, valid, shown) for each value in the
         # match m. check validates a value; a value that is not valid is searched
-        # again, and only shown values are reported.
+        # again, and only shown values are reported. memo is one dict per scan of
+        # text for this detector, for state read forward across its matches.
         g = self.value_group
         if g is None or m.group(g) is None:
             return []

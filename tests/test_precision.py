@@ -7,6 +7,7 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
+from _timing import cpu_per_call
 
 from piigex import Scrubber, clean, clean_json, scan, scan_json
 from piigex.detectors import get_registry
@@ -318,6 +319,54 @@ def test_r4c_type_reported_as_second_match(secrets: Scrubber) -> None:
 
 def test_r4d_keyed_json_password(secrets: Scrubber) -> None:
     assert secrets.clean_json({"password": "password"}) == {"password": SA}
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        ("f(\ntoken=abc123def)", f"f(\ntoken={SA}"),
+        ("f(\r\ntoken=abc123def)", f"f(\r\ntoken={SA}"),
+        ("g(x) token=abc123def)", f"g(x) token={SA}"),
+        ("f(a)\nf(token=abc123def) token=abc123def)", f"f(a)\nf(token={SA}) token={SA}"),
+        ("[f(token=abc123def)]", f"[f(token={SA})]"),
+    ],
+)
+def test_r4a_reads_brackets_on_the_key_line_only(
+    secrets: Scrubber, text: str, expected: str
+) -> None:
+    assert secrets.clean(text) == expected
+
+
+def test_value_spans_crash_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
+    def boom(*_args: object) -> list[tuple[int, int, bool, bool]]:
+        raise RuntimeError("hook failed")
+
+    monkeypatch.setattr(type(get_registry()["secrets_assignment"]), "_value_spans", boom)
+    s = Scrubber(detectors=["secrets_assignment"])
+    assert s.clean('password: hunter22 = ""') == f'password: {SA} = ""'
+    assert "hunter22" not in s.clean('password: str = "hunter22"')
+    assert s.clean("token=abc123def") == f"token={SA}"
+
+
+# R4 cost: a closer or a type name must not make the scan re-read the line. Each
+# input is timed against the same text with the "(" removed, which does no R4a
+# or R4b work, so the ratio does not depend on the machine. Before the forward
+# bracket state the ratio was above 20; it is about 1.5 now (dev: about 1).
+R4_COST = [
+    ("f(token=abcdefgh) " * 20000, "f token=abcdefgh) " * 20000),
+    (
+        "login(password: str, token: str, secret: str) " * 8000,
+        "login password: str, token: str, secret: str) " * 8000,
+    ),
+]
+
+
+@pytest.mark.parametrize("text,control", R4_COST, ids=["closers", "arguments"])
+def test_r4_cost_is_linear(secrets: Scrubber, text: str, control: str) -> None:
+    assert len(secrets.scan(text)) == len(secrets.scan(control))
+    spent = min(cpu_per_call(secrets.scan, text) for _ in range(3))
+    base = min(cpu_per_call(secrets.scan, control) for _ in range(3))
+    assert spent < 2.5 * base, f"{spent:.3f}s against {base:.3f}s"
 
 
 def test_url_credentials_keep_password_placeholder() -> None:
