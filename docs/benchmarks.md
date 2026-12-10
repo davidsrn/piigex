@@ -49,11 +49,27 @@ text, and every value in them is fictional.
 
 ## Results
 
-Measured on 2026-12-09 on a dev laptop, Windows 11, Python 3.13, with other
-test runs sharing the machine.
+All runs below were measured on a slow Windows 11 virtual machine with Python 3.13.
+Expect a faster figure on your own machine.
 
-### After the engine speed-up, 2 MB
+### 0.9.0, 10 MB corpus
 
+Measured on 2026-12-10. `python scripts/bench.py` was run three times with its
+default settings: the 10 MB mixed corpus of 64,465 lines, 3 timed runs per case.
+Each run column is that run's median MB/s, and the last column is the median of
+the three. The default Scrubber has 93 detectors and finds 35,482 valid matches
+in the corpus. With every detector on there are 127.
+
+| Case | Run 1 | Run 2 | Run 3 | Median MB/s |
+|---|---:|---:|---:|---:|
+| `Scrubber().clean` (93 detectors) | 3.52 | 4.12 | 3.74 | 3.74 |
+| `Scrubber(stable_tokens=True).clean` | 3.73 | 3.54 | 3.64 | 3.64 |
+| `Scrubber(detectors=<all>).clean` (127 detectors) | 1.90 | 1.89 | 1.88 | 1.89 |
+| `Scrubber().scan` | 3.80 | 3.83 | 3.72 | 3.80 |
+
+### After the engine speed-up, 2 MB (older run)
+
+Measured on 2026-12-09, with other test runs sharing the machine.
 `--mb 2 --runs 5` on the mixed corpus: 12,860 lines, five runs per case. The
 default Scrubber finds 7,111 valid matches in it, the same as before the
 speed-up.
@@ -82,7 +98,7 @@ distinct identifiers, and each one costs a validator call. The old engine ran
 the default config at about 0.1 MB/s on this corpus and at 0.02 MB/s on the
 `AB12 ` text.
 
-### Before the engine speed-up, 2 MB (history)
+### Before the engine speed-up, 2 MB (older run)
 
 Measured earlier on 2026-12-09 at commit `779f976`, with `--mb 2 --runs 1`: the
 same 2 MB mixed corpus and one run per case. The default Scrubber found 7,111
@@ -99,7 +115,7 @@ With one run per case these numbers are noisy. `Scrubber().scan` cannot really
 be slower than `Scrubber().clean`, which calls it, so read the spread between
 the four rows as noise of about a factor of 1.5.
 
-### Earlier tree, 10 MB (history)
+### Earlier tree, 10 MB (older run)
 
 Measured earlier the same day with the default settings: a 10 MB corpus of
 64,465 lines and 3 runs per case. At that point the tree had 73 default
