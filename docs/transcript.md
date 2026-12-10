@@ -168,15 +168,17 @@ A few rules keep look-alike output out:
   from its quoted pairs. Two pairs belong together only when no bracket sits between them
   and they are at most 300 characters apart. This holds for a first and a last name, and
   for a `name` or `displayName` and the email next to it.
-- Claude Code's Read output, which numbers every line (`     2→Ana Ruiz <ar@example.com>`),
-  is read as if the numbers were not there, so a contacts file, a CSV export, a YAML file or
-  a CITATION.cff the assistant opened gives the same names as the file itself.
+- In Claude Code's Read output, which numbers every line (`     2→Ana Ruiz <ar@example.com>`),
+  the names before an email, mail headers, CSV rows, header keys, YAML lists and
+  CITATION.cff pairs are read as if the numbers were not there. Shortlog and blame
+  porcelain lines are not read there, and neither is a YAML key indented more than 24
+  columns.
 - A YAML list may sit under its key or at the key's own column (`maintainers:` then
   `- Ana Ruiz`). It ends at the first line that is neither an item nor indented deeper.
-- Words in front of a name are dropped only when they are lowercase, a sentence starter or
-  a contact word (`Please email Ana Ruiz <...>`, `Contact Ana Ruiz <...>`). A capitalized
-  word such as "New" in `New York Times <...>` belongs to the display name, so nothing is
-  registered there.
+- Words in front of a name are dropped only when they are lowercase, a sentence starter, a
+  contact word or a header key word (`Please email Ana Ruiz <...>`, `Hello Ana Ruiz <...>`,
+  `Ping Ana Ruiz <...>`, `Maintainer Ana Ruiz <...>`). A capitalized word such as "New" in
+  `New York Times <...>` belongs to the display name, so nothing is registered there.
 
 `--keep` drops a name found this way like any other, and the report counts it under `kept`.
 
@@ -469,6 +471,11 @@ only after the map.
   is not turned around either, since two words follow the comma. Pass such a name with
   `--name`.
 - A JSON object that holds a display name but no email key is not read.
+- A phrase in front of a name and its email (`Sent by`, `Approved by`, `Forwarded from`,
+  `Reach out to`, `Talk to`) stops the reading, so these lines register nothing. Pass the
+  name with `--name`.
+- An email written with a full-width at sign (`＠`) is redacted, but the name before it is
+  not read as an identity line.
 - `restore` under a Windows-1252 map takes a UTF-8 reply as UTF-8 only when it has a
   character Windows-1252 text almost never produces: one written with a C2 or C3 lead
   byte (such as "é" or "¿") or any 3- or 4-byte character. A UTF-8 reply whose only
