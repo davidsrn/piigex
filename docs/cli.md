@@ -1,11 +1,13 @@
 # Command-line interface
 
 The package installs a `piigex` console script and is also runnable as
-`python -m piigex`. Both forms expose two subcommands:
+`python -m piigex`. Both forms expose four subcommands:
 
 ```text
-piigex scrub   # read stdin, write the redacted output to stdout
-piigex scan    # read stdin, write JSON matches to stdout
+piigex scrub                   # read stdin, write the redacted output to stdout or -o
+piigex scan                    # read stdin, write JSON matches to stdout
+piigex transcript IN           # redact a chat transcript; -o OUT, --map MAP
+piigex restore IN --map MAP    # put the original values back; -o OUT
 ```
 
 ## `piigex scrub`
@@ -23,7 +25,7 @@ echo "DNI 12345678Z and IBAN GB29NWBK60161331926819" | piigex scrub
 |---|---|
 | `--detectors NAME[,NAME...]` | run only the named detectors (overrides defaults) |
 | `--exclude NAME[,NAME...]` | drop named detectors from the active set |
-| `--regions CODE[,CODE...]` | restrict the default set to these ISO-2 region codes (e.g. `es,intl`) |
+| `--regions CODE[,CODE...]` | restrict the default set to these ISO-2 region codes (e.g. `es,intl`); codes are case-insensitive |
 | `--prefer CODE_OR_NAME[,...]` | break equal-length label ties in favour of these regions or detectors (e.g. `us,gb`) |
 | `--min-feasibility {high,medium,low}` | drop default detectors weaker than this tier (default: `medium`) |
 | `--no-validate` | skip checksum validation; redact every shape-level match |
@@ -36,7 +38,7 @@ echo "DNI 12345678Z and IBAN GB29NWBK60161331926819" | piigex scrub
 Input is read as UTF-8 whatever the locale is (a UTF-8 byte order mark is dropped).
 Bytes that are not valid UTF-8 are kept as they are and written back unchanged, so a
 Windows-1252 file comes out with its own bytes, only the identifiers replaced. Line
-endings are kept too. Before this release `scrub` used the locale encoding, which is
+endings are kept too. Before 0.9.0 `scrub` used the locale encoding, which is
 often Windows-1252 on Windows. With `--json` the input must be UTF-8, as RFC 8259 asks;
 other bytes exit with status 2 and nothing written.
 
@@ -128,9 +130,13 @@ Options, refusal rules and exit codes are in [transcript.md](transcript.md).
 
 ## Exit codes
 
-`0` on success. Argparse-driven argument errors, a refused path and a failed
-write return `2`. Validation failures inside a payload do not affect the exit code.
-They just produce matches with `valid: false`.
+- `0`: success.
+- `1`: `piigex transcript` strict audit failure.
+- `2`: an argparse argument error, a refused path, a failed write, or invalid JSON
+  input to `scrub --json` or `scan --json` (`piigex: invalid JSON input ...`).
+
+Validation failures inside a payload do not affect the exit code. They just produce
+matches with `valid: false`.
 
 ## Piping patterns
 
