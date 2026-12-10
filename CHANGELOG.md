@@ -484,6 +484,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- On Windows, `piigex transcript` and `piigex scrub` retry a rename for about 0.3 s
+  when it fails with "Access is denied": a virus scanner or the search indexer can hold
+  a just-written map open for a moment. A lasting failure still exits 2 as before.
 - `clean_json` with `stable_tokens=True` and no persistent `TokenMap` used a new map
   for every string, so two fields could both become `{{ES_DNI_1}}` for different
   values. It now uses one map per call, numbering `{{ES_DNI_1}}` and `{{ES_DNI_2}}`.
