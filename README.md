@@ -312,6 +312,13 @@ replaced by `clean()`.
 `validate=False`: shape-match only. This is useful for catching likely PII even when
 the value is truncated or encoded.
 
+Matching ignores how a value is typed. No-break and other Unicode spaces count as
+spaces, full-width and Arabic-Indic digits as ASCII digits, and zero-width characters
+are skipped, while offsets and `Match.value` stay those of the original text. IBANs
+also match in lowercase or with `-` and `.` groups, DNIs as `12.345.678-Z` or
+`12345678-Z`, and emails with accented Latin letters or `%40`. See
+[docs/api.md](docs/api.md#folded-characters-and-separators) for the full list.
+
 ### Stable tokens
 
 ```python

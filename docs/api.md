@@ -159,6 +159,61 @@ the same test samples. Each of them has context keywords.
   by `clean()`. `Match.valid` still reflects the real checksum result, so
   callers can tell shape-only matches apart from checksum-valid ones.
 
+### Folded characters and separators
+
+Detectors match on a folded copy of the text. Every Unicode space (no-break,
+narrow no-break, thin, ideographic) counts as a space, line and paragraph
+separators count as a line break, Unicode hyphens and the minus sign count as `-`,
+full-width ASCII counts as ASCII, and decimal digits of any script (Arabic-Indic,
+Devanagari, Thai, full-width) count as ASCII digits. Zero-width spaces, soft hyphens,
+direction marks and the BOM are ignored. Folding changes matching only:
+`Match.start` and `Match.end` are offsets in the original text, `Match.value` is
+always `text[start:end]` with the folded characters as written, and the text around
+a match comes back byte for byte.
+
+```python
+from piigex import clean, scan
+
+clean("IBAN ES91\xa02100\xa00418\xa04502\xa00005\xa01332 ok")
+# -> "IBAN {{IBAN}} ok"
+text = "card ٤١١١١١١١١١١١١١١١"  # Arabic-Indic digits
+[m] = scan(text)
+m.start, m.end, m.value == text[5:]
+# -> (5, 21, True)
+```
+
+When the text holds a character that folds, the engine also runs the same detectors
+on the original text, so folding never redacts less than matching without it. A
+zero-width space can join two numbers into one that no detector accepts
+(`4111111111111111`, U+200B, `1234`); the card is still found on the original text. Where a
+folded match covers only part of such a match, the rest is reported as a fragment
+with its own label, and a mask hides the fragment as a fixed run of 8 characters.
+Characters outside the Basic Multilingual Plane, such as mathematical digits, are not
+folded.
+
+A few detectors also accept more separators, each with the same checksum:
+
+- `intl_iban`: lowercase, groups split by spaces, `-` or `.` (one kind per value),
+  and one line break between two space-separated groups. When a spaced IBAN is
+  followed by a short word or number that the pattern reads as one more group
+  (`... 1332 AND more`, `... 1332 2024`), the match is cut back to the longest form
+  that passes the checksum. Mixed case (`Es91`) and mixed separators are not
+  accepted.
+- `es_dni`: `12345678-Z`, `12.345.678-Z`, `12345678 Z` and `12345678z`. A lowercase
+  letter after a space is not accepted, because Spanish `y`, `a`, `o` and `e` are
+  words. `es_nie`: a `-` after the first letter and a `-` or space before the check
+  letter, and an all-lowercase form.
+- `intl_credit_card`: groups split by dots, or one line break in place of one space.
+- `intl_email`: Latin letters with accents in the local part and the domain, in
+  composed or decomposed form, `%40` for `@`, and punycode TLDs such as `xn--p1ai`.
+  Addresses written in other scripts (Cyrillic, Greek, CJK) are not matched.
+
+Stable tokens and hash digests use the folded value, so the ASCII and Arabic-Indic
+spellings of one card number, or the composed and decomposed spellings of one email,
+share a token. The map keeps the first raw spelling it sees. When one text holds
+two spellings of a value, `restore` puts back the first spelling for both, so the
+restored text can differ from the input there.
+
 ### Tokens
 
 `token_format` controls the placeholder string. The token name is substituted

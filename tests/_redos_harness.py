@@ -137,6 +137,18 @@ SCALED_UNITS: list[tuple[str, str, str, str]] = [
     # One trigger (a non-word character, then an uppercase letter) every 165
     # characters, inside a run that a greedy [\w+/]* class can eat to the end.
     ("sparse_trigger", "", "+A" + "b" * 163, ""),
+    # Tolerant matching (docs/specs/tolerant-matching.md): text the engine folds
+    # (NBSP groups, zero-width spaces between digits), IBAN-like groups split by
+    # line breaks, runs of Latin letters before an @, and groups whose candidates
+    # fail the checksum, so the engine tries every shorter end.
+    ("nbsp_digit_groups", "", "1234\u00a0", ""),
+    ("zwsp_digits", "", "1\u200b", ""),
+    ("upper_digit_newline", "", "AB12\n", ""),
+    ("latin_before_at", "", "\u00e9", "@example.com"),
+    ("latin_marks_before_at", "", "e\u0301", "%40example.com"),
+    ("retreat_upper_digit_space", "IBAN ", "AB12 ", "AND"),
+    ("retreat_lower_digit_space", "", "ab12 ", ""),
+    ("retreat_upper_digit_dash", "", "AB12-", ""),
 ]
 
 _LOOKBEHIND = re.compile(r"^\(\?<!(?:\\.|\[(?:\\.|[^\]])*\]|[^)])*\)")

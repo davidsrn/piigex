@@ -4,12 +4,15 @@ It runs on a live Scrubber's detector lists and settings, so the equivalence
 test can compare the current engine with this one on the same configuration.
 Do not optimise this file: it is the behavioural reference. The context keyword
 step from M2.1 is written here the plain way: every candidate is validated, and
-every keyword pattern runs on every tie.
+every keyword pattern runs on every tie. Folding, retreat and the floor scan of
+M6.3 (docs/specs/tolerant-matching.md) are written from the spec, character by
+character, without importing piigex._fold.
 """
 
 from __future__ import annotations
 
 import re
+import unicodedata
 from bisect import bisect_left, bisect_right
 
 from piigex import Scrubber
@@ -17,6 +20,43 @@ from piigex.detectors.base import Detector
 from piigex.types import Match
 
 WINDOW = 48
+REMOVED = {0x00AD, 0x034F, 0x061C, 0x180E, 0xFEFF, *range(0x200B, 0x2010)}
+REMOVED |= {*range(0x202A, 0x202F), *range(0x2060, 0x2065), *range(0x2066, 0x206A)}
+
+
+def fold_char(c: str) -> str:
+    o = ord(c)
+    if o < 128 or o > 0xFFFF:
+        return c
+    if o in REMOVED:
+        return ""
+    category = unicodedata.category(c)
+    if category == "Zs":
+        return " "
+    if category in ("Zl", "Zp"):
+        return "\n"
+    if 0x2010 <= o <= 0x2015 or o == 0x2212:
+        return "-"
+    if 0xFF01 <= o <= 0xFF5E:
+        return chr(o - 0xFEE0)
+    digit = unicodedata.decimal(c, None)
+    return c if digit is None else str(digit)
+
+
+def fold(text: str) -> tuple[str, list[int]]:
+    # The folded text, and for each of its characters the original index.
+    out: list[str] = []
+    index: list[int] = []
+    for i, c in enumerate(text):
+        f = fold_char(c)
+        if f:
+            out.append(f)
+            index.append(i)
+    return "".join(out), index
+
+
+def overlaps(a: Match, b: Match) -> bool:
+    return a.start < b.end and b.start < a.end
 
 
 def keyword_regex(keywords: tuple[str, ...]) -> re.Pattern[str]:
@@ -71,10 +111,72 @@ class ReferenceEngine:
         }
 
     def scan(self, text: str) -> list[Match]:
-        results = self._scan_main(text)
+        return self.scan_marked(text)[0]
+
+    def scan_marked(self, text: str) -> tuple[list[Match], frozenset[tuple[int, int]]]:
+        results, fixed = self._scan_folded(text)
         if self._grouped:
             results = self._merge_grouped(text, results)
-        return results
+        return results, frozenset(fixed)
+
+    def _scan_folded(self, text: str) -> tuple[list[Match], set[tuple[int, int]]]:
+        folded, index = fold(text)
+        if folded == text:
+            return self._scan_main(text, retreat=True), set()
+        index.append(len(text))
+        mapped: list[Match] = []
+        for m in self._scan_main(folded, retreat=True):
+            start = index[m.start]
+            end = index[m.end - 1] + 1 if m.end > m.start else start
+            mapped.append(Match(m.name, m.token, start, end, text[start:end], m.valid))
+        floor = self._scan_main(text, retreat=True)
+        strong_mapped = [m for m in mapped if self._strong(m)]
+        covered: set[int] = set()
+        for m in strong_mapped:
+            covered.update(range(m.start, m.end))
+        kept: list[Match] = []
+        fixed: set[tuple[int, int]] = set()
+        for r in floor:
+            if not self._strong(r):
+                continue
+            if r.start == r.end:
+                if r.start not in covered and not any(
+                    m.start == m.end == r.start for m in strong_mapped
+                ):
+                    kept.append(r)
+                continue
+            pieces: list[tuple[int, int]] = []
+            for p in range(r.start, r.end):
+                if p in covered:
+                    continue
+                if pieces and pieces[-1][1] == p:
+                    pieces[-1] = (pieces[-1][0], p + 1)
+                else:
+                    pieces.append((p, p + 1))
+            if pieces == [(r.start, r.end)]:
+                kept.append(r)
+                continue
+            for a, b in pieces:
+                kept.append(Match(r.name, r.token, a, b, text[a:b], r.valid))
+                fixed.add((a, b))
+        out = list(kept)
+        for m in mapped:
+            if not self._strong(m) and any(overlaps(m, k) for k in kept):
+                continue
+            out.append(m)
+        out.sort(key=lambda m: (m.start, m.end))
+        return out, fixed
+
+    def _retreated(self, det: Detector, text: str, start: int, end: int) -> int | None:
+        for k in range(end - 1, start, -1):
+            if (
+                text[k] in det._retreat_seps
+                and text[k - 1].isalnum()
+                and det.pattern.fullmatch(text, start, k)
+                and det.validate(text[start:k])
+            ):
+                return k
+        return None
 
     def _strong(self, m: Match) -> bool:
         return m.valid or not self._validate
@@ -156,7 +258,7 @@ class ReferenceEngine:
         rank = self._prefer_rank
         return bool(rank) and rank[cand.name] < rank[same[0].name]
 
-    def _scan_main(self, text: str) -> list[Match]:
+    def _scan_main(self, text: str, retreat: bool) -> list[Match]:
         results: list[Match] = []
         invalid: list[Match] = []
         if not self._main:
@@ -175,7 +277,12 @@ class ReferenceEngine:
                     continue
                 value = dm.group(0)
                 valid = det.validate(value)
-                candidates.append((det, dm.end(), value, valid))
+                end = dm.end()
+                if retreat and self._validate and det._retreat_seps and not valid:
+                    k = self._retreated(det, text, start, end)
+                    if k is not None:
+                        end, value, valid = k, text[start:k], True
+                candidates.append((det, end, value, valid))
             if not candidates:
                 pos = start + 1
                 continue
