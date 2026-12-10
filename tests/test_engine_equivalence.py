@@ -156,6 +156,10 @@ def _corpus() -> list[str]:
     rng.shuffle(order)
     for i in range(0, len(order), 8):
         texts.append("".join(v + rng.choice(SEPARATORS) for v in order[i : i + 8]))
+    # And once on its own line: a random neighbour can glue onto a sample (a "-" or
+    # "_" next to an API key) and hide the only valid value of a detector whenever a
+    # new test literal or fixture shifts the shuffle.
+    texts.append("\n".join(lits))
     texts += ["", " ", "\n", "AB12 " * 40, "1" * 200, "A" * 200, "\u00e9" * 20]
     return texts
 
