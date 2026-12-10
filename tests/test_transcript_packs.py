@@ -386,6 +386,13 @@ def test_cross_language_lines_register_nothing(text: str) -> None:
     assert names(text) == []
 
 
+@pytest.mark.parametrize(
+    "text", ["Hei Dag Hansen,", "Mvh Ingrid", "Merhaba adım Ayşe", "Ayşe Hanım geldi."]
+)
+def test_documented_limits(text: str) -> None:
+    assert names(text) == []
+
+
 def test_bare_adim_counts_after_punctuation() -> None:
     assert names("Merhaba, adım Ayşe Yılmaz.") == ["Ayşe Yılmaz"]
     assert names("Selam! Adım Ayşe Yılmaz.") == ["Ayşe Yılmaz"]
