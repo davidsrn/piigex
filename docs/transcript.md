@@ -118,12 +118,45 @@ counted in the report.
 - Large integers (6 or more digits) stored as JSON numbers. A replaced number becomes a
   JSON string holding the token.
 
+## Languages
+
+Self-introductions, "I am" forms, greetings, sign-offs and honorifics are recognized in
+fifteen languages: English, Spanish, French, German, Italian, Portuguese, Dutch, Polish,
+Czech, Swedish, Danish, Norwegian (Bokmål), Finnish, Romanian and Turkish. All of them are
+always on. One example per anchor kind for the last eight:
+
+| Language | Introduction | "I am" | Greeting | Sign-off line | Honorific |
+|---|---|---|---|---|---|
+| Polish | Nazywam się Anna Kowalska | Jestem Anna Kowalska | Cześć Anna! | Pozdrawiam, | Pani Anna Kowalska |
+| Czech | Jmenuji se Jana Nováková | Jsem Jana Nováková | Dobrý den, Jana Nováková, | S pozdravem | Paní Jana Nováková |
+| Swedish | Jag heter Sara Lindqvist | Jag är Sara Lindqvist | Hej Sara! | Med vänliga hälsningar | none |
+| Danish | Jeg hedder Mette Nielsen | Jeg er Mette Nielsen | Kære Mette, | Med venlig hilsen | none |
+| Norwegian | Jeg heter Ingrid Hansen | Jeg er Ingrid Hansen | Hei Ingrid! | Med vennlig hilsen | none |
+| Finnish | Nimeni on Aino Virtanen | Olen Aino Virtanen | Hei Aino! | Ystävällisin terveisin | none |
+| Romanian | Mă numesc Ioana Popescu | Sunt Ioana Popescu | Bună ziua, Ioana Popescu! | Cu stimă, | Doamna Ioana Popescu |
+| Turkish | Benim adım Ayşe Yılmaz | none | Merhaba Ayşe! | Saygılarımla, | Sayın Ayşe Yılmaz |
+
+A sign-off counts when the name is alone on the next non-empty line. As in the other
+languages, an "I am" form needs at least two name words, so "Jestem Anna" registers
+nothing. Turkish has no "I am" cue because "ben" is also an English given name, and the
+bare Turkish "adım" counts only at the start of a line or after `.`, `!`, `?`, `,` or `:`,
+since it also means "step". "Pan" and "Pani" need two name words, which keeps "the Pan
+Pacific" out.
+
+Each of these languages has its own weekdays, months, nationalities, words for "everyone"
+and "world", polite pronouns and about 300 common words. They are checked only after that
+language's own cues, so "Dziękuję Bardzo!", "Hej Världen!" and "Merhaba Dünya!" register
+nothing, and an English or Spanish line gives the same result as before. Spellings without
+diacritics ("nazywam sie", "multumesc", "benim adim") and the Romanian cedilla letters ("ş",
+"ţ") work like the accented ones. A Turkish case ending after an apostrophe is cut, so
+"Adım Ayşe Yılmaz'dır" registers "Ayşe Yılmaz" and a later "Yılmaz" is redacted.
+
 ## What is not redacted
 
 - Names with no anchor. A name is found from a self-introduction ("my name is", "me
-  llamo", "je m'appelle" and so on in seven languages), a greeting or sign-off, an
-  honorific, a speaker label in a plain-text log, a git `Author:` line, a name field in
-  JSON, or `--name`. A name that is only mentioned ("Ana Ruiz asked me") is not found
+  llamo", "je m'appelle" and so on in fifteen languages, see [Languages](#languages)), a
+  greeting or sign-off, an honorific, a speaker label in a plain-text log, a git `Author:`
+  line, a name field in JSON, or `--name`. A name that is only mentioned ("Ana Ruiz asked me") is not found
   unless you pass it with `--name`. Finding names without an anchor needs a language
   model, which piigex does not use.
 - Postal addresses. Street names, house numbers and postcodes are free text with no
@@ -132,7 +165,10 @@ counted in the report.
   reminders. "my name is" inside a file the assistant read does not register a person,
   but a git `Author:` line there does.
 - A first or last name that is also a common word (Will, Mark, Rosa) is not redacted on
-  its own unless you pass the name with `--name`. The full name is still redacted.
+  its own unless you pass the name with `--name`. The full name is still redacted. For a
+  person found only through the cues of the eight added languages, a word that is common
+  in that language counts the same way: after "Jag heter Liv Lindqvist", "Liv" alone is
+  left in place, because "liv" is also the Swedish word for "life".
 - JSON keys. They are schema, not content. The audit warns when a known name or a
   valid identifier appears in a key.
 - Opaque values: UUIDs, timestamps, long base64 blobs such as thinking signatures and
@@ -236,6 +272,20 @@ only after the map.
 ## Known limits
 
 - Names need an anchor (see above). Pass people who are only mentioned with `--name`.
+- Inflected later mentions are not found. After "Nazywam się Anna Kowalska", the forms
+  "Kowalskiej" and the vocative "Anno" stay; after "Olen Aino Virtanen", so does
+  "Virtasen".
+- A name that is already a common word in one of the first seven languages stays missed
+  after a greeting or "I am" cue: "Hei Dag Hansen," registers nothing, because "dag" is
+  Dutch for "day".
+- The Turkish titles written after the name, "Hanım" and "Bey", are not covered.
+- The Nordic one-line sign-off "Mvh Ingrid" is not covered. The name has to be on the
+  line after "Mvh".
+- The bare Turkish "adım" right after a greeting with no punctuation ("Merhaba adım
+  Ayşe") is not covered; "Merhaba, adım Ayşe" is.
+- Speaker labels in the added languages ("Użytkownik:", "Asystent:", "Kullanıcı:",
+  "Käyttäjä:", "Användare:") are not in the label stoplist yet, so a label like that
+  which starts several lines can register as a person.
 - An account that only appears in Claude Code's encoded folder form
   (`C--Users-mnunez-repo`) and never in a real path is not registered, because the
   encoded form cannot tell where a name with a dash ends. The report has a note when
