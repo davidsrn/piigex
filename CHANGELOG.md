@@ -505,8 +505,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   nothing written. A value that cannot be written as UTF-8 (a lone surrogate from a
   JSON `\ud800` escape) also exits 2 with nothing written. When writing to standard
   output fails after the map was written, the map is put back as it was.
-- A context keyword now outranks `prefer` when it picks a label. A caller with
-  `prefer=["us"]` still gets `pl_pesel` for a number written after "PESEL". This
+- A context keyword now outranks `prefer` when it picks a label.
+  `Scrubber(prefer=["hr"])` still labels `PESEL 96481834803` as `pl_pesel`, while the
+  bare `96481834803` is `hr_oib`. This
   only happens when a keyword of one of the tied detectors is in range; otherwise
   `prefer` works as before.
 - The scan engine is much faster. Measured with `scripts/bench.py` on a busy machine

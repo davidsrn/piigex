@@ -1,9 +1,12 @@
 # Python API
 
-All public names are re-exported from the top-level `piigex` package.
+The public names below are re-exported from the top-level `piigex` package. The
+`Mask` and `Hash` strategies live in `piigex.strategies`, and the secrets preset in
+`piigex.presets`.
 
 ```python
 from piigex import Scrubber, clean, scan, clean_json, scan_json, Match
+from piigex import TokenMap, restore, TranscriptRedactor
 ```
 
 The package includes a `py.typed` marker, so all signatures below are visible
@@ -107,7 +110,8 @@ and `prefer=[]` behave the same as leaving it out.
 
 A context keyword outranks `prefer`. The keyword is evidence about one
 occurrence, while `prefer` is a default for the whole text, so
-`Scrubber(prefer=["us"])` still labels `PESEL 96481834803` as `pl_pesel`.
+`Scrubber(prefer=["hr"])` still labels `PESEL 96481834803` as `pl_pesel`, while the
+bare `96481834803` is `hr_oib`.
 Without a keyword in range, `prefer` decides as before. Two tied detectors
 whose keywords sit at the same distance also fall back to `prefer`, then to
 alphabetical order.
@@ -299,7 +303,8 @@ Scrubber.clean_json(obj: Any, *, token_map: TokenMap | None = None) -> Any
 ```
 
 Both walk nested dicts, lists, and tuples. They only touch string values.
-Keys, numbers, booleans, `None`, and the surrounding structure are preserved.
+Keys, numbers, booleans, `None`, and the surrounding structure are preserved,
+except 4+ digit values under credential keys when `secrets_assignment` is on.
 Unknown types pass through unchanged. `clean_json` applies the strategy to string
 values and keyed secrets, and uses one `TokenMap` for the whole object, so with
 `stable_tokens=True` two different DNIs in two fields become `{{ES_DNI_1}}` and
@@ -477,8 +482,8 @@ rules apply to every candidate.
 
 On 9- and 10-digit Luhn-valid values with no keyword nearby, cross-region
 collisions can occur: the value is always redacted, but the token label reflects
-whichever detector comes first alphabetically. Known collisions are listed in
-[docs/collisions.md](collisions.md). Using `Scrubber(detectors=[...])` to enable
+whichever detector comes first alphabetically. Collisions among the test samples
+are listed in [docs/collisions.md](collisions.md). Using `Scrubber(detectors=[...])` to enable
 only the detectors you need removes the ambiguity entirely.
 
 ## Token naming
@@ -487,7 +492,7 @@ Token strings follow two conventions:
 
 | Category | Convention | Examples |
 |---|---|---|
-| Regional detectors | `{CC}_{CODE}` — ISO 3166-1 alpha-2 country code, underscore, mnemonic in SCREAMING\_SNAKE\_CASE | `ES_DNI`, `US_SSN`, `GB_NINO`, `FR_SIREN` |
+| Regional detectors | `{CC}_{CODE}`: ISO 3166-1 alpha-2 country code, underscore, mnemonic in SCREAMING\_SNAKE\_CASE | `ES_DNI`, `US_SSN`, `GB_NINO`, `FR_SIREN` |
 | International detectors | Unprefixed mnemonic | `IBAN`, `EMAIL`, `MAC`, `BIC`, `CREDIT_CARD`, `EU_VAT`, `IPV4`, `IPV6` |
 
 The one exception is `INTL_PHONE_E164`, which carries an explicit `INTL_` prefix
