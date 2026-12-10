@@ -9,6 +9,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Identity lines in transcripts.** `piigex transcript` now finds names on lines that pair
+  a name with an address, a commit or a role, in tool output and code blocks as well as in
+  the conversation. The shapes are a name before `<email>` (also after `Commit:`, in `git
+  log --format='%an <%ae>'` output and in `On ..., Name <email> wrote:`), `From:`, `To:`,
+  `Cc:`, `Bcc:` and `Reply-To:` headers, `git shortlog` blocks, `git blame` lines and
+  porcelain `author` lines, header keys such as `owner:` and `maintainers:` with YAML lists
+  and CITATION.cff name pairs, CSV exports with an email column, "This is Name from ..." in
+  the conversation, and JSON name fields (`firstName` with `lastName`, `name` under
+  `contact` or beside an email, `displayName` beside an email, `"authors": [...]`), both
+  parsed and inside tool output text, where a pair counts only within 300 characters. These
+  lines are also read inside Claude Code's numbered Read output. A name must be 2 to 4
+  words. Titles stay outside the token, middle initials are dropped, and `Last, First` is
+  turned around in mail headers, quoted display names and quoted CSV name fields. The name
+  as written becomes one token, and an initial never becomes an alias. Team, service,
+  company and calendar display names and placeholders such as `Foo Bar` or `John Doe` are
+  skipped through two new word lists, and `--keep` drops a name found this way like any
+  other. A person another cue found keeps the aliases that cue gives. Output for the
+  bundled sample transcripts is unchanged. The new anchors and their known limits are
+  described in docs/transcript.md.
+
 - `Detector.needs_context`: a pattern for values that count only after one of the
   detector's `context` keywords on the same line, or under a JSON key that names one.
 

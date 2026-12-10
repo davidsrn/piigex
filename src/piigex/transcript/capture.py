@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import bisect
+import csv
 import getpass
 import re
 import socket
@@ -49,6 +51,9 @@ class NameCandidate:
     # before the cut. The registry keeps every variant of that name too.
     raw_tokens: tuple[str, ...] = ()
     raw_words: tuple[str, ...] = ()
+    # Set by an identity anchor whose name was written with initials or reordered: raw_tokens
+    # then hold the stretch as written and raw_words the name words.
+    written: bool = False
 
     @property
     def name(self) -> str:
@@ -921,6 +926,86 @@ MAC_HOST_PERSON = re.compile(
     r"(?P<n>[A-Z][a-z]{1,30})s-(?:MacBook-Pro|MacBook-Air|MacBook|MBP|iMac|Mac-mini)(?:-\d{1,3})?"
 )
 
+# --- identity anchor patterns ---------------------------------------------------------------
+
+INTRO_FROM = re.compile(r"(?<![^\W_])(?i:this[ \t]is|it's|it’s)[ \t]{1,3}")
+_FROM_AFTER = re.compile(r" from(?![^\W_])")
+_ANGLE_EMAIL = re.compile(
+    r"<(?:(?P<local>[\w.+-]{1,64})@[\w-]{1,63}(?:\.[\w-]{1,63}){1,8}|\{\{EMAIL_\d{1,9}\}\})>"
+)
+_ROBOT_LOCALS = ("noreply", "no-reply", "donotreply", "mailer-daemon", "postmaster", "bounce")
+_POSTNOMINAL = re.compile(r",[ \t]{0,3}(?:(?i:jr|sr|phd|md|mba|esq)\.?|III|II)[ \t]{0,3}\Z")
+_DOT_LETTER = re.compile(r"\.(?=[^\W\d_])")
+MAIL_HEADER = re.compile(
+    r"^[ \t]{0,24}(?i:from|to|cc|bcc|reply-to):[ \t]{0,8}(?P<v>[^\n]{1,2000})", re.MULTILINE
+)
+_MAIL_SPLIT = re.compile(r";|(?<=>)[ \t]{0,8},")
+SHORTLOG_LINE = re.compile(r"^[ \t]{0,12}(?P<n>\d{1,9})\t(?P<v>[^\t\r\n]{1,120})\r?$", re.MULTILINE)
+SHORTLOG_DEFAULT = re.compile(r"^(?P<v>[^\s(][^\n(]{0,119}?) \(\d{1,9}\):\r?\n {2}", re.MULTILINE)
+_SHORTLOG_END = re.compile(r"\(\d{1,9}\):\r?\n {2}")
+BLAME = re.compile(
+    r"^\^?[0-9a-f]{7,40}[ \t]{1,4}(?:[^\s(][^\s(]{0,200}[ \t]{1,4})?"
+    r"\((?P<v>[^\n()\d][^\n()]{0,119}?)[ \t]{1,40}\d{4}-\d\d-\d\d[ \t]\d\d:\d\d:\d\d"
+    r"[ \t][+-]\d{4}[ \t]{1,8}\d{1,7}\)",
+    re.MULTILINE,
+)
+PORCELAIN = re.compile(
+    r"^(?P<k>author|committer) (?P<v>[^\n]{1,120}?)\r?\n(?P=k)-mail <", re.MULTILINE
+)
+# Rules of the identity anchors. The registry builds a person from other cues first.
+IDENTITY_RULES = frozenset(
+    {
+        "identity",
+        "mail_list",
+        "shortlog",
+        "blame",
+        "header_key",
+        "csv",
+        "intro_from",
+        "json_pair",
+        "json_name",
+        "json_list",
+    }
+)
+_HEADER_WORDS = (
+    "author",
+    "owner",
+    "maintainer",
+    "assignee",
+    "reviewer",
+    "reporter",
+    "creator",
+    "contact",
+    "approver",
+    "requester",
+)
+_LIST_WORDS = ("contributors", "members", "attendees")
+HEADER_KEY = re.compile(
+    r"^(?P<i>[ \t]{0,24})(?P<d>[-*+][ \t]{1,4})?(?:\*\*)?(?P<q>[\"']?)(?P<k>(?i:(?:"
+    + "|".join(_HEADER_WORDS)
+    + r")s?|"
+    + "|".join(_LIST_WORDS)
+    + r"))(?P=q)[ \t]{0,4}(?:\*\*)?:(?:\*\*)?(?P<v>(?:[ \t\u00a0][^\n]*)?)$",
+    re.MULTILINE,
+)
+_HEADER_SPLIT = re.compile(r"[,;]| and | & ")
+_YAML_PAIR = re.compile(r"(?P<k>[\w-]{1,40}):(?:[ \t]{1,8}(?P<v>[^\n]{0,2000}))?")
+_COMMENT = re.compile(r"[ \t]#[^\n]*\Z")
+_EMAIL_FIELD = re.compile(r"[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){1,8}")
+TEXT_PAIR = re.compile(
+    r"(?:\"(?P<k1>[\w-]{1,40})\"|\\\"(?P<k2>[\w-]{1,40})\\\"|'(?P<k3>[\w-]{1,40})')"
+    r"[ \t]{0,4}:[ \t]{0,4}"
+    r"(?:\"(?P<v1>[^\"\\\n]{0,300})\"|\\\"(?P<v2>[^\"\\\n]{0,300})\\\"|'(?P<v3>[^'\\\n]{0,300})'"
+    r"|(?P<o>[{\[]))"
+)
+_BRACKET = re.compile(r"[{}\[\]]")
+# The domain of an email that may be a whole CSV field (see _csv_names).
+_CSV_DOMAIN = re.compile(r"[\w-]{1,63}(?:\.[\w-]{1,63}){1,8}")
+_LOCAL_CHAR = re.compile(r"[\w.+-]")
+_READ_PREFIX = re.compile(r"^[ \t]{0,8}\d{1,9}→", re.MULTILINE)
+_QUOTED = re.compile(r"\"([^\"\\\n]{1,300})\"|\\\"([^\"\\\n]{1,300})\\\"|'([^'\\\n]{1,300})'")
+
+
 PATTERNS: tuple[re.Pattern[str], ...] = (
     _WORD,
     STRONG_INTRO,
@@ -950,6 +1035,26 @@ PATTERNS: tuple[re.Pattern[str], ...] = (
     PACK_HONORIFIC,
     PACK_SALUTATION,
     _TR_SUFFIX,
+    _READ_PREFIX,
+    _CSV_DOMAIN,
+    _LOCAL_CHAR,
+    INTRO_FROM,
+    _ANGLE_EMAIL,
+    _POSTNOMINAL,
+    _DOT_LETTER,
+    MAIL_HEADER,
+    _MAIL_SPLIT,
+    SHORTLOG_LINE,
+    SHORTLOG_DEFAULT,
+    BLAME,
+    PORCELAIN,
+    HEADER_KEY,
+    _HEADER_SPLIT,
+    _YAML_PAIR,
+    _EMAIL_FIELD,
+    TEXT_PAIR,
+    _BRACKET,
+    _QUOTED,
 )
 
 
@@ -1595,6 +1700,13 @@ def _cue_names(seg: Segment, out: list[NameCandidate]) -> None:
             parsed,
             partial(_add_weak, order=order, rule="salutation", max_words=3),
         )
+    for m in INTRO_FROM.finditer(text):
+        parsed = parse_name(read_tokens(text, m.end()), strict=True, stop_starters=True)
+        if parsed is None or not _FROM_AFTER.match(text, parsed.end):
+            continue
+        c = _identity_check(parsed, _order(seg, m.end()), "intro_from")
+        if c is not None:
+            out.append(c)
     _pack_cue_names(seg, out)
 
 
@@ -1752,6 +1864,723 @@ def _capitalized(text: str, into: set[str]) -> None:
             into.add(lx.key(w))
 
 
+# --- identity anchors -----------------------------------------------------------------------
+# Lines and keys that name a person beside an address, in git output, under a header key, in a
+# CSV export or in JSON (docs/specs/identity-anchors.md). Every name goes through
+# identity_name and registers as a strong candidate.
+
+
+def _is_title(tok: str) -> bool:
+    return tok.rstrip(".") in _TITLE_WORDS
+
+
+def _is_initial(tok: str) -> bool:
+    letter = tok[:-1] if tok.endswith(".") else tok
+    return len(letter) == 1 and letter.isalpha() and letter.isupper()
+
+
+def _split_glued(toks: Iterable[str]) -> list[str]:
+    out: list[str] = []
+    for tok in toks:
+        start = 0
+        for m in _DOT_LETTER.finditer(tok):
+            if tok[m.end()].isupper():
+                out.append(tok[start : m.end()])
+                start = m.end()
+        out.append(tok[start:])
+    return out
+
+
+# The weak-cue rules decide whether the words are a name. The candidate is strong and does not
+# carry the common-surname mark, so it never adds a single-word alias to a person another cue
+# found.
+def _identity_check(parsed: ParsedName | None, order: Order, rule: str) -> NameCandidate | None:
+    if parsed is None or not 2 <= len(parsed.words) <= 4:
+        return None
+    for w in parsed.words:
+        if lx.is_mailbox_stop(w) or lx.is_org_word(w) or lx.is_placeholder(w):
+            return None
+    if lx.is_placeholder_pair(" ".join(parsed.words)):
+        return None
+    found: list[NameCandidate] = []
+    _add_weak(found, parsed, order, rule, max_words=4)
+    return NameCandidate(parsed.tokens, parsed.words, "strong", order, rule) if found else None
+
+
+def identity_name(
+    stretch: str,
+    reorder: bool = False,
+    *,
+    strict: bool = True,
+    order: Order = (2, 0, 0),
+    rule: str = "identity",
+) -> NameCandidate | None:
+    if len(stretch) > 240:
+        return None
+    shape = _identity_shape(stretch, reorder, strict)
+    if shape is None:
+        return None
+    tokens, words, written = shape
+    if not written:
+        return NameCandidate(tokens, words, "strong", order, rule)
+    return NameCandidate(
+        tokens, words, "strong", order, rule, raw_tokens=written, raw_words=words, written=True
+    )
+
+
+# Tokens, words and, when initials were dropped or the name was turned around, the stretch as
+# written. Shortlog, CSV and JSON repeat the same values, so the results are cached for one
+# capture() call.
+@lru_cache(maxsize=4096)
+def _identity_shape(
+    stretch: str, reorder: bool, strict: bool
+) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]] | None:
+    s = stretch.strip()
+    if len(s) >= 2 and s[0] == s[-1] and s[0] in "\"'":
+        s = s[1:-1].strip()
+    s = _POSTNOMINAL.sub("", s)
+    if not s or len(s) > 120:
+        return None
+    written = s.split()
+    while written and _is_title(written[0]):
+        written.pop(0)
+    if "," in s:
+        if not reorder or s.count(",") != 1:
+            return None
+        before, after = s.split(",")
+        head = _split_glued(after.split())
+        while head and _is_title(head[0]):
+            head.pop(0)
+        given = [t for t in head if not _is_initial(t)]
+        last = _split_glued(before.split())
+        if len(given) != 1 or not head or head[0] != given[0] or not 1 <= len(last) <= 2:
+            return None
+        parts = given + last
+        changed = True
+    else:
+        glued = _split_glued(written)
+        parts = [t for i, t in enumerate(glued) if not (0 < i < len(glued) - 1 and _is_initial(t))]
+        changed = len(parts) != len(glued)
+    c = _identity_check(full_name(" ".join(parts), strict=strict), (0, 0, 0), "")
+    if c is None:
+        return None
+    return c.tokens, c.words, tuple(written) if changed else ()
+
+
+def _add_identity(out: list[NameCandidate], c: NameCandidate | None) -> None:
+    if c is not None:
+        out.append(c)
+
+
+def _robot(local: str | None) -> bool:
+    return local is not None and local.casefold().startswith(_ROBOT_LOCALS)
+
+
+# The stretch before "<": back to the nearest delimiter on the line, or the quoted display
+# name. The scan looks back at most 200 characters, so a long line stays linear.
+def _before_angle(text: str, lt: int) -> tuple[str, int, bool] | None:
+    floor = max(0, lt - 200)
+    start = text.rfind("\n", floor, lt) + 1 or floor
+    head = _POSTNOMINAL.sub("", text[start:lt].rstrip(" \t"))
+    if not head:
+        return None
+    if head[-1] in "\"'":
+        opening = head.rfind(head[-1], 0, len(head) - 1)
+        return None if opening < 0 else (head[opening:], start + opening, True)
+    i = len(head)
+    while i > 0:
+        ch = head[i - 1]
+        if ch in ":;([\t\"'>" or (ch == "," and head[i : i + 1] == " "):
+            break
+        i -= 1
+    return head[i:], start + i, False
+
+
+# A git Author:, Co-authored-by:, Signed-off-by: or Committer: line that already gave a
+# candidate is not read again.
+def _angle_names(seg: Segment, out: list[NameCandidate], git: frozenset[Order]) -> None:
+    text = seg.text
+    done = (
+        {m.end() - 1 for m in GIT_IDENTITY.finditer(text) if _order(seg, m.start(1)) in git}
+        if git
+        else set()
+    )
+    for m in _ANGLE_EMAIL.finditer(text):
+        if m.start() in done or _robot(m.group("local")):
+            continue
+        got = _before_angle(text, m.start())
+        if got is None:
+            continue
+        stretch, at, quoted = got
+        order = _order(seg, at)
+        if quoted:
+            _add_identity(out, identity_name(stretch, True, order=order))
+            continue
+        words = stretch.split()[-10:]
+        # A contact word or a header key in front of a name ("Ping Ana Ruiz", "Maintainer
+        # Ana Ruiz") is never part of it, even where the rest would read as a longer name.
+        while len(words) > 2 and (
+            lx.key(words[0]) in _CONTACT_VERBS
+            or lx.key(words[0]).removesuffix("s") in _HEADER_WORDS
+        ):
+            words = words[1:]
+        while len(words) >= 2:
+            c = identity_name(" ".join(words), order=order)
+            if c is not None:
+                out.append(c)
+                break
+            if not _droppable(words[0]):
+                break
+            words = words[1:]
+
+
+# Words that may come before a name on an identity line ("Please email Ana Ruiz <...>").
+# A capitalized word that is no sentence starter or contact verb belongs to the display name
+# ("New York Times", "Data Protection Officer"), so nothing is dropped after it.
+_CONTACT_VERBS = _keys(["contact", "email", "e-mail", "mail", "write", "ask", "ping", "cc", "via"])
+
+
+def _droppable(word: str) -> bool:
+    k = lx.key(word)
+    if k in _CONTACT_VERBS or k in _SENTENCE_STARTERS:
+        return True
+    if lx.is_org_word(word) or lx.is_placeholder(word):
+        return False
+    return not word[:1].isupper()
+
+
+def _mail_names(seg: Segment, out: list[NameCandidate]) -> None:
+    text = seg.text
+    for m in MAIL_HEADER.finditer(text):
+        order = _order(seg, m.start("v"))
+        for item in _MAIL_SPLIT.split(m.group("v")):
+            found = list(_ANGLE_EMAIL.finditer(item))
+            em = found[-1] if found else None
+            if em is not None and not item[em.end() :].strip() and not _robot(em.group("local")):
+                c = identity_name(item[: em.start()], True, order=order, rule="mail_list")
+                _add_identity(out, c)
+
+
+def _shortlog_names(seg: Segment, out: list[NameCandidate]) -> None:
+    text = seg.text
+    if "\t" in text:
+        runs: list[list[re.Match[str]]] = []
+        for m in SHORTLOG_LINE.finditer(text):
+            prev = runs[-1][-1] if runs else None
+            if prev is not None and text.find("\n", prev.end()) + 1 == m.start():
+                runs[-1].append(m)
+            else:
+                runs.append([m])
+        for run in runs:
+            counts = [int(m.group("n")) for m in run]
+            if len(run) < 2 or any(b > a for a, b in zip(counts, counts[1:], strict=False)):
+                continue
+            for m in run:
+                c = identity_name(
+                    m.group("v"), strict=False, order=_order(seg, m.start("v")), rule="shortlog"
+                )
+                _add_identity(out, c)
+    # The name holds no "(", so a line matches only through its first "(" and the
+    # "(N):" line end that follows it. Lines are read from those ends alone.
+    last = -1
+    for end in _SHORTLOG_END.finditer(text):
+        start = text.rfind("\n", 0, end.start()) + 1
+        if start == last:
+            continue
+        last = start
+        hit = SHORTLOG_DEFAULT.match(text, start)
+        if hit is not None:
+            c = identity_name(
+                hit.group("v"), strict=False, order=_order(seg, hit.start("v")), rule="shortlog"
+            )
+            _add_identity(out, c)
+
+
+def _blame_names(seg: Segment, out: list[NameCandidate]) -> None:
+    text = seg.text
+    pats = (BLAME if "(" in text else None, PORCELAIN if "-mail <" in text else None)
+    for pat in pats:
+        if pat is None:
+            continue
+        for m in pat.finditer(text):
+            c = identity_name(
+                m.group("v"), strict=False, order=_order(seg, m.start("v")), rule="blame"
+            )
+            _add_identity(out, c)
+
+
+def _scalar(value: str) -> str:
+    v = _COMMENT.sub("", value).strip().rstrip(",").strip()
+    if len(v) >= 2 and v[0] == v[-1] and v[0] in "\"'":
+        v = v[1:-1].strip()
+    return v
+
+
+def _split_names(value: str, order: Order, rule: str, out: list[NameCandidate]) -> None:
+    for item in _HEADER_SPLIT.split(value):
+        _add_identity(out, identity_name(item, order=order, rule=rule))
+
+
+def _indent(line: str) -> int:
+    return len(line) - len(line.lstrip(" \t"))
+
+
+def _list_item(fields: dict[str, str], scalar: str | None, order: Order) -> NameCandidate | None:
+    if scalar is not None:
+        em = _ANGLE_EMAIL.search(scalar)
+        name = scalar[: em.start()] if em is not None else scalar
+        return identity_name(_scalar(name), order=order, rule="header_key")
+    if "name" in fields:
+        return identity_name(_scalar(fields["name"]), order=order, rule="header_key")
+    given, family = fields.get("given-names"), fields.get("family-names")
+    if given is None or family is None:
+        return None
+    return identity_name(f"{_scalar(given)} {_scalar(family)}", order=order, rule="json_pair")
+
+
+# A key with an empty value reads the YAML list items below it, at the key's column or deeper:
+# "- Name", "- Name <email>", "- name: Name" or a CITATION.cff "given-names"/"family-names"
+# pair. The list ends at the first line that is neither a "- " item at that column nor
+# deeper. Two keys at one column never read the same line, and a key's column is at most 30,
+# so every line is read a bounded number of times.
+def _yaml_list(
+    seg: Segment, lines: Sequence[tuple[int, str]], at: int, col: int, out: list[NameCandidate]
+) -> None:
+    items: list[tuple[int, dict[str, str], str | None]] = []
+    item_indent = -1
+    for i in range(at + 1, len(lines)):
+        off, line = lines[i]
+        if not line.strip():
+            continue
+        ind = _indent(line)
+        body = line.strip()
+        dash = body.startswith("- ") or body == "-"
+        if ind < col or (ind == col and not dash):
+            break
+        if dash and (not items or ind <= item_indent):
+            item_indent = ind
+            items.append((off, {}, None))
+            body = body[2:].strip()
+        elif not items or ind <= item_indent:
+            break
+        pm = _YAML_PAIR.fullmatch(body)
+        _off, fields, scalar = items[-1]
+        if pm is not None:
+            fields[pm.group("k").casefold()] = pm.group("v") or ""
+        elif body and scalar is None and not fields:
+            items[-1] = (_off, fields, body)
+    for off, fields, scalar in items:
+        _add_identity(out, _list_item(fields, scalar, _order(seg, off)))
+
+
+def _header_names(seg: Segment, out: list[NameCandidate]) -> None:
+    text = seg.text
+    lines: list[tuple[int, str]] = []
+    starts: list[int] = []
+    for m in HEADER_KEY.finditer(text):
+        key = m.group("k").casefold()
+        value = m.group("v").strip()
+        if value:
+            if key not in _LIST_WORDS:
+                _split_names(_scalar(value), _order(seg, m.start("v")), "header_key", out)
+            continue
+        if not lines:
+            lines = list(_lines(text))
+            starts = [off for off, _ in lines]
+        col = len(m.group("i")) + len(m.group("d") or "")
+        _yaml_list(seg, lines, bisect.bisect_right(starts, m.start()) - 1, col, out)
+
+
+_CSV_EMAIL_HEADS = frozenset({"email", "e-mail", "mail", "email address"})
+_CSV_NAME_HEADS = frozenset(
+    {"name", "full name", "full_name", "contact", "contact name", "customer", "customer name"}
+)
+_CSV_FIRST_HEADS = frozenset({"first name", "first_name", "firstname", "given name"})
+_CSV_LAST_HEADS = frozenset({"last name", "last_name", "lastname", "surname", "family name"})
+
+
+def _csv_delimiter(line: str) -> str | None:
+    found = [(i, d) for d in ",;\t" if (i := line.find(d)) >= 0]
+    return min(found)[1] if found else None
+
+
+def _csv_row(line: str, delimiter: str) -> list[str]:
+    try:
+        return [
+            f.strip() for f in next(csv.reader([line], delimiter=delimiter, skipinitialspace=True))
+        ]
+    except (csv.Error, StopIteration):
+        return []
+
+
+def _is_email(value: str) -> bool:
+    return _EMAIL_FIELD.fullmatch(value) is not None
+
+
+def _first_col(heads: Sequence[str], options: frozenset[str]) -> int | None:
+    return next((i for i, h in enumerate(heads) if h in options), None)
+
+
+def _csv_block(
+    seg: Segment, block: Sequence[tuple[int, str]], delimiter: str, out: list[NameCandidate]
+) -> None:
+    rows = [(off, line, _csv_row(line, delimiter)) for off, line in block]
+    heads = [f.casefold() for f in rows[0][2]]
+    header = not any(_is_email(f) for f in rows[0][2]) and any(h in _CSV_EMAIL_HEADS for h in heads)
+    name_col = first_col = last_col = None
+    if header:
+        name_col = _first_col(heads, _CSV_NAME_HEADS)
+        if name_col is None:
+            first_col = _first_col(heads, _CSV_FIRST_HEADS)
+            last_col = _first_col(heads, _CSV_LAST_HEADS)
+            if first_col is None or last_col is None:
+                return
+    for off, line, row in rows[1:] if header else rows:
+        if not any(_is_email(f) for f in row):
+            continue
+        order = _order(seg, off)
+        if name_col is not None:
+            if name_col < len(row):
+                field = row[name_col]
+                quoted = f'"{field}"' in line
+                _add_identity(out, identity_name(field, quoted, order=order, rule="csv"))
+        elif first_col is not None and last_col is not None:
+            if max(first_col, last_col) < len(row):
+                name = f"{row[first_col]} {row[last_col]}"
+                _add_identity(out, identity_name(name, order=order, rule="csv"))
+        elif len(row) == 2 and _is_email(row[0]) != _is_email(row[1]):
+            name = row[1] if _is_email(row[0]) else row[0]
+            _add_identity(out, identity_name(name, order=order, rule="csv"))
+
+
+# Only a block with a row whose field is exactly an email gives a name, and a line without
+# ",", ";" or a tab never belongs to a block. So the blocks are worked out only in the runs of
+# delimited lines around a line that can hold such a field, with the same result as reading
+# every line.
+def _csv_names(seg: Segment, out: list[NameCandidate]) -> None:
+    text = seg.text
+    if "@" not in text:
+        return
+    done = -1
+    for at in _field_emails(text):
+        if at < done:
+            continue
+        start = text.rfind("\n", 0, at + 1) + 1
+        end = text.find("\n", at + 1)
+        end = len(text) if end < 0 else end
+        if not _has_delimiter(text, start, end):
+            continue
+        while start > 0:
+            prev = text.rfind("\n", 0, start - 1) + 1
+            if not _has_delimiter(text, prev, start - 1):
+                break
+            start = prev
+        while end < len(text):
+            nxt = text.find("\n", end + 1)
+            nxt = len(text) if nxt < 0 else nxt
+            if not _has_delimiter(text, end + 1, nxt):
+                break
+            end = nxt
+        _csv_run(seg, text, start, end, out)
+        done = end
+
+
+# Start offsets of emails that may be a whole CSV field: only blanks stand between the email
+# and a delimiter, a quote or the line end on each side. A quote right next to the email must
+# itself sit next to blanks and a delimiter, the line end or another quote, or be a closing
+# quote that csv.reader joins to email characters. So a JSON value such as "email": "a@b.c"
+# fails, as its quote follows a colon. Every email that is a field after csv.reader and
+# strip() passes; some that are not pass too, which only costs a read.
+def _field_emails(text: str) -> Iterator[int]:
+    at = text.find("@")
+    while at >= 0:
+        start = at
+        while start > 0 and at - start < 65 and _LOCAL_CHAR.match(text, start - 1):
+            start -= 1
+        dm = _CSV_DOMAIN.match(text, at + 1)
+        if (
+            0 < at - start <= 64
+            and dm is not None
+            and _field_edge(text, start, -1)
+            and _field_edge(text, dm.end(), 1)
+        ):
+            yield start
+        at = text.find("@", at + 1)
+
+
+def _field_edge(text: str, pos: int, step: int) -> bool:
+    i = pos - 1 if step < 0 else pos
+    if 0 <= i < len(text) and text[i] == '"':
+        i += step
+        if 0 <= i < len(text) and (text[i] == '"' or _LOCAL_CHAR.match(text, i)):
+            return True
+    while 0 <= i < len(text):
+        ch = text[i]
+        if ch in ',;\t"\n':
+            return True
+        if not ch.isspace():
+            return False
+        i += step
+    return True
+
+
+def _has_delimiter(text: str, start: int, end: int) -> bool:
+    return any(text.find(d, start, end) >= 0 for d in ",;\t")
+
+
+def _csv_run(seg: Segment, text: str, start: int, end: int, out: list[NameCandidate]) -> None:
+    lines: list[tuple[int, str]] = []
+    pos = start
+    for line in text[start:end].split("\n"):
+        lines.append((pos, line.rstrip("\r")))
+        pos += len(line) + 1
+    i = 0
+    while i < len(lines):
+        delimiter = _csv_delimiter(lines[i][1])
+        if delimiter is None:
+            i += 1
+            continue
+        j = i + 1
+        while j < len(lines) and delimiter in lines[j][1]:
+            j += 1
+        block = lines[i:j]
+        i = j
+        if any("@" in line for _, line in block):
+            _csv_block(seg, block, delimiter, out)
+
+
+def _spellings(*snakes: str) -> frozenset[str]:
+    out: set[str] = set()
+    for s in snakes:
+        parts = s.split("_")
+        camel = parts[0] + "".join(p[:1].upper() + p[1:] for p in parts[1:])
+        out |= {s, camel, camel[:1].upper() + camel[1:], "".join(parts)}
+    return frozenset(out)
+
+
+_FIRST_KEYS = _spellings("first_name", "given_name", "forename") | {"given-names"}
+_LAST_KEYS = _spellings("last_name", "family_name", "surname") | {"family-names"}
+_ID_NAME_KEYS = _spellings("full_name", "author_name", "sender_name", "given_name", "family_name")
+_DISPLAY_KEYS = _spellings("display_name")
+_EMAIL_KEYS = _spellings("email", "mail", "email_address", "address")
+_HEADER_KEYS = _spellings(*_HEADER_WORDS)
+_HEADER_PLURALS = _spellings(*(w + "s" for w in _HEADER_WORDS))
+_ID_PARENTS = _spellings(
+    "contact",
+    "customer",
+    "client",
+    "person",
+    "member",
+    "employee",
+    "assignee",
+    "reviewer",
+    "reporter",
+    "recipient",
+    "participant",
+    "attendee",
+    "organizer",
+    "requester",
+    "email_address",
+    "cc",
+    "bcc",
+    "reply_to",
+    "members",
+    "attendees",
+    "participants",
+    "recipients",
+    "maintainers",
+    "authors",
+    "contributors",
+)
+# Keys the text-level scan reads as a name of their own; user_name stays a parsed-JSON key.
+_TEXT_NAME_KEYS = (_ID_NAME_KEYS | NAME_KEYS) - {"user_name"} - _DISPLAY_KEYS
+_TEXT_PARENTS = _ID_PARENTS | NAME_PARENT_KEYS
+_TEXT_KEY_HINT = re.compile(
+    r"[\"'](?:"
+    + "|".join(
+        re.escape(k)
+        for k in sorted(
+            _TEXT_NAME_KEYS
+            | _DISPLAY_KEYS
+            | _HEADER_KEYS
+            | _HEADER_PLURALS
+            | _FIRST_KEYS
+            | {"name"},
+            key=lambda k: (-len(k), k),
+        )
+    )
+    + r")\\?[\"']"
+)
+
+
+def _json_pair(
+    first: str, last: str, order: Order, out: list[NameCandidate], rule: str = "json_pair"
+) -> None:
+    _add_identity(out, identity_name(f"{first.strip()} {last.strip()}", order=order, rule=rule))
+
+
+def _json_object(members: dict[str, Segment], parent: str | None, out: list[NameCandidate]) -> None:
+    email = any(k in _EMAIL_KEYS and _is_email(s.text.strip()) for k, s in members.items())
+    first = next((k for k in members if k in _FIRST_KEYS), None)
+    last = next((k for k in members if k in _LAST_KEYS), None)
+    if first is not None and last is not None:
+        _json_pair(members[first].text, members[last].text, _order(members[first], 0), out)
+    for key, seg in members.items():
+        order = _order(seg, 0)
+        named = key not in NAME_KEYS and (
+            key in _ID_NAME_KEYS
+            or (key in _DISPLAY_KEYS and email)
+            or (key == "name" and (email or parent in _ID_PARENTS))
+        )
+        if named:
+            _add_identity(out, identity_name(seg.text, order=order, rule="json_name"))
+        elif key in _HEADER_KEYS or key in _HEADER_PLURALS:
+            _split_names(seg.text, order, "json_name", out)
+
+
+def _json_names(segments: Sequence[Segment], out: list[NameCandidate]) -> None:
+    objects: dict[tuple[str | int, ...], dict[str, Segment]] = {}
+    for seg in segments:
+        path = seg.key_path
+        if not path:
+            continue
+        last = path[-1]
+        if isinstance(last, str):
+            objects.setdefault(path[:-1], {}).setdefault(last, seg)
+        elif len(path) >= 2 and path[-2] in _HEADER_PLURALS:
+            c = identity_name(seg.text, order=_order(seg, 0), rule="json_list")
+            _add_identity(out, c)
+    for path, members in objects.items():
+        parent = next((k for k in reversed(path) if isinstance(k, str)), None)
+        _json_object(members, parent, out)
+
+
+@dataclass
+class _Stretch:
+    pairs: list[tuple[int, int, str, str]] = field(default_factory=list)
+    parent: str | None = None
+    opener: str = ""
+    end: int = 0
+
+
+# JSON inside string content: quoted pairs grouped by the stretch of text between brackets
+# they sit in. A pair whose value opens an object or a list is that stretch's parent.
+def _text_json(seg: Segment, out: list[NameCandidate]) -> None:
+    text = seg.text
+    if '":' not in text and "':" not in text:
+        return
+    # Every name here comes from a quoted key of these sets; without one there is nothing to do.
+    if _TEXT_KEY_HINT.search(text) is None:
+        return
+    found = list(TEXT_PAIR.finditer(text))
+    if not found:
+        return
+    brackets = [(m.start(), m.group()) for m in _BRACKET.finditer(text)]
+    starts = [b for b, _ in brackets]
+    stretches: dict[int, _Stretch] = {}
+
+    def stretch(i: int) -> _Stretch:
+        st = stretches.get(i)
+        if st is None:
+            st = stretches[i] = _Stretch()
+            st.end = starts[i] if i < len(starts) else len(text)
+            if i > 0:
+                st.opener = brackets[i - 1][1]
+        return st
+
+    for m in found:
+        key = m.group("k1") or m.group("k2") or m.group("k3") or ""
+        opener = m.group("o")
+        if opener is not None:
+            stretch(bisect.bisect_right(starts, m.start("o"))).parent = key
+            continue
+        value = next(v for v in (m.group("v1"), m.group("v2"), m.group("v3")) if v is not None)
+        stretch(bisect.bisect_right(starts, m.start())).pairs.append(
+            (m.start(), m.end(), key, value)
+        )
+    for i, st in sorted(stretches.items()):
+        if st.opener == "[" and st.parent in _HEADER_PLURALS:
+            begin = starts[i - 1] + 1
+            for q in _QUOTED.finditer(text, begin, st.end):
+                value = next(v for v in q.groups() if v is not None)
+                _add_identity(
+                    out, identity_name(value, order=_order(seg, q.start()), rule="json_list")
+                )
+            continue
+        _text_object(seg, st, out)
+
+
+def _text_object(seg: Segment, st: _Stretch, out: list[NameCandidate]) -> None:
+    parent = st.parent if st.opener == "{" else None
+    for n, (start, _end, key, value) in enumerate(st.pairs):
+        order = _order(seg, start)
+        named = key in _TEXT_NAME_KEYS or (key == "name" and parent in _TEXT_PARENTS)
+        if not named and (key in _DISPLAY_KEYS or key == "name"):
+            named = _near(st.pairs, n, _email_pair) is not None
+        if named:
+            _add_identity(out, identity_name(value, order=order, rule="json_name"))
+        elif key in _HEADER_KEYS or key in _HEADER_PLURALS:
+            _split_names(value, order, "header_key", out)
+        if key not in _FIRST_KEYS:
+            continue
+        last = _near(st.pairs, n, _last_pair)
+        if last is not None:
+            _json_pair(value, last[3], order, out)
+
+
+_Pair = tuple[int, int, str, str]
+
+
+def _email_pair(pair: _Pair) -> bool:
+    return pair[2] in _EMAIL_KEYS and _is_email(pair[3].strip())
+
+
+def _last_pair(pair: _Pair) -> bool:
+    return pair[2] in _LAST_KEYS
+
+
+# The nearest pair after or before pair n, at most 300 characters away, that pred accepts.
+def _near(pairs: Sequence[_Pair], n: int, pred: Callable[[_Pair], bool]) -> _Pair | None:
+    start, end = pairs[n][0], pairs[n][1]
+    k = n + 1
+    while k < len(pairs) and pairs[k][0] - end <= 300:
+        if pred(pairs[k]):
+            return pairs[k]
+        k += 1
+    k = n - 1
+    while k >= 0 and start - pairs[k][1] <= 300:
+        if pred(pairs[k]):
+            return pairs[k]
+        k -= 1
+    return None
+
+
+# Claude Code's Read output numbers each line ("     2→Ana Ruiz <ar@example.com>"). The line
+# anchors read a view where the number and arrow are spaces, so every offset stays the same.
+def _read_view(seg: Segment) -> Segment:
+    if "→" not in seg.text:
+        return seg
+    view = _READ_PREFIX.sub(lambda m: " " * len(m.group()), seg.text)
+    return seg if view == seg.text else replace(seg, text=view)
+
+
+def _identity_lines(
+    seg: Segment, out: list[NameCandidate], git: frozenset[Order] = frozenset()
+) -> None:
+    seg = _read_view(seg)
+    text = seg.text
+    if "<" in text:
+        _angle_names(seg, out, git)
+        if ":" in text:
+            _mail_names(seg, out)
+    _shortlog_names(seg, out)
+    _blame_names(seg, out)
+    if ":" in text:
+        _header_names(seg, out)
+        _text_json(seg, out)
+    _csv_names(seg, out)
+
+
 def capture(segments: Sequence[Segment]) -> Captures:
     caps = Captures()
     live = [s for s in segments if not s.opaque and not s.structural]
@@ -1760,11 +2589,16 @@ def capture(segments: Sequence[Segment]) -> Captures:
         if seg.zone == "conversation":
             _cue_names(seg, caps.names)
             _signatures(seg, caps.names)
+        before = len(caps.names)
         _git_names(seg, caps.names)
+        git = frozenset(c.order for c in caps.names[before:])
         _json_field(seg, caps.names)
+        _identity_lines(seg, caps.names, git)
         _machine(seg, caps)
         _capitalized(seg.text, capitalized)
     _speaker_labels(live, caps.names)
+    _json_names(live, caps.names)
     caps.names.sort(key=lambda c: c.order)
     caps.capitalized = frozenset(capitalized)
+    _identity_shape.cache_clear()
     return caps

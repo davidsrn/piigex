@@ -302,7 +302,7 @@ class _Watch:
         persons += [
             _name_needle(" ".join(toks))
             for p in reg.persons
-            for toks, words, _cap in p.twins
+            for toks, words, _cap, _written in p.twins
             if len(words) >= 2 or not lx.is_common_like(words[0])
         ]
         accounts = [
