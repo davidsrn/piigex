@@ -1,12 +1,13 @@
 from importlib.metadata import PackageNotFoundError, version
 from typing import TYPE_CHECKING, Any
 
+from piigex._valuemap import restore
 from piigex.core import Scrubber, clean, clean_json, scan, scan_json
 from piigex.tokens import TokenMap
 from piigex.types import Match
 
 if TYPE_CHECKING:
-    from piigex.transcript.redactor import TranscriptRedactor, TranscriptResult, restore
+    from piigex.transcript.redactor import TranscriptRedactor, TranscriptResult
 
 __all__ = [
     "Match",
@@ -23,7 +24,7 @@ __all__ = [
 
 # The transcript feature loads its word lists on first use, so `import piigex`
 # stays as fast as before for callers that only scrub.
-_LAZY = frozenset({"TranscriptRedactor", "TranscriptResult", "restore"})
+_LAZY = frozenset({"TranscriptRedactor", "TranscriptResult"})
 
 
 def __getattr__(name: str) -> Any:

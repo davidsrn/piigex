@@ -212,6 +212,7 @@ s = Scrubber(
     stable_tokens=False,       # True → same value → same numbered token per call
     token_format="{{{name}}}", # produces {{TOKEN}} by default
     token_map=None,            # pass a persistent TokenMap to share state across calls
+    strategy="token",          # "mask", Mask(...), Hash(key=...) or a callable
 )
 
 # Match fields (frozen dataclass)
@@ -244,6 +245,26 @@ tm = TokenMap()
 s.clean(doc1, token_map=tm)
 s.clean(doc2, token_map=tm)  # same values → same indices across both docs
 ```
+
+`tm.to_map()` returns the tokens and their original values, and `restore` puts the
+values back into any text that quotes the tokens. On the command line,
+`piigex scrub --map FILE` writes the same map.
+
+### Masks and pseudonyms
+
+```python
+from piigex.strategies import Hash, Mask
+
+Scrubber(strategy="mask").clean("card 4111 1111 1111 1111")
+# → "card **** **** **** 1111"
+Scrubber(strategy=Hash(key=key)).clean("DNI 12345678Z")
+# → "DNI {{ES_DNI_3fa9c0d1e2b4}}": the same digest for the same key and value
+```
+
+A mask keeps the last characters visible, so it is not anonymisation. A keyed hash is a
+pseudonym: anyone with the key can recover a value by trying candidates, so keep the
+key secret. Secrets are always masked as a fixed run of 8 characters. See
+[docs/api.md](docs/api.md#strategies).
 
 ---
 

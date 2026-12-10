@@ -6,12 +6,14 @@ import argparse
 import contextlib
 import json
 import os
+import stat
 import sys
 import tempfile
 from pathlib import Path
 from typing import Any
 
-from piigex.core import Scrubber
+from piigex.core import Scrubber, map_format_error
+from piigex.tokens import TokenMap
 
 
 def _csv(value: str | None) -> list[str] | None:
@@ -25,19 +27,125 @@ def _build_scrubber(args: argparse.Namespace) -> Scrubber:
         regions=_csv(args.regions),
         min_feasibility=args.min_feasibility,
         validate=not args.no_validate,
-        stable_tokens=getattr(args, "stable_tokens", False),
+        stable_tokens=getattr(args, "stable_tokens", False)
+        or bool(getattr(args, "map_path", None)),
         token_format=getattr(args, "token_format", "{{{name}}}"),
         prefer=_csv(args.prefer),
     )
 
 
+def _read_stdin_text(*, strict: bool = False) -> str:
+    # UTF-8 whatever the locale says. Bytes that are not UTF-8 are kept with
+    # surrogateescape and written back unchanged, unless strict. Line endings
+    # are kept as they are.
+    buf = getattr(sys.stdin, "buffer", None)
+    if buf is None:
+        return sys.stdin.read()
+    data: bytes = buf.read()
+    return data.decode("utf-8-sig", errors="strict" if strict else "surrogateescape")
+
+
+def _stream_is(fd: int, path: str) -> bool:
+    # Whether a standard stream is redirected from or to this existing file.
+    try:
+        st = os.fstat(fd)
+        return stat.S_ISREG(st.st_mode) and os.path.samestat(st, os.stat(path))
+    except (OSError, ValueError):
+        return False
+
+
+def _scrub_refusal(args: argparse.Namespace) -> str | None:
+    map_path: str | None = args.map_path
+    output: str | None = args.output
+    if output and output != "-" and _stream_is(0, output):
+        return "refusing to write the output over the input"
+    if not (output and output != "-") and sys.stdout is None:
+        return "standard output is closed; use -o FILE"
+    if not map_path:
+        return None
+    if map_path == "-":
+        return "--map needs a file path, not '-'"
+    fmt_error = map_format_error(args.token_format)
+    if fmt_error:
+        return fmt_error.replace("used with a token_map", "used with --map")
+    if _same_file(map_path, output):
+        return "the map and the output must be different files"
+    if _stream_is(0, map_path):
+        return "refusing to write the map over the input"
+    if _stream_is(1, map_path):
+        return "refusing to write the map over the file standard output goes to"
+    return None
+
+
 def _cmd_scrub(args: argparse.Namespace) -> int:
+    refusal = _scrub_refusal(args)
+    if refusal:
+        _err(f"{refusal}; nothing written")
+        return 2
     scrubber = _build_scrubber(args)
-    text = sys.stdin.read()
+    try:
+        text = _read_stdin_text(strict=args.json)
+    except UnicodeDecodeError:
+        # RFC 8259: JSON exchanged between systems is UTF-8.
+        _err("JSON input must be UTF-8; nothing written")
+        return 2
+    tm = TokenMap() if args.map_path else None
     if args.json:
-        sys.stdout.write(json.dumps(scrubber.clean_json(json.loads(text))))
+        result = json.dumps(scrubber.clean_json(json.loads(text), token_map=tm))
     else:
-        sys.stdout.write(scrubber.clean(text))
+        result = scrubber.clean(text, token_map=tm)
+    to_file = bool(args.output) and args.output != "-"
+    staged: list[tuple[str, str]] = []
+    try:
+        out = result.encode("utf-8", errors="surrogateescape")
+        map_data = None
+        if tm is not None:
+            from piigex.transcript.redactor import MIXED_UTF8, dump_map, encode_text
+
+            value_map = tm.to_map()
+            if any("\udc80" <= c <= "\udcff" for c in text):
+                # Tells restore to read the reply as UTF-8 with the same stray bytes.
+                value_map["source_encoding"] = MIXED_UTF8
+            map_data = encode_text(dump_map(value_map), "utf-8")
+    except UnicodeEncodeError:
+        # A lone surrogate (from a JSON \ud800 escape, say) has no UTF-8 form.
+        _err("a value cannot be written as UTF-8 (it holds a lone surrogate); nothing written")
+        return 2
+    try:
+        # The map goes first: when it cannot be replaced, the output is untouched.
+        old_map: bytes | None = None
+        if map_data is not None:
+            if not to_file:
+                with contextlib.suppress(FileNotFoundError):
+                    old_map = Path(args.map_path).read_bytes()
+            staged.append((_stage(args.map_path, map_data, private=True), args.map_path))
+        if to_file:
+            staged.append((_stage(args.output, out), args.output))
+        _publish(staged)
+        if not to_file:
+            try:
+                _emit(None, result, out)
+            except (OSError, ValueError) as exc:
+                # The map must never exist without its output, so it goes back.
+                if map_data is not None:
+                    _roll_back([(args.map_path, old_map)])
+                detail = exc.strerror if isinstance(exc, OSError) and exc.strerror else exc
+                kept = "; no map was kept" if map_data is not None else ""
+                _err(f"cannot write to standard output: {detail}{kept}")
+                return 2
+    except PartialWriteError as exc:
+        _err(
+            f"cannot write: {exc.strerror}; {exc.path} could not be put back and does not "
+            "match the other files of this run; delete it"
+        )
+        return 2
+    except OSError as exc:
+        _err(f"cannot write: {exc.strerror or exc}; nothing written")
+        return 2
+    finally:
+        for tmp, _ in staged:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp)
     return 0
 
 
@@ -416,6 +524,15 @@ def main(argv: list[str] | None = None) -> None:
     _add_common_args(scrub_p)
     scrub_p.add_argument("--token-format", default="{{{name}}}", dest="token_format")
     scrub_p.add_argument("--stable-tokens", action="store_true", dest="stable_tokens")
+    scrub_p.add_argument("-o", "--output", default=None, metavar="OUT", help="Default: stdout.")
+    scrub_p.add_argument(
+        "--map",
+        default=None,
+        dest="map_path",
+        metavar="MAP",
+        help="Write the token map here for piigex restore (contains the original values; "
+        "keep it local). Implies --stable-tokens.",
+    )
     scrub_p.set_defaults(func=_cmd_scrub)
 
     scan_p = sub.add_parser("scan", help="Read stdin, write JSON matches to stdout.")

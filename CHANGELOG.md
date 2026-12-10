@@ -410,8 +410,63 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - With no keyword in range, the scan runs no extra validator calls. A tie only
     costs a keyword search over at most 49 characters.
 
+- **Redaction strategies.** `Scrubber(strategy=...)` picks what replaces a match in
+  `clean()` and `clean_json()`: `"token"` (the default, unchanged), `"mask"` or
+  `Mask(keep=4, char="*")`, `Hash(key=..., length=12)`, or any callable that takes a
+  `Match` and returns a string. `Mask` and `Hash` live in the new `piigex.strategies`
+  module. A wrong strategy raises in `Scrubber(...)`, not at clean time.
+  - A mask replaces letters and digits except the last `keep` and leaves spaces and
+    punctuation in place (`**** **** **** 1111`). A value with `keep` or fewer letters
+    and digits is masked whole. Secrets, `value_group` values and their fragments,
+    keyed JSON secrets and any match that overlaps a credential value always become 8
+    mask characters, so their tail and length stay hidden. The tail of other values is
+    real data, so a mask is not anonymisation.
+  - A hash renders `{{ES_DNI_<digest>}}`, where the digest is HMAC-SHA256 of the
+    matched text under a key of at least 16 bytes, cut to 12 to 64 hex characters, and
+    a value keeps its digest when it changes label, except a secret assignment value
+    that `prefer` moves to `secrets_assignment` from a structured ID on the same
+    span. Separator and case variants share a
+    pseudonym for structured IDs; emails and IPs keep their separators, and secrets are
+    hashed exactly. The key is not shown in `repr()`, in error messages or in maps, but
+    a pickled `Hash` holds it. Anyone with the key can recover values by trying
+    candidates.
+- **Reversible `clean`.** `TokenMap` now records each token it hands out with the
+  detector and the first raw value, and `TokenMap.to_map()` returns the map format of
+  the transcript redactor. `restore` reads it, so `restore(clean(text), tm.to_map())`
+  gives back the text. `restore` also handles hash tokens and custom `token_format`
+  keys, which it matches literally, longest first. If one token would stand for two
+  values (a hash collision, or two custom detectors with the same `token`), `TokenMap`
+  raises `ValueError` naming the detector only.
+- `piigex scrub -o OUT` writes the output to a file, and `piigex scrub --map MAP` writes
+  the map for `piigex restore` (it implies `--stable-tokens`). The map is written
+  atomically, before the output. `--map` is refused when it is `-`, the `-o` file, or the
+  file that standard input or standard output is redirected to, and `-o` is refused when
+  it is the standard input file; nothing is written then.
+- `Scrubber.clean_json(obj, token_map=...)` takes a `TokenMap` like `clean()` does.
+
 ### Changed
 
+- `restore` moved to the private module `piigex._valuemap`, and `import piigex` now
+  loads it directly instead of through the transcript package. `piigex.restore` and
+  `piigex.transcript.redactor.restore` are the same function, and `import piigex` still
+  does not load the transcript word lists.
+- `piigex scrub` reads its input as UTF-8 and writes UTF-8, whatever the locale
+  encoding (often Windows-1252 on Windows) is. A UTF-8 byte order mark on the input is
+  dropped. Bytes that are not valid UTF-8 are kept with `surrogateescape` and come out
+  unchanged; with `--map` the map then records `source_encoding`, so `piigex restore`
+  gives back the input byte for byte.
+- Passing `token_map` to `clean()` or `Scrubber(...)` without `stable_tokens=True` now
+  raises `ValueError`. It used to be ignored, which would give an empty map and a
+  restore that does nothing. With the mask and callable strategies it raises too.
+- With a `TokenMap` (or `scrub --map`), `token_format` must put a character that is
+  not a letter, digit or `_` right before and right after `{name}`, so `restore` cannot
+  replace the start of a longer token. Without a map any format works as before.
+- `piigex scrub` keeps the input's line endings: LF stays LF and CRLF stays CRLF, also
+  on Windows, where text mode used to turn LF into CRLF.
+- `piigex scrub --json` input must be UTF-8, as RFC 8259 asks; other bytes exit 2 with
+  nothing written. A value that cannot be written as UTF-8 (a lone surrogate from a
+  JSON `\ud800` escape) also exits 2 with nothing written. When writing to standard
+  output fails after the map was written, the map is put back as it was.
 - A context keyword now outranks `prefer` when it picks a label. A caller with
   `prefer=["us"]` still gets `pl_pesel` for a number written after "PESEL". This
   only happens when a keyword of one of the tied detectors is in range; otherwise
@@ -439,6 +494,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `clean_json` with `stable_tokens=True` and no persistent `TokenMap` used a new map
+  for every string, so two fields could both become `{{ES_DNI_1}}` for different
+  values. It now uses one map per call, numbering `{{ES_DNI_1}}` and `{{ES_DNI_2}}`.
+  This changes the output for callers who relied on per-string numbering.
 - A validator that raised an exception crashed `scan()` and `clean()`.
   `stdnum.cn.ric` raises `KeyError` on some province codes, and fuzzing found
   `ValueError` and `IndexError` in two secrets validators on input they do not
@@ -590,7 +649,8 @@ Full per-detector list with feasibility and default-on/opt-in status in
 
 #### Command-line interface
 
-- `piigex scrub`: read stdin, write redacted output to stdout.
+- `piigex scrub`: read stdin, write redacted output to stdout. With standard output
+  closed and no `-o`, it exits 2 before reading input, and leaves any map alone.
 - `piigex scan`: read stdin, write a JSON array of matches to stdout.
 - Common flags: `--regions`, `--detectors`, `--exclude`, `--min-feasibility`,
   `--no-validate`, `--json`.

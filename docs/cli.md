@@ -30,6 +30,38 @@ echo "DNI 12345678Z and IBAN GB29NWBK60161331926819" | piigex scrub
 | `--stable-tokens` | replace repeated values with `{{TOKEN_1}}`, `{{TOKEN_2}}`, ... (per stdin) |
 | `--token-format FORMAT` | placeholder template. `{name}` is replaced by the token (default `{{{name}}}`) |
 | `--json` | parse stdin as JSON; scrub string values, preserve structure |
+| `-o, --output OUT` | write the output to this file instead of stdout |
+| `--map MAP` | write the token map for `piigex restore` to this file; implies `--stable-tokens` |
+
+Input is read as UTF-8 whatever the locale is (a UTF-8 byte order mark is dropped).
+Bytes that are not valid UTF-8 are kept as they are and written back unchanged, so a
+Windows-1252 file comes out with its own bytes, only the identifiers replaced. Line
+endings are kept too. Before this release `scrub` used the locale encoding, which is
+often Windows-1252 on Windows. With `--json` the input must be UTF-8, as RFC 8259 asks;
+other bytes exit with status 2 and nothing written.
+
+### Reversible scrub
+
+`--map` writes a map of the tokens and the original values, in the format
+`piigex restore` reads:
+
+```sh
+piigex scrub -o shared.log --map shared.map.json < app.log
+piigex restore reply.txt --map shared.map.json
+```
+
+The map holds the original values; keep it local. It is written to a temporary file
+and renamed into place before the output, like the transcript command does. `scrub`
+refuses, with exit status 2 and nothing written, when `--map` is `-`, the same file as
+`-o`, the file standard input reads from (`--map in.txt < in.txt`), or the file
+standard output goes to (`--map out.txt > out.txt`). It also refuses `-o` when it is
+the file standard input reads from, and refuses writing to standard output when it is
+closed (use `-o`). With `--map`, `--token-format` must put a character
+that is not a letter, digit or `_` right before and right after `{name}`, such as
+`[{name}]`, so `restore` can tell where a token ends. If writing to standard output
+fails, the map is put back as it was. When the input has bytes that are not UTF-8, the
+map records `source_encoding`, so `restore` reads the reply the same way and puts the
+bytes back unchanged.
 
 ### Examples
 
@@ -92,12 +124,13 @@ piigex restore reply.txt --map session.map.json
 ```
 
 Options, refusal rules and exit codes are in [transcript.md](transcript.md).
+`piigex restore` also takes maps written by `piigex scrub --map`.
 
 ## Exit codes
 
-`0` on success. Argparse-driven argument errors return `2`. Validation
-failures inside a payload do not affect the exit code. They just produce
-matches with `valid: false`.
+`0` on success. Argparse-driven argument errors, a refused path and a failed
+write return `2`. Validation failures inside a payload do not affect the exit code.
+They just produce matches with `valid: false`.
 
 ## Piping patterns
 

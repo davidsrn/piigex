@@ -196,7 +196,8 @@ With `--map FILE` (or `result.token_map` in Python) you get a JSON file like thi
 
 Each token records the first form it was seen in. `restore` replaces every token in the
 map with that value and works on any text, so you can restore a reply from an AI that
-quotes the tokens. Tokens that are not in the map are left alone and counted. A person
+quotes the tokens. It also takes maps from `piigex scrub --map` and `TokenMap.to_map()`
+(see [api.md](api.md#tokenmap)). Tokens that are not in the map are left alone and counted. A person
 token restores to the full name, so "Marta" becomes "Marta Núñez"; a restored file is
 not always identical to the original, which is still on disk anyway.
 
