@@ -386,7 +386,7 @@ def test_cross_language_lines_register_nothing(text: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "text", ["Hei Dag Hansen,", "Mvh Ingrid", "Merhaba adım Ayşe", "Ayşe Hanım geldi."]
+    "text", ["Jeg er Dag Hansen.", "Mvh Ingrid", "Merhaba adım Ayşe", "Ayşe Hanım geldi."]
 )
 def test_documented_limits(text: str) -> None:
     assert names(text) == []
@@ -439,11 +439,91 @@ def test_honorific_name_ends_before_the_next_honorific(text: str, expected: list
             assert word not in out, (word, out)
 
 
-def test_honorific_split_keeps_global_lexicon_limits() -> None:
-    # "Ali" is a global common word (PT), so "Mr Ali Demir" registers nothing either; the
-    # split still lets the first name through.
-    assert names("Mr Ali Demir came.") == []
-    assert names("Sayın Ayşe Yılmaz Sayın Ali Demir") == ["Ayşe Yılmaz"]
+@pytest.mark.parametrize(
+    ("text", "expected", "out"),
+    [
+        ("Pan Jan Pan przyszedł.", ["Jan Pan"], "Pan {{PERSON_1}} przyszedł."),
+        ("Pani Marta Pani przyszła.", ["Marta Pani"], "Pani {{PERSON_1}} przyszła."),
+        ("Domnul Ion Pan a venit.", ["Ion Pan"], "Domnul {{PERSON_1}} a venit."),
+        (
+            "Pan Jan Nowak Domnul Ion Popescu",
+            ["Jan Nowak", "Ion Popescu"],
+            "Pan {{PERSON_1}} Domnul {{PERSON_2}}",
+        ),
+        (
+            "Doamna Ioana Marin Pani Anna Kowalska",
+            ["Ioana Marin", "Anna Kowalska"],
+            "Doamna {{PERSON_1}} Pani {{PERSON_2}}",
+        ),
+        (
+            "Sayın Ayşe Yılmaz Pan Jan Nowak",
+            ["Ayşe Yılmaz", "Jan Nowak"],
+            "Sayın {{PERSON_1}} Pan {{PERSON_2}}",
+        ),
+        (
+            "Pan Jan Nowak Mr Ion Popescu",
+            ["Jan Nowak", "Ion Popescu"],
+            "Pan {{PERSON_1}} Mr {{PERSON_2}}",
+        ),
+        ("Pan Jan Nowak Pani", ["Jan Nowak"], "Pan {{PERSON_1}} Pani"),
+    ],
+)
+def test_honorific_split_on_titles(text: str, expected: list[str], out: str) -> None:
+    assert names(text) == expected
+    redacted = red(text)
+    assert redacted == out
+    for name in expected:
+        assert name not in redacted
+        assert name.split()[0] not in redacted
+
+
+# Lines the base before the split (459518f) redacted; every name word must stay redacted.
+@pytest.mark.parametrize(
+    ("text", "out"),
+    [
+        ("Pan Jan Sig Nowak przyszedł.", "Pan {{PERSON_1}} przyszedł."),
+        ("Pan Jan Sr Nowak.", "Pan {{PERSON_1}}."),
+        (
+            "Domnul Ion Pan Popescu a venit. Popescu a plecat.",
+            "Domnul {{PERSON_1}} a venit. {{PERSON_1}} a plecat.",
+        ),
+        ("Domnul Ion Pan Tadeusz", "Domnul {{PERSON_1}}"),
+        (
+            "Pani Anna Herr Kowalska przyszła. Anna wyszła.",
+            "Pani {{PERSON_1}} przyszła. {{PERSON_1}} wyszła.",
+        ),
+        (
+            "Pan Jan Dr Nowak przyszedł. Jan wyszedł.",
+            "Pan {{PERSON_1}} przyszedł. {{PERSON_1}} wyszedł.",
+        ),
+        ("Domnul Ion Dl. Popescu", "Domnul {{PERSON_1}} Dl. {{PERSON_2}}"),
+    ],
+)
+def test_honorific_split_never_redacts_less(text: str, out: str) -> None:
+    assert red(text) == out
+
+
+def test_title_words_follow_the_honorific_pattern() -> None:
+    for title in capture._TITLES_COMPOUND:
+        assert capture.HONORIFIC.match(title + " ")
+        assert title.split(".")[0] in capture._TITLE_WORDS
+    for title in capture._TITLES_DOT:
+        assert capture.HONORIFIC.match(title + ". ")
+        assert not capture.HONORIFIC.match(title + " ")
+        assert title in capture._TITLES_NEED_DOT
+    for title in capture._TITLES_OPT_DOT + capture._TITLES_BARE:
+        assert capture.HONORIFIC.match(title + " ")
+        assert title in capture._TITLE_WORDS
+        assert title not in capture._TITLES_NEED_DOT
+
+
+def test_honorific_split_reads_a_common_word_given_name() -> None:
+    # "Ali" is a global common word (PT); a second name word after it makes it a name.
+    assert names("Mr Ali Demir came.") == ["Ali Demir"]
+    assert names("Sayın Ayşe Yılmaz Sayın Ali Demir") == ["Ayşe Yılmaz", "Ali Demir"]
+    out = red("Sayın Ayşe Yılmaz Sayın Ali Demir")
+    for word in ("Ayşe", "Yılmaz", "Ali", "Demir"):
+        assert word not in out, out
 
 
 def test_pack_starters_end_strong_intro() -> None:
@@ -475,12 +555,12 @@ def test_tr_suffix_is_cut() -> None:
     assert names("Merhaba Ayşe’cim!") == ["Ayşe"]
     out = red("Adım Ayşe Yılmaz'dır. Sonra Yılmaz geldi.")
     assert "Yılmaz" not in out
-    assert out.startswith("Adım {{PERSON_1}}'dır.")
+    assert out.startswith("Adım {{PERSON_1}}.")
 
 
 def test_tr_suffix_word_is_also_redacted_whole() -> None:
     out = red("Adım Ayşe Yılmaz'dır. Sonra Yılmaz'dır geldi.")
-    assert out == "Adım {{PERSON_1}}'dır. Sonra {{PERSON_1}} geldi."
+    assert out == "Adım {{PERSON_1}}. Sonra {{PERSON_1}} geldi."
 
 
 def test_tr_suffix_word_with_weak_stem_is_capitalized_only() -> None:
@@ -494,8 +574,75 @@ def test_tr_suffix_needs_a_two_letter_stem() -> None:
     assert out == "Benim adım {{PERSON_1}}. {{PERSON_1}} geldi."
 
 
-def test_tr_suffix_only_for_tr_cues() -> None:
-    assert names("my name is Ayşe Yılmaz'dır") == ["Ayşe Yılmaz'dır"]
+def test_tr_suffix_after_existing_cue() -> None:
+    assert names("my name is Ayşe Yılmaz'dır") == ["Ayşe Yılmaz"]
+    out = red("my name is Ayşe Yılmaz'dır. Yılmaz geldi.")
+    assert out == "my name is {{PERSON_1}}. {{PERSON_1}} geldi."
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Hi Ayşe Yılmaz'ın,", "Hi {{PERSON_1}},"),
+        ("I'm Ayşe Yılmaz’nin. Yılmaz geldi.", "I'm {{PERSON_1}}. {{PERSON_1}} geldi."),
+        ("Mrs Anna Kowalska'nın. Kowalska gitti.", "Mrs {{PERSON_1}}. {{PERSON_1}} gitti."),
+        ("Regards,\nAyşe Yılmaz'dan\n\nYılmaz", "Regards,\n{{PERSON_1}}\n\n{{PERSON_1}}"),
+    ],
+)
+def test_tr_suffix_after_each_existing_cue_kind(text: str, expected: str) -> None:
+    assert red(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "my name is Ayşe Yılmaz'dır. See C:\\Users\\Yılmaz'dir\\file",
+            "my name is {{PERSON_1}}. See C:\\Users\\{{PERSON_1}}\\file",
+        ),
+        (
+            "my name is Ayşe Yılmaz'dır. cd /home/Yılmaz'dır/src",
+            "my name is {{PERSON_1}}. cd /home/{{PERSON_1}}/src",
+        ),
+        (
+            "my name is Ayşe Yılmaz'dır. C:\\Users\\Yılmaz’dır\\file",
+            "my name is {{PERSON_1}}. C:\\Users\\{{PERSON_1}}\\file",
+        ),
+        (
+            "Hi Sol Nielsen'dır,\nC:\\Users\\Nielsen’dır\\x",
+            "Hi {{PERSON_1}},\nC:\\Users\\{{PERSON_1}}\\x",
+        ),
+        (
+            "my name is Ayşe Yılmaz’dır. Yılmaz'dır geldi.",
+            "my name is {{PERSON_1}}. {{PERSON_1}} geldi.",
+        ),
+        (
+            "Dear Ana D'arvenne,\nSee C:\\Users\\D’arvenne’s\\file.txt",
+            "Dear {{PERSON_1}},\nSee C:\\Users\\{{PERSON_1}}\\file.txt",
+        ),
+    ],
+)
+def test_tr_suffix_in_a_path_is_redacted_whole(text: str, expected: str) -> None:
+    assert red(text) == expected
+
+
+def test_tr_suffix_after_existing_cue_keeps_the_whole_word() -> None:
+    out = red("my name is Ayşe Yılmaz'dır. Ayşe Yılmaz'dır geldi. yılmaz'dır gitti.")
+    assert out == "my name is {{PERSON_1}}. {{PERSON_1}} geldi. {{PERSON_1}} gitti."
+
+
+def test_existing_cue_keeps_possessive_and_apostrophe_names() -> None:
+    assert names("my name is Ana Ruiz's") == ["Ana Ruiz"]
+    assert red("my name is Ana Ruiz's. Ruiz came.") == (
+        "my name is {{PERSON_1}}'s. {{PERSON_1}} came."
+    )
+    assert names("my name is Jo O'Brien") == ["Jo O'Brien"]
+    assert red("my name is Jo O'Brien. O'Brien came.") == (
+        "my name is {{PERSON_1}}. {{PERSON_1}} came."
+    )
+    assert names("Hi Marta D'Angelo,") == ["Marta D'Angelo"]
+    assert red("Hi Marta D'Angelo,\nD'Angelo came.") == "Hi {{PERSON_1}},\n{{PERSON_1}} came."
+    assert names("Dear Ana D'arvenne,") == ["Ana D'arvenne"]
 
 
 # --- scoping in the registry -----------------------------------------------------------------
@@ -738,6 +885,24 @@ def test_corpus_redaction_with_packs_on_and_off(monkeypatch: pytest.MonkeyPatch)
     assert changed > 0
 
 
+@pytest.mark.parametrize("suffixes", [False, True], ids=["plain", "suffixes"])
+def test_corpus_suffix_cut_only_adds_redaction(
+    monkeypatch: pytest.MonkeyPatch, suffixes: bool
+) -> None:
+    corpus = _script("gen_cue_corpus").build(suffixes=suffixes)
+    on = red(corpus)
+    monkeypatch.setattr(capture, "_CUT_EXISTING", False)
+    off = red(corpus)
+    src_lines, on_lines, off_lines = corpus.split("\n"), on.split("\n"), off.split("\n")
+    assert len(src_lines) == len(on_lines) == len(off_lines)
+    grown = 0
+    for src, a, b in zip(src_lines, on_lines, off_lines, strict=True):
+        before, after = _mask(src, b), _mask(src, a)
+        assert before <= after, src
+        grown += before != after
+    assert (grown > 0) == suffixes
+
+
 _WATCH_HEAD = r"(?<![^\W_])(?:"
 _WATCH_TAIL = r")(?![^\W_])"
 
@@ -794,9 +959,21 @@ _ADVERSARIAL = [
     "xolen " * 10_000,
     "Adım " * 12_500,
     "Ayşe" + "'a" * 25_000,
+    "Pan Ab Pani Ab " * 6_250,
+    "Sayın " * 12_500,
+    "Pan Jan Pan " * 8_333,
+    "Domnul Ion Pan " * 6_250,
+    "Pan Jan Domnul Ion " * 5_000,
 ]
 
 
 @pytest.mark.parametrize("text", _ADVERSARIAL, ids=lambda t: t[:12])
 def test_pack_pass_is_fast_on_adversarial_input(text: str) -> None:
     assert cpu_per_call(capture.capture, [seg(text)]) < 1.0
+
+
+def test_repeated_pack_honorific_gives_a_candidate_each_time() -> None:
+    text = "Domnul Ion Popescu a venit.\nPan Jan Nowak.\nDomnul Ion Popescu a venit."
+    found = [c for c in capture.capture([seg(text)]).names if c.rule == "honorific"]
+    assert [c.name for c in found] == ["Ion Popescu", "Jan Nowak", "Ion Popescu"]
+    assert found[0].order < found[1].order < found[2].order

@@ -4,9 +4,9 @@ import getpass
 import re
 import socket
 import subprocess
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
-from functools import lru_cache
+from functools import lru_cache, partial
 from typing import Literal
 
 from piigex.transcript import _packs
@@ -45,6 +45,10 @@ class NameCandidate:
     # Words as written before a TR case suffix was cut ("Yılmaz'dır"); each one is also
     # registered as a variant of the person.
     uncut: tuple[str, ...] = ()
+    # For an existing cue whose name had a suffix cut: the tokens and words the cue gave
+    # before the cut. The registry keeps every variant of that name too.
+    raw_tokens: tuple[str, ...] = ()
+    raw_words: tuple[str, ...] = ()
 
     @property
     def name(self) -> str:
@@ -340,7 +344,7 @@ class ParsedName:
                 self.ends[k - 1],
                 self.cuts[:k],
                 self.ends[:k],
-                tuple(u for u in self.uncut if _cut_suffix(u) in self.words[:k]),
+                tuple(u for u in self.uncut if cut_suffix(u) in self.words[:k]),
             )
 
 
@@ -364,7 +368,8 @@ _CLAUSE_TEXT = (
     "soy es estoy pero je et mais ich und aber sono sou mas ik en maar"
 )
 _CLAUSE_WORDS = frozenset(lx.key(w) for w in _CLAUSE_TEXT.split())
-_LABEL_SURNAMES = frozenset({"pro", "con"})
+# Label words that are also surnames ("Bruker" is a German one) do not end a name after a cue.
+_LABEL_SURNAMES = frozenset({"pro", "con", "bruker", "bruger"})
 _NAME_STARTERS = frozenset(k for k in _SENTENCE_STARTERS if k in lx.AMBIGUOUS_NAMES) | {"can"}
 
 
@@ -677,9 +682,35 @@ STRONG_INTRO = re.compile(r"(?<![^\W_])(?i:" + _cues(STRONG_PHRASES) + r")[ \t]{
 
 WEAK_INTRO = re.compile(r"(?<![^\W_])(?i:" + _cues(WEAK_PHRASES) + r")[ \t]{1,3}")
 
+# The existing honorifics. HONORIFIC and _TITLE_WORDS are both built from these lists.
+_TITLES_COMPOUND = ("Sig.ra", "Dott.ssa")
+_TITLES_DOT = ("Srta", "Sra", "Sr", "Sig", "Dott", "Dhr", "Mevr")
+_TITLES_OPT_DOT = ("Mrs", "Mr", "Ms", "Miss", "Dr", "Prof")
+_TITLES_BARE = ("Doña", "Mme", "Mlle", "Herr", "Frau")
+
 HONORIFIC = re.compile(
-    r"(?<![^\W_])(?:Sig\.ra|Dott\.ssa|(?:Srta|Sra|Sr|Sig|Dott|Dhr|Mevr)\."
-    r"|(?:Mrs|Mr|Ms|Miss|Dr|Prof)\.?|Doña|Mme|Mlle|Herr|Frau)[ \t]{1,3}"
+    r"(?<![^\W_])(?:"
+    + "|".join(re.escape(t) for t in _TITLES_COMPOUND)
+    + "|(?:"
+    + "|".join(_TITLES_DOT)
+    + r")\."
+    + "|(?:"
+    + "|".join(_TITLES_OPT_DOT)
+    + r")\.?|"
+    + "|".join(_TITLES_BARE)
+    + r")[ \t]{1,3}"
+)
+
+# Titles of every pack and of the existing honorifics as read_tokens gives them, without the
+# dot. A title in _TITLES_NEED_DOT counts only where the text has the dot after it.
+_TITLES_NEED_DOT = frozenset(_TITLES_DOT) | frozenset(
+    h[:-1] for p in _packs.PACKS for h in p.honorifics if h.endswith(".")
+)
+_TITLE_WORDS = (
+    frozenset(_HONORIFIC_TOKENS)
+    | frozenset(t.split(".")[0] for t in _TITLES_COMPOUND)
+    | frozenset(_TITLES_OPT_DOT + _TITLES_BARE)
+    | _TITLES_NEED_DOT
 )
 
 SALUTATION = re.compile(
@@ -1128,7 +1159,8 @@ def _add_weak(
         out, parsed, "weak", order, rule, lexicon=True, max_words=max_words, scope=scope
     ):
         return
-    if _common_tail(parsed.words, min(max_words, 3), scope):
+    tail = _common_tail(parsed.words, min(max_words, 3), scope)
+    if tail or _common_head(parsed.words, min(max_words, 3), scope):
         packs = frozenset() if scope is None else scope.codes
         out.append(
             NameCandidate(
@@ -1137,11 +1169,81 @@ def _add_weak(
                 "weak",
                 order,
                 rule,
-                cap_common=True,
+                cap_common=tail,
                 packs=packs,
                 uncut=parsed.uncut,
             )
         )
+
+
+_ADDRESS_HEADS = _keys(lx.ADDRESS_HEADS) | _keys(
+    w
+    for p in SALUTATION_PHRASES + CLOSING_PHRASES + tuple(_pack_phrases("salutations"))
+    for w in p.split()
+)
+_ADDRESS_NOUNS = _keys(lx.ADDRESS_NOUNS)
+# A few pack words that are never rejected are not given names, and do not start one here.
+_NOT_HEADS = _keys(["into", "lo", "dom", "asia", "jos", "tai", "oli"])
+# Given names that are also common words, global and from every pack. The list does not
+# follow _PACKS, so the existing cues give the same candidates with the packs off.
+_NAME_HEADS = (
+    _keys(lx.AMBIGUOUS_NAMES) | _keys(a for p in _packs.PACKS for a in p.ambiguous)
+) - _NOT_HEADS
+# Titles written after the name ("Ali Bey", "Ayşe Hanım"). They are no surname.
+_POSTPOSED_TITLES = _keys(
+    [
+        "bey",
+        "beyefendi",
+        "hanım",
+        "hanim",
+        "hanımefendi",
+        "hanimefendi",
+        "efendi",
+        "beyler",
+        "beyin",
+        "beye",
+        "beyi",
+        "hanımlar",
+        "hanımın",
+        "hanıma",
+        "hanımı",
+        "hanimlar",
+        "hanimin",
+        "hanima",
+        "hanimi",
+    ]
+)
+
+
+# A 2-3 word name whose first word is a given name that is also a common word, while no later
+# word is common ("Mr Ali Demir": "ali" is PT "there"). The registry gives a common word no
+# case-insensitive alias of its own, so a later "ali" stays and only the full name or the
+# other words are redacted. Any other common first word ("Hello Docker Desktop!") is no name.
+def _common_head(words: Sequence[str], max_words: int, scope: _Scope | None = None) -> bool:
+    if not 2 <= len(words) <= max_words or lx.is_stop(" ".join(words)):
+        return False
+    head = words[0]
+    k = lx.key(head)
+    if (
+        k not in _NAME_HEADS
+        or k in _ADDRESS_HEADS
+        or lx.is_stop(head)
+        or lx.is_hard_stop(head)
+        or lx.is_label_stop(head)
+        or lx.is_function_word(head)
+        or (k in _SENTENCE_STARTERS and k not in _NAME_STARTERS)
+    ):
+        return False
+    if scope is not None and (scope.is_hard(head) or lx.key(head) in scope.starters):
+        return False
+    return all(
+        _uncommon_name(w, scope)
+        and not lx.is_label_stop(w)
+        and not lx.is_function_word(w)
+        and lx.key(w) not in _ADDRESS_NOUNS
+        and lx.key(w) not in _POSTPOSED_TITLES
+        for w in words[1:]
+    )
 
 
 def _add_longest(
@@ -1195,7 +1297,7 @@ def _plain_common(word: str) -> bool:
     return lx.is_common_like(word) and lx.key(word) not in lx.AMBIGUOUS_NAMES
 
 
-def _cut_suffix(word: str) -> str:
+def cut_suffix(word: str) -> str:
     m = _TR_SUFFIX.search(word)
     if m is None or not m.group()[1:].islower():
         return word
@@ -1205,13 +1307,56 @@ def _cut_suffix(word: str) -> str:
 # TR names take case suffixes after an apostrophe (Yılmaz'dır, Ayşe'nin); the suffix is cut
 # from each word before the checks and before registration. A one-letter stem is not cut, so
 # "D'arvenne" stays whole, and each cut word is kept in uncut.
-def _pack_parsed(parsed: ParsedName | None, scope: _Scope) -> ParsedName | None:
-    if parsed is None or not scope.suffixes:
-        return parsed
-    tokens = tuple(_cut_suffix(t) for t in parsed.tokens)
-    words = tuple(_cut_suffix(w) for w in parsed.words)
+def _cut_parsed(parsed: ParsedName | None) -> ParsedName | None:
+    if parsed is None:
+        return None
+    words = tuple(cut_suffix(w) for w in parsed.words)
     uncut = tuple(w for w, c in zip(parsed.words, words, strict=True) if w != c)
+    if not uncut:
+        return parsed
+    tokens = tuple(cut_suffix(t) for t in parsed.tokens)
     return ParsedName(tokens, words, parsed.end, parsed.cuts, parsed.ends, uncut)
+
+
+def _pack_parsed(parsed: ParsedName | None, scope: _Scope) -> ParsedName | None:
+    return _cut_parsed(parsed) if scope.suffixes else parsed
+
+
+# Existing cues cut the suffix too ("my name is Ayşe Yılmaz'dır"), but they may only add
+# redaction. The cut name is kept when it passes the checks with the same shape as the uncut
+# name (or the uncut name gave nothing); it then carries the uncut name, whose variants the
+# registry keeps. Otherwise the uncut candidate is kept as before. Like _PACKS, this is a
+# module-level switch so that tests can patch it to False and compare with the old result.
+_CUT_EXISTING = True
+
+_Adder = Callable[[list[NameCandidate], ParsedName | None], None]
+
+
+def _same_shape(a: NameCandidate, b: NameCandidate) -> bool:
+    return (len(a.words), a.strength, a.rule, a.cap_common) == (
+        len(b.words),
+        b.strength,
+        b.rule,
+        b.cap_common,
+    )
+
+
+def _add_cut(out: list[NameCandidate], parsed: ParsedName | None, add: _Adder) -> None:
+    cut = _cut_parsed(parsed) if _CUT_EXISTING else parsed
+    if cut is parsed:
+        add(out, parsed)
+        return
+    plain: list[NameCandidate] = []
+    add(plain, parsed)
+    found: list[NameCandidate] = []
+    add(found, cut)
+    if not found or (plain and not _same_shape(found[0], plain[0])):
+        out.extend(plain)
+        return
+    c = found[0]
+    if plain and plain[0].tokens != c.tokens:
+        c = replace(c, raw_tokens=plain[0].tokens, raw_words=plain[0].words)
+    out.append(c)
 
 
 def _after_break(text: str, start: int) -> bool:
@@ -1241,6 +1386,58 @@ def _bounded(pattern: re.Pattern[str], text: str, hay: str) -> Iterator[re.Match
             pos = m.end()
         else:
             pos = start + 1
+
+
+# The name after a pack honorific ends before a title of any pack that starts a new name, so
+# "Pan Jan Nowak Domnul Ion Popescu" gives two names and "Pan Pan Pan ..." parses nothing. A
+# title with no name word after it is a surname ("Pan Jan Pan przyszedł", "Domnul Ion Pan a
+# venit"), unless two name words come before it ("Pan Jan Nowak Pani") or it is written with
+# its dot ("Dl."). "Sr", "Sig", "Dl" and the other dot titles count only with the dot.
+# read_tokens with its default limit reads at most 8 words of up to 64 letters, each followed
+# by up to 3 blanks and one more character it looks at.
+_TOKEN_REACH = 8 * (64 + 4) + 1
+
+
+def _title_stop(text: str, toks: Sequence[tuple[str, int, int]]) -> int:
+    for k, (tok, _s, end) in enumerate(toks):
+        if tok not in _TITLE_WORDS:
+            continue
+        dotted = text[end : end + 1] == "."
+        if tok in _TITLES_NEED_DOT and not dotted:
+            continue
+        if dotted or k >= 2 or (k + 1 < len(toks) and is_name_word(toks[k + 1][0], strict=True)):
+            return k
+    return len(toks)
+
+
+# Where the name ended before titles of other packs split it: at the next honorific of the
+# same pack, whatever follows it.
+def _same_pack_stop(toks: Sequence[tuple[str, int, int]], codes: frozenset[str]) -> int:
+    for k, (tok, _s, _e) in enumerate(toks):
+        if _HONORIFIC_TOKENS.get(tok, frozenset()) & codes:
+            return k
+    return len(toks)
+
+
+def _pack_honorific(
+    toks: Sequence[tuple[str, int, int]],
+    cue: str,
+    scope: _Scope,
+    order: Order,
+    out: list[NameCandidate],
+    *,
+    exempt: bool,
+) -> None:
+    parsed = _pack_parsed(parse_name(toks, strict=True), scope)
+    # "Pan" and "Pani" are also English words ("the Pan Pacific", "Pan Macmillan").
+    if parsed is None or (_cue_key(cue) in _MULTI and len(parsed.words) < 2):
+        return
+    # A title left at the end of the name is the surname ("Pan Jan Pan przyszedł"), so
+    # the pack's own word sets do not reject it.
+    titles = _keys(w for w in parsed.words[1:] if w in _TITLE_WORDS) if exempt else frozenset()
+    if titles:
+        scope = replace(scope, hard=scope.hard - titles, common=scope.common - titles)
+    _add_weak(out, parsed, order, "honorific", max_words=3, scope=scope)
 
 
 def _pack_cue_names(seg: Segment, out: list[NameCandidate]) -> None:
@@ -1293,23 +1490,29 @@ def _pack_cue_names(seg: Segment, out: list[NameCandidate]) -> None:
             hard_middle=True,
             scope=scope,
         )
+    # The candidates depend only on the cue and the text the tokens can reach, so a repeated
+    # honorific ("Domnul Ion Pan Domnul Ion Pan ...") is worked out once and copied.
+    honorifics: dict[tuple[str, str], list[NameCandidate]] = {}
     for m in _bounded(PACK_HONORIFIC, text, text):
         cue = m.group("c")
         scope = _scope("honorifics", cue)
         if scope is None:
             continue
-        toks = read_tokens(text, m.end())
-        # The name ends before the next honorific of the same pack, so "Pan Jan Nowak Pani
-        # Anna Kowalska" gives two names and "Pan Pan Pan ..." parses nothing.
-        for k, (tok, _s, _e) in enumerate(toks):
-            if _HONORIFIC_TOKENS.get(tok, frozenset()) & scope.codes:
-                del toks[k:]
-                break
-        parsed = _pack_parsed(parse_name(toks, strict=True), scope)
-        # "Pan" and "Pani" are also English words ("the Pan Pacific", "Pan Macmillan").
-        if parsed is None or (_cue_key(cue) in _MULTI and len(parsed.words) < 2):
-            continue
-        _add_weak(out, parsed, _order(seg, m.end()), "honorific", max_words=3, scope=scope)
+        order = _order(seg, m.end())
+        key = (cue, text[m.end() : m.end() + _TOKEN_REACH])
+        found = honorifics.get(key)
+        if found is None:
+            found = honorifics[key] = []
+            toks = read_tokens(text, m.end())
+            split = _title_stop(text, toks)
+            _pack_honorific(toks[:split], cue, scope, order, found, exempt=True)
+            # The read that stops only at the same pack's honorifics is kept as well, so a
+            # split never leaves a name in clear that it found before ("Domnul Ion Pan
+            # Popescu").
+            same = _same_pack_stop(toks, scope.codes)
+            if same != split:
+                _pack_honorific(toks[:same], cue, scope, order, found, exempt=False)
+        out.extend(replace(c, order=order) for c in found)
     for m in PACK_SALUTATION.finditer(text):
         scope = _scope("salutations", m.group("c"))
         if scope is None:
@@ -1338,34 +1541,45 @@ def _cue_names(seg: Segment, out: list[NameCandidate]) -> None:
             particles=_INTRO_PARTICLES,
         )
         order = _order(seg, m.end())
-        _add_longest(
+        _add_cut(
             out,
             parsed,
-            "strong",
-            order,
-            "intro",
-            lexicon=False,
-            min_words=1,
-            max_words=6,
-            hard_first=True,
+            partial(
+                _add_longest,
+                strength="strong",
+                order=order,
+                rule="intro",
+                lexicon=False,
+                min_words=1,
+                max_words=6,
+                hard_first=True,
+            ),
         )
     for m in WEAK_INTRO.finditer(text):
         parsed = parse_name(read_tokens(text, m.end()), strict=True, stop_starters=True)
         order = _order(seg, m.end())
-        _add_longest(
+        _add_cut(
             out,
             parsed,
-            "weak",
-            order,
-            "weak_intro",
-            lexicon=True,
-            min_words=2,
-            max_words=4,
-            hard_middle=True,
+            partial(
+                _add_longest,
+                strength="weak",
+                order=order,
+                rule="weak_intro",
+                lexicon=True,
+                min_words=2,
+                max_words=4,
+                hard_middle=True,
+            ),
         )
     for m in HONORIFIC.finditer(text):
         parsed = parse_name(read_tokens(text, m.end()), strict=True)
-        _add_weak(out, parsed, _order(seg, m.end()), "honorific", max_words=3)
+        order = _order(seg, m.end())
+        _add_cut(
+            out,
+            parsed,
+            partial(_add_weak, order=order, rule="honorific", max_words=3),
+        )
     for m in SALUTATION.finditer(text):
         parsed = parse_name(read_tokens(text, m.end()), strict=True)
         if parsed is None:
@@ -1375,7 +1589,12 @@ def _cue_names(seg: Segment, out: list[NameCandidate]) -> None:
             q += 1
         if q < len(text) and text[q] not in ",!.\r\n":
             continue
-        _add_weak(out, parsed, _order(seg, m.end()), "salutation", max_words=3)
+        order = _order(seg, m.end())
+        _add_cut(
+            out,
+            parsed,
+            partial(_add_weak, order=order, rule="salutation", max_words=3),
+        )
     _pack_cue_names(seg, out)
 
 
@@ -1409,8 +1628,12 @@ def _signatures(seg: Segment, out: list[NameCandidate]) -> None:
             )
         off2, name_line = lines[following[i]]
         if closing:
-            parsed = full_name(name_line, strict=True)
-            _add_weak(out, parsed, _order(seg, off2), "signature", max_words=4)
+            order = _order(seg, off2)
+            _add_cut(
+                out,
+                full_name(name_line, strict=True),
+                partial(_add_weak, order=order, rule="signature", max_words=4),
+            )
             continue
         found = pack_seen.get((stripped, name_line))
         if found is None:
@@ -1452,7 +1675,7 @@ def _speaker_labels(segments: Sequence[Segment], out: list[NameCandidate]) -> No
             parsed = full_name(label, strict=True)
             if parsed is None:
                 continue
-            role = all(lx.key(w) in lx.ROLE_WORDS for w in parsed.words)
+            role = all(lx.is_role_label(w) for w in parsed.words)
             if not role and any(lx.is_label_stop(w) for w in parsed.words):
                 continue
             k = lx.key(" ".join(parsed.tokens))

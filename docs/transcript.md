@@ -141,7 +141,9 @@ languages, an "I am" form needs at least two name words, so "Jestem Anna" regist
 nothing. Turkish has no "I am" cue because "ben" is also an English given name, and the
 bare Turkish "adım" counts only at the start of a line or after `.`, `!`, `?`, `,` or `:`,
 since it also means "step". "Pan" and "Pani" need two name words, which keeps "the Pan
-Pacific" out.
+Pacific" out. A name after one of these titles ends where a title of any language starts a
+new name, so "Pan Jan Nowak Domnul Ion Popescu" gives two people. A title with no name word
+after it is read as a surname: "Pan Jan Pan przyszedł" registers "Jan Pan".
 
 Each of these languages has its own weekdays, months, nationalities, words for "everyone"
 and "world", polite pronouns and about 300 common words. They are checked only after that
@@ -149,7 +151,18 @@ language's own cues, so "Dziękuję Bardzo!", "Hej Världen!" and "Merhaba Düny
 nothing, and an English or Spanish line gives the same result as before. Spellings without
 diacritics ("nazywam sie", "multumesc", "benim adim") and the Romanian cedilla letters ("ş",
 "ţ") work like the accented ones. A Turkish case ending after an apostrophe is cut, so
-"Adım Ayşe Yılmaz'dır" registers "Ayşe Yılmaz" and a later "Yılmaz" is redacted.
+"Adım Ayşe Yılmaz'dır" registers "Ayşe Yılmaz" and a later "Yılmaz" is redacted. The same
+cut applies after the cues of the first seven languages ("my name is Ayşe Yılmaz'dır"), and
+the word with its ending is redacted whole too. It needs at least two letters before the
+apostrophe and a lowercase ending, so "O'Brien", "D'Angelo" and "D'arvenne" stay whole, and
+an English "'s" is still read as a possessive. A Turkish case ending right after a known name
+goes into the token ("Yılmaz'dır" becomes `{{PERSON_1}}`), and `restore` gives the name back
+without the ending.
+
+Speaker labels that are the word for "user" or "assistant" in one of these languages
+("Użytkownik:", "Asystent:", "Kullanıcı:", "Käyttäjä:", "Användare:", "Bruker:",
+"Utilizator:", also written without diacritics) count as role labels, like "User:". They
+never register as people.
 
 ## What is not redacted
 
@@ -165,10 +178,15 @@ diacritics ("nazywam sie", "multumesc", "benim adim") and the Romanian cedilla l
   reminders. "my name is" inside a file the assistant read does not register a person,
   but a git `Author:` line there does.
 - A first or last name that is also a common word (Will, Mark, Rosa) is not redacted on
-  its own unless you pass the name with `--name`. The full name is still redacted. For a
-  person found only through the cues of the eight added languages, a word that is common
-  in that language counts the same way: after "Jag heter Liv Lindqvist", "Liv" alone is
-  left in place, because "liv" is also the Swedish word for "life".
+  its own unless you pass the name with `--name`. The full name is still redacted. After a
+  greeting, sign-off or honorific, a known given name that is also a common word (Ali, Can,
+  Dag, Mark) counts when a surname that is not a common word follows it: "Mr Ali Demir"
+  registers "Ali Demir", and a later "Demir" is redacted while "Ali" alone stays, because
+  "ali" is also Portuguese for "there". Other common words do not start a name there, so
+  "Hello Docker Desktop!" registers nothing. For a person found only through the cues of
+  the eight added languages, a word that is common in that language counts the same way:
+  after "Jag heter Liv Lindqvist", "Liv" alone is left in place, because "liv" is also the
+  Swedish word for "life".
 - JSON keys. They are schema, not content. The audit warns when a known name or a
   valid identifier appears in a key.
 - Opaque values: UUIDs, timestamps, long base64 blobs such as thinking signatures and
@@ -276,17 +294,16 @@ only after the map.
 - Inflected later mentions are not found. After "Nazywam się Anna Kowalska", the forms
   "Kowalskiej" and the vocative "Anno" stay; after "Olen Aino Virtanen", so does
   "Virtasen".
-- A name that is already a common word in one of the first seven languages stays missed
-  after a greeting or "I am" cue: "Hei Dag Hansen," registers nothing, because "dag" is
-  Dutch for "day".
+- A first name that is a common word in one of the first seven languages stays missed
+  after an "I am" cue: "Jeg er Dag Hansen" registers nothing, because "dag" is Dutch for
+  "day". After a greeting ("Hei Dag Hansen,") it is found.
+- A surname spelled like a title, as in "Pan Jan Pan przyszedł", is redacted in the full
+  name only. "Pan" alone stays, since it is also the title.
 - The Turkish titles written after the name, "Hanım" and "Bey", are not covered.
 - The Nordic one-line sign-off "Mvh Ingrid" is not covered. The name has to be on the
   line after "Mvh".
 - The bare Turkish "adım" right after a greeting with no punctuation ("Merhaba adım
   Ayşe") is not covered; "Merhaba, adım Ayşe" is.
-- Speaker labels in the added languages ("Użytkownik:", "Asystent:", "Kullanıcı:",
-  "Käyttäjä:", "Användare:") are not in the label stoplist yet, so a label like that
-  which starts several lines can register as a person.
 - An account that only appears in Claude Code's encoded folder form
   (`C--Users-mnunez-repo`) and never in a real path is not registered, because the
   encoded form cannot tell where a name with a dash ends. The report has a note when

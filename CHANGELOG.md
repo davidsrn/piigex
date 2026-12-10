@@ -59,6 +59,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     and the Romanian cedilla letters are matched, and a Turkish case ending after
     an apostrophe is cut ("Yılmaz'dır"). Inflected later mentions ("Kowalskiej")
     are not found; `docs/transcript.md` lists the known limits.
+  - The Turkish suffix cut also applies after the first seven languages' cues, so
+    "my name is Ayşe Yılmaz'dır" registers "Ayşe Yılmaz" and a later "Yılmaz" is
+    redacted. The cut name is kept only when it passes the same checks as the
+    uncut one, and every form of the uncut name stays redacted, so the change only
+    adds redaction; a corpus test with suffixed names checks this. Possessives and
+    names such as "O'Brien" stay as before.
+  - The words for "user" and "assistant" in the fifteen languages ("Użytkownik:",
+    "Kullanıcı:", "Asistent:") count as role labels in plain-text logs and never
+    register as people.
+  - After a greeting, sign-off or honorific, a known given name that is also a common
+    word (Ali, Can, Dag, Mark) registers when a surname that is not a common word
+    follows ("Mr Ali Demir", "Sayın Ali Demir"). The first name gets no alias of its
+    own. Other common first words do not count, so "Hello Docker Desktop!" and
+    "Hallo Ihr Lieben!" register nothing.
+  - The name after a Polish, Czech, Romanian or Turkish title ends at a title of any
+    language that starts a new name ("Pan Jan Nowak Domnul Ion Popescu"). A title
+    with no name after it is read as a surname ("Pan Jan Pan przyszedł"). Titles
+    such as "Sr." and "Dl." count only with their dot. The name read up to the same
+    language's next title is kept as well, so the split never redacts less.
   - See `docs/transcript.md` and `examples/transcript_redact.py`.
 - `Scrubber(prefer=[...])` and `--prefer` on the CLI. Each entry is a region
   code or a detector name, in priority order. It only breaks ties between

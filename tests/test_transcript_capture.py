@@ -9,6 +9,8 @@ from _timing import cpu_per_call
 
 from piigex.transcript import capture
 from piigex.transcript.capture import SelfIdentity, iter_contexts, read_tokens
+from piigex.transcript.redactor import TranscriptRedactor
+from piigex.transcript.registry import Registry
 from piigex.transcript.segments import Segment, Zone
 
 # All names, accounts and hosts below are fictional.
@@ -30,6 +32,10 @@ def names(
     text: str, zone: Zone = "conversation", key_path: tuple[str | int, ...] = ()
 ) -> list[str]:
     return [c.name for c in capture.capture([seg(text, zone, key_path)]).names]
+
+
+def red(text: str) -> str:
+    return TranscriptRedactor().redact_text(text, format="text").text
 
 
 def accounts(text: str) -> list[str]:
@@ -385,6 +391,161 @@ def test_speaker_label_needs_two_lines_and_two_labels() -> None:
 
 def test_speaker_labels_with_roles_count_as_distinct() -> None:
     assert names("User: hi\nMarta: hey\nUser: ok\nMarta: fine") == ["Marta"]
+
+
+_LOCAL_ROLE_LABELS = [
+    ("Użytkownik", "Asystent"),
+    ("Uzytkownik", "Asystentka"),
+    ("Uživatel", "Asistent"),
+    ("Uzivatel", "Asistentka"),
+    ("Användare", "Assistent"),
+    ("Anvandare", "Assistenten"),
+    ("Bruger", "Assistent"),
+    ("Bruker", "Assistent"),
+    ("Käyttäjä", "Avustaja"),
+    ("Kayttaja", "Avustaja"),
+    ("Utilizator", "Asistent"),
+    ("Utilizatorul", "Asistentul"),
+    ("Kullanıcı", "Asistan"),
+    ("Kullanici", "Asistan"),
+    ("Usuario", "Asistente"),
+    ("Benutzer", "Assistent"),
+    ("Utente", "Assistente"),
+    ("Gebruiker", "Assistent"),
+]
+
+
+@pytest.mark.parametrize(("user", "assistant"), _LOCAL_ROLE_LABELS)
+def test_localized_role_labels_register_no_person(user: str, assistant: str) -> None:
+    text = f"{user}: hi\n{assistant}: hello\n{user}: ok\n{assistant}: fine\n**{user}:** more"
+    assert names(text) == []
+    assert red(text) == text
+
+
+@pytest.mark.parametrize(("user", "assistant"), _LOCAL_ROLE_LABELS)
+def test_localized_role_labels_count_as_distinct(user: str, assistant: str) -> None:
+    text = f"{user}: hi\nAnna Kowalska: hey\n{assistant}: ok\nAnna Kowalska: fine\n{user}: bye"
+    assert names(text) == ["Anna Kowalska"]
+    out = red(text)
+    assert "Anna" not in out and "Kowalska" not in out
+    assert out.startswith(f"{user}: hi\n{{{{PERSON_1}}}}: hey\n{assistant}: ok")
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "Mr Ali Demir came. Ali left, ali. Demir stayed.",
+            "Mr {{PERSON_1}} came. Ali left, ali. {{PERSON_1}} stayed.",
+        ),
+        ("Hi Ali Demir,\nali demir is here", "Hi {{PERSON_1}},\n{{PERSON_1}} is here"),
+        ("Sayın Ali Demir geldi. Demir gitti.", "Sayın {{PERSON_1}} geldi. {{PERSON_1}} gitti."),
+        ("Dear Ali Demir,", "Dear {{PERSON_1}},"),
+        ("Herr Ali Demir kam.", "Herr {{PERSON_1}} kam."),
+        ("Regards,\nAli Demir", "Regards,\n{{PERSON_1}}"),
+        ("Hei Dag Hansen,\nDag kom. Hansen kom.", "Hei {{PERSON_1}},\nDag kom. {{PERSON_1}} kom."),
+        ("Hi Can Demir,\nDemir came.", "Hi {{PERSON_1}},\n{{PERSON_1}} came."),
+        ("Mr Mark Demir came. Demir left.", "Mr {{PERSON_1}} came. {{PERSON_1}} left."),
+        ("Sayın Ali Demir", "Sayın {{PERSON_1}}"),
+        ("Hej Ville Tuomi,\nTuomi kom.", "Hej {{PERSON_1}},\n{{PERSON_1}} kom."),
+        ("Hei Ole Hansen,\nHansen kom.", "Hei {{PERSON_1}},\n{{PERSON_1}} kom."),
+    ],
+)
+def test_common_word_given_name_with_a_second_name_word(text: str, expected: str) -> None:
+    assert red(text) == expected
+
+
+def test_common_word_given_name_gets_no_alias_of_its_own() -> None:
+    reg = Registry.build([seg("Mr Ali Demir came.")])
+    assert [p.name for p in reg.persons] == ["Ali Demir"]
+    assert reg.persons[0].aliases == ("Demir",)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Hi All Team,",
+        "Dear Sir Madam,",
+        "Mr Big Shot came.",
+        "Mr Nice Guy came.",
+        "Hello New York!",
+        "Hi Good Morning!",
+        "Hey Hello World!",
+        "Thanks So Much!",
+        "Hi Quick Question,",
+        "Hola Buenos Días!",
+        "Hola Queridas Todas!",
+        "Bonjour Mes Amis!",
+        "Merci Beaucoup Encore!",
+        "Danke Schön Nochmal!",
+        "Hallo Zusammen Leute!",
+        "Grazie Mille Ancora!",
+        "Olá Bom Dia!",
+        "Obrigado Pela Ajuda!",
+        "Hoi Lieve Mensen!",
+        "Bedankt Voor Alles!",
+        "Cześć Drodzy Przyjaciele!",
+        "Hej Kära Vänner!",
+        "Bună Dragi Prieteni!",
+        "Merhaba Sevgili Arkadaşlar!",
+        "Regards,\nBest Wishes",
+        # The first word must be a given name that is also a common word.
+        "Hello Docker Desktop!",
+        "Hi Power Automate,",
+        "Hi Rust Analyzer,",
+        "Hello Rust Community!",
+        "Hi Python Developers,",
+        "Dear Search Committee,",
+        "Best,\nData Science",
+        "Hello Support Desk!",
+        "Hi Mac Mini,",
+        "Hello Las Vegas!",
+        "Hi Long Beach!",
+        "Hola Gran Canaria!",
+        "Hola Mucho Gusto!",
+        "Hej Stora Gruppen!",
+        "Hallo Ihr Lieben!",
+        "Sayın Yetkili Kişi,",
+        "Sayın Proje Yöneticisi,",
+        "Pan Dyrektor Generalny przyszedł.",
+        # Pack words that are never rejected but are no given names.
+        "Hi Into Darkness,",
+        "Hola Lo Siento!",
+        "Hello Lo Fi!",
+        "Hi Dom Perignon,",
+        # A title written after the name is no surname.
+        "Merhaba Ali Bey!",
+        "Sayın Ali Bey,",
+        "Sayın Can Bey,",
+        "Merhaba Ali Hanım!",
+        "Sayın Can Efendi,",
+        "Merhaba Ali Beyler!",
+        "Merhaba Ali Beyin!",
+        "Sayın Can Hanımlar,",
+    ],
+)
+def test_common_head_false_positives(text: str) -> None:
+    assert names(text) == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Hallo Ihr Lieben!\nWir lieben das Projekt.",
+        "Hello Docker Desktop!\nOpen C:\\Users\\Public\\Desktop and the desktop app.",
+        "Hi Rust Analyzer,\nthe analyzer is slow.",
+        "Sayın Proje Yöneticisi,\nproje yöneticisi geldi.",
+        "Merhaba Ali Bey!\nMehmet Bey geldi.",
+        "Sayın Ali Bey,\nBey geldi.",
+    ],
+)
+def test_common_head_false_positives_leave_prose_alone(text: str) -> None:
+    assert red(text) == text
+
+
+def test_label_surname_does_not_end_an_intro() -> None:
+    assert names("my name is Anna Bruker") == ["Anna Bruker"]
+    assert names("Jeg heter Ingrid Bruker.") == ["Ingrid Bruker"]
 
 
 @pytest.mark.parametrize(

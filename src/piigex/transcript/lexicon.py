@@ -430,6 +430,23 @@ ROLE_WORDS = _words(
     """
 )
 
+# Words for "user" and "assistant" in the other languages, with the spellings people type
+# without diacritics. A speaker label made of them counts as a role label, like "User:", and
+# never registers as a person.
+LABEL_ROLE_WORDS = _words(
+    """
+    usuario usuaria asistente utilisateur utilisatrice benutzer benutzerin nutzer nutzerin
+    assistent assistentin utente assistente usuário utilizador utilizadora gebruiker
+    użytkownik uzytkownik użytkowniczka uzytkowniczka asystent asystentka
+    uživatel uzivatel uživatelka uzivatelka asistent asistentka
+    användare anvandare användaren anvandaren assistenten
+    bruger brugeren bruker brukeren
+    käyttäjä kayttaja avustaja
+    utilizator utilizatorul utilizatoare asistentul asistentă asistenta
+    kullanıcı kullanici asistan
+    """
+)
+
 ADDRESSEES = _words(
     """
     all everyone team guys folks there world sir madam customer friend todos equipo tous alle
@@ -437,8 +454,9 @@ ADDRESSEES = _words(
     """
 )
 
-LABEL_STOPLIST = _words(
-    """
+LABEL_STOPLIST = (
+    _words(
+        """
     error warning note notes todo fixme file files info debug step steps q a question answer input
     output example result summary status usage response request prompt context command hint tip
     fix cause expected actual pros cons pro con problem solution server client option before after
@@ -490,6 +508,8 @@ LABEL_STOPLIST = _words(
     voorbeeld resultaat verzoek systeem hulpmiddel gebruiker mens conclusie achtergrond
     prioriteit bevindingen oordeel beoordelaar dekking stadium tijdlijn onderbouwing overgeslagen
     """
+    )
+    | LABEL_ROLE_WORDS
 )
 
 FUNCTION_WORDS = (
@@ -519,6 +539,45 @@ FUNCTION_WORDS = (
 )
 
 STOPLIST = ROLE_WORDS | ADDRESSEES | WEEKDAYS | MONTHS | NATIONALITIES | LABEL_STOPLIST
+
+# Used only where a common word may start a name after a greeting or honorific ("Mr Ali
+# Demir"). ADDRESS_HEADS are the adjectives and greeting words that come before a word for the
+# people addressed ("Queridos Amigos", "Mr Nice Guy"); ADDRESS_NOUNS are those words.
+ADDRESS_HEADS = _words(
+    """
+    dear dearest my our nice good great lovely beautiful happy hiring new old big little young
+    best kind warm fellow sweet
+    queridos queridas querido querida estimados estimadas buenos buenas mis
+    chers chères cher chère mes bons bonnes
+    liebe lieber lieben liebes schön schöne schönen guten gute
+    cari care cara caro carissimi carissime gentili gentile buon buona
+    caros caras prezados prezadas prezado prezada bom boa meus minhas
+    beste lieve geachte goede
+    drodzy drogie drogi droga szanowni szanowny szanowna kochani
+    milí milé milý vážení vážené dobrý
+    kära kæreste kære kjære hyvä hyvät rakas
+    dragi dragă dragilor stimați stimate
+    sevgili değerli
+    """
+)
+ADDRESS_NOUNS = _words(
+    """
+    friends friend people folks guys guy team teams manager managers colleagues colleague
+    everybody family shot boss buddy pal mate mates readers user users
+    amigos amigas amigo amiga colegas colega compañeros compañeras familia todos
+    amis ami amie amies collègues collègue famille
+    freunde freund freundin freundinnen leute kollegen kollege kolleginnen familie nochmal grüße
+    grüsse
+    amici amico amica amiche colleghi collega famiglia ragazzi ragazze ragazza ragazzo
+    colegas família pessoal
+    vrienden vriend collega's mensen familie
+    przyjaciele koledzy państwo
+    přátelé kolegové
+    vänner kollegor venner kolleger kollegaer ystävät kollegat
+    prieteni colegi
+    arkadaşlar arkadaşım dostlar
+    """
+)
 
 MAILBOX_STOPLIST = _words(
     """
@@ -664,6 +723,7 @@ _COMMON_SURNAME_KEYS = frozenset(key(w) for w in COMMON_SURNAMES)
 _NOALIAS_SURNAME_KEYS = frozenset(key(w) for w in NOALIAS_SURNAMES)
 _KNOWN_SURNAME_KEYS = _COMMON_SURNAME_KEYS | _NOALIAS_SURNAME_KEYS
 _LABEL_STOP_KEYS = frozenset(key(w) for w in LABEL_STOPLIST)
+_ROLE_KEYS = frozenset(key(w) for w in ROLE_WORDS | LABEL_ROLE_WORDS)
 _MAILBOX_STOP_KEYS = frozenset(key(w) for w in MAILBOX_STOPLIST)
 
 
@@ -728,6 +788,10 @@ def is_known_surname(word: str) -> bool:
 
 def is_windows_folder(name: str) -> bool:
     return unicodedata.normalize("NFC", name).casefold() in WINDOWS_FOLDERS
+
+
+def is_role_label(word: str) -> bool:
+    return key(word) in _ROLE_KEYS
 
 
 def is_label_stop(word: str) -> bool:

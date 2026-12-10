@@ -41,6 +41,8 @@ _LEFT = (
 )
 _DOMAIN_SUFFIX = re.compile(r"(?P<base>[^.]{1,64})\.(?P<dom>[A-Z0-9][A-Z0-9-]{1,14})")
 _STRENGTH_RANK: dict[str, int] = {"seed": 0, "strong": 1, "weak": 1, "confirm": 2}
+Twin = tuple[tuple[str, ...], tuple[str, ...], bool]
+_SUFFIX = re.compile(r"['’][^\W\d_]{1,9}(?![^\W_])")
 
 
 def _norm(text: str) -> str:
@@ -104,6 +106,9 @@ class Person:
     merged: tuple[tuple[str, bool, bool], ...] = ()
     # Words a TR pack cue saw with a case suffix that was cut ("Yılmaz'dır").
     uncut: tuple[str, ...] = ()
+    # Names an existing cue gave before a suffix was cut: (tokens, words, cap_common). Each
+    # keeps every variant it had, so the cut never redacts less.
+    twins: tuple[Twin, ...] = ()
 
     @property
     def key(self) -> str:
@@ -353,6 +358,7 @@ class Registry:
                     cap_common=cap_common,
                     packs=_group_packs(group),
                     uncut=_group_uncut(group),
+                    twins=_group_twins(group),
                 )
             )
         for group in single:
@@ -368,8 +374,14 @@ class Registry:
             if len(matches) == 1:
                 matches[0].seed = matches[0].seed or seed
                 matches[0].uncut += _group_uncut(group)
+                matches[0].twins += _group_twins(group)
                 continue
             if len(matches) > 1:
+                # The word is already an alias of each match. A form it was seen in before a
+                # suffix cut ("Deniz'ım") is kept for each of them in the same way.
+                for p in matches:
+                    p.uncut += _group_uncut(group)
+                    p.twins += _group_twins(group)
                 continue
             found = [
                 p
@@ -384,6 +396,7 @@ class Registry:
                 existing = any(not c.packs for c in group)
                 target.merged += ((group[0].words[0], seed, existing),)
                 target.uncut += _group_uncut(group)
+                target.twins += _group_twins(group)
                 continue
             basis = [c for c in group if not c.packs] or group
             best = min(basis, key=lambda c: (_STRENGTH_RANK[c.strength], c.order))
@@ -396,6 +409,7 @@ class Registry:
                     seed,
                     packs=_group_packs(group),
                     uncut=_group_uncut(group),
+                    twins=_group_twins(group),
                 )
             )
 
@@ -551,10 +565,15 @@ class Registry:
         # the rest of the name in clear. When the stem is a weak word ("Deniz" is a TR word),
         # the whole word is matched capitalized only, as the stem would be.
         for word in dict.fromkeys(p.uncut):
-            if (weak or _weak_core)(capture._cut_suffix(word)):
+            if (weak or _weak_core)(capture.cut_suffix(word)):
                 self._word_variants(word, True, variants, lambda _w: True)
             else:
                 self._word_variants(word, p.seed, variants, weak)
+        for toks, words, cap_common in dict.fromkeys(p.twins):
+            twin = Person(p.index, " ".join(toks), toks, words, p.seed, cap_common=cap_common)
+            for v, insensitive in self._person_aliases(twin)[0].items():
+                _put(variants, (v,), insensitive)
+        _apostrophes(variants)
         return variants, base
 
     def _compile(self) -> None:
@@ -652,11 +671,29 @@ class Registry:
     def _alias_hits(self, sub: str, base: int) -> list[_Hit]:
         hits: list[_Hit] = []
         if self._alias_re is not None:
+            last = 0
             for m in self._alias_re.finditer(sub):
+                if m.start() < last:
+                    continue
                 pids = self._alias_index.get(_norm(m.group()))
                 if pids:
-                    hits.append(_Hit(base + m.start(), base + m.end(), "person", pids))
+                    last = self._suffix_end(self._alias_re, sub, m.start(), m.end())
+                    hits.append(_Hit(base + m.start(), base + last, "person", pids))
         return hits
+
+    # A hit whose last word goes on with a case suffix that is itself a variant ("Sol Nielsen"
+    # before "'dır" when "Nielsen'dır" is known, or the account in "C:\Users\Yılmaz'dir")
+    # takes the suffix too, so a shorter hit never leaves part of a longer variant in clear.
+    @staticmethod
+    def _suffix_end(pattern: re.Pattern[str], sub: str, start: int, end: int) -> int:
+        sm = _SUFFIX.match(sub, end)
+        if sm is None or not sm.group()[1:].islower():
+            return end
+        word_at = end
+        while word_at > start and sub[word_at - 1].isalpha():
+            word_at -= 1
+        word = pattern.match(sub, word_at)
+        return sm.end() if word is not None and word.end() == sm.end() else end
 
     def _spread_hits(self, sub: str, base: int) -> list[_Hit]:
         hits: list[_Hit] = []
@@ -699,13 +736,21 @@ class Registry:
             if pos < ge:
                 work.append((pos, ge))
 
-    def _registry_hits(self, text: str, occupied: Sequence[tuple[int, int]]) -> list[_Hit]:
+    def registry_hits(self, text: str, occupied: Sequence[tuple[int, int]]) -> list[_Hit]:
         n = len(text)
         occ = sorted(occupied)
         person_ctx, other_ctx = self._context_hits(text)
+        # An account hit for a person that stops before a case suffix or possessive in the
+        # same folder name ("C:\\Users\\Yılmaz’dır", "D’arvenne’s") takes it too: the whole
+        # folder name is the account, as it is when no person owns it.
+        for h in person_ctx:
+            sm = _SUFFIX.match(text, h.end)
+            if sm is not None and sm.group()[1:].islower():
+                h.end = sm.end()
         found = _accept(person_ctx, _SpanSet(occ))
         clean: set[tuple[int, int]] = set()
         self._fill(text, _gaps(sorted(occ + _spans(found)), n), found, spread=False, clean=clean)
+        _widen_to_accounts(text, found, other_ctx)
         taken = sorted(occ + _spans(found))
         others = _accept(other_ctx, _SpanSet(taken))
         found.extend(others)
@@ -769,7 +814,7 @@ class Registry:
             values.record(tok, m.name, m.value)
             spans.append((m.start, m.end, tok))
         occupied = existing + [(s, e) for s, e, _ in spans]
-        hits = sorted(self._registry_hits(text, occupied), key=lambda h: h.start)
+        hits = sorted(self.registry_hits(text, occupied), key=lambda h: h.start)
         for h in hits:
             spans.append((h.start, h.end, self._token_for(h, text, token_map, values)))
         spans.sort()
@@ -818,7 +863,7 @@ class Registry:
         for m in sc.scan(text):
             if m.valid and not free.overlaps(m.start, m.end):
                 spans.append((m.start, m.end))
-        spans.extend((h.start, h.end) for h in self._registry_hits(text, tokens))
+        spans.extend((h.start, h.end) for h in self.registry_hits(text, tokens))
         count = 0
         last_end = -1
         for s, e in sorted(spans):
@@ -855,6 +900,21 @@ def _accept(hits: Iterable[_Hit], taken: _SpanSet) -> list[_Hit]:
     return out
 
 
+# A person hit that starts where a longer account hit starts and stops at an apostrophe in it
+# ("D’arvenne" in "C:\\Users\\D’arvenne’s\\") takes the rest of the account, which would
+# otherwise be dropped for overlapping it, so the whole folder name stays redacted.
+def _widen_to_accounts(text: str, found: list[_Hit], accounts: Sequence[_Hit]) -> None:
+    by_start = {h.start: h for h in found}
+    starts = sorted(by_start)
+    for acc in accounts:
+        h = by_start.get(acc.start)
+        if h is None or acc.kind != "user" or acc.end <= h.end or text[h.end] not in "'’":
+            continue
+        i = bisect.bisect_right(starts, acc.start)
+        if i == len(starts) or starts[i] >= acc.end:
+            h.end = acc.end
+
+
 def _gaps(spans: Sequence[tuple[int, int]], n: int) -> list[tuple[int, int]]:
     out: list[tuple[int, int]] = []
     pos = 0
@@ -873,6 +933,21 @@ def _weak_core(word: str) -> bool:
 
 def _group_uncut(group: Sequence[NameCandidate]) -> tuple[str, ...]:
     return tuple(dict.fromkeys(u for c in group for u in c.uncut))
+
+
+# A variant with an apostrophe is also matched with the other spelling ("Yılmaz'dır" and
+# "Yılmaz’dır"), so a suffix written either way extends a hit (_suffix_end).
+def _apostrophes(variants: dict[str, bool]) -> None:
+    for v, insensitive in list(variants.items()):
+        if "'" in v or "’" in v:
+            for other in (v.replace("’", "'"), v.replace("'", "’")):
+                _put(variants, (other,), insensitive)
+
+
+def _group_twins(group: Sequence[NameCandidate]) -> tuple[Twin, ...]:
+    return tuple(
+        dict.fromkeys((c.raw_tokens, c.raw_words, c.cap_common) for c in group if c.raw_tokens)
+    )
 
 
 def _group_packs(group: Sequence[NameCandidate]) -> frozenset[str]:

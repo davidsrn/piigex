@@ -276,6 +276,13 @@ class _Watch:
             for w, seed, existing in p.merged
             if (seed or existing) and not lx.is_common_like(w)
         ]
+        # The name an existing cue gave before a suffix was cut keeps its needle too.
+        persons += [
+            _name_needle(" ".join(toks))
+            for p in reg.persons
+            for toks, words, _cap in p.twins
+            if len(words) >= 2 or not lx.is_common_like(words[0])
+        ]
         accounts = [
             re.escape(lx.fold(v))
             for a in reg.accounts
@@ -530,7 +537,7 @@ def _scrubber_hits(text: str, scrubber: Scrubber, into: Counter[str], prefix: st
 def _failure_kinds(text: str, reg: Registry, scrubber: Scrubber, into: Counter[str]) -> None:
     _scrubber_hits(text, scrubber, into)
     tokens = [m.span() for m in TOKEN_RE.finditer(text)]
-    for h in reg._registry_hits(text, tokens):
+    for h in reg.registry_hits(text, tokens):
         into[h.kind] += 1
 
 
@@ -538,7 +545,7 @@ def _blob(text: str) -> bool:
     # A UUID or timestamp is fully defined by its shape, so a checksum match
     # inside one is a coincidence (about 3 % of random UUIDs hit one). Only
     # base64 and data: blobs can hide real content.
-    return not (formats._UUID.fullmatch(text) or formats._ISO_TS.fullmatch(text))
+    return not formats.is_opaque_id(text)
 
 
 def _audit(
@@ -642,7 +649,7 @@ class _StrayCheck:
         tokens = [m.span() for m in TOKEN_RE.finditer(shadow)]
         spans: list[tuple[int, int]] = []
         for reg in self.regs:
-            spans.extend((h.start, h.end) for h in reg._registry_hits(shadow, tokens))
+            spans.extend((h.start, h.end) for h in reg.registry_hits(shadow, tokens))
         for m in self.scrubber.scan(shadow):
             if m.valid and not any(ts < m.end and m.start < te for ts, te in tokens):
                 spans.append((m.start, m.end))
