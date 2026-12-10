@@ -374,8 +374,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `clean()` for named Scrubber configs such as `all`, `regions_us` or `secrets`, and
   `--adversarial-kb` adds a run on repeated `AB12 ` groups. Every case now gets an
   untimed warm-up call first.
+- **Context keywords for label ties.** Detectors can list keywords in a new
+  `context` ClassVar, and the engine uses them when two or more candidates match
+  the same span. The detector whose keyword ends nearest before the value, within
+  48 characters on the same line, gets the label. `NPI: 1234567893` is now labelled
+  `US_NPI` instead of `BG_PNF`, `routing 011000015` is `US_RTN` instead of
+  `FR_SIREN`, and `T.C. Kimlik No 57490335624` is `TR_TCKIMLIK`. Matching ignores
+  case, a space in a keyword also matches `-`, `_` or `.`, and a digit may follow a
+  keyword directly (`PNF1234567893`). Keywords change the label only. Spans,
+  validity and what `clean()` redacts stay the same, and with no keyword in range
+  the label is the one chosen before.
+  - 41 default detectors have keywords: every detector in a colliding pair, plus
+    `pl_pesel`, `pt_niss` and `tr_tckimlik`. The keywords are the identifier's
+    official name and common abbreviations in English and the local language.
+  - `scripts/collisions.py` lists the default detectors that accept the same
+    `VALID_*` test sample and writes `docs/collisions.md`. A test fails when a
+    detector listed there has no `context`.
+  - `Scrubber` raises `ValueError` for a keyword that is empty, padded, not
+    lowercase or longer than 40 characters. `context` on `value_group` and
+    `key_aware` detectors is ignored.
+  - With no keyword in range, the scan runs no extra validator calls. A tie only
+    costs a keyword search over at most 49 characters.
 
 ### Changed
+
+- A context keyword now outranks `prefer` when it picks a label. A caller with
+  `prefer=["us"]` still gets `pl_pesel` for a number written after "PESEL". This
+  only happens when a keyword of one of the tied detectors is in range; otherwise
+  `prefer` works as before.
 
 - The scan engine is much faster. Measured with `scripts/bench.py` on a busy machine
   (medians, see `docs/benchmarks.md`), `Scrubber().clean()` on the 2 MB mixed corpus
