@@ -4,7 +4,7 @@ import bisect
 import json
 import re
 import unicodedata
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal
 from urllib.parse import quote, quote_plus
@@ -97,10 +97,30 @@ class Person:
     seed: bool
     aliases: tuple[str, ...] = ()
     cap_common: bool = False
+    # Set only when every candidate came from a pack cue. merged holds the single-word groups
+    # folded into this person: (word, seed, whether any of its candidates came from an
+    # existing cue).
+    packs: frozenset[str] = frozenset()
+    merged: tuple[tuple[str, bool, bool], ...] = ()
+    # Words a TR pack cue saw with a case suffix that was cut ("Yılmaz'dır").
+    uncut: tuple[str, ...] = ()
 
     @property
     def key(self) -> str:
         return lx.key(self.name)
+
+    def common_like(self, word: str) -> bool:
+        # For a pack-only person a word of its packs counts as a common word, unless a cue
+        # saw that word alone as a name and it was merged into this person.
+        if lx.is_common_like(word):
+            return True
+        if not self.packs:
+            return False
+        k = lx.key(word)
+        return k in capture.pack_keys(self.packs) and all(lx.key(m[0]) != k for m in self.merged)
+
+    def weak_core(self, word: str) -> bool:
+        return self.common_like(word) or lx.is_hard_stop(word)
 
     def handles(self) -> set[str]:
         first = lx.key(self.words[0])
@@ -317,9 +337,12 @@ class Registry:
         multi = [g for g in groups.values() if len(g[0].words) >= 2]
         single = [g for g in groups.values() if len(g[0].words) < 2]
         for group in multi:
-            best = min(group, key=lambda c: (_STRENGTH_RANK[c.strength], c.order))
-            seed = any(c.strength == "seed" for c in group)
-            cap_common = any(c.cap_common for c in group)
+            # A group with any existing-cue candidate is built from those candidates only, so
+            # it is the same person it is without the packs.
+            basis = [c for c in group if not c.packs] or group
+            best = min(basis, key=lambda c: (_STRENGTH_RANK[c.strength], c.order))
+            seed = any(c.strength == "seed" for c in basis)
+            cap_common = any(c.cap_common for c in basis)
             self.persons.append(
                 Person(
                     len(self.persons),
@@ -328,6 +351,8 @@ class Registry:
                     best.words,
                     seed,
                     cap_common=cap_common,
+                    packs=_group_packs(group),
+                    uncut=_group_uncut(group),
                 )
             )
         for group in single:
@@ -336,15 +361,43 @@ class Registry:
             matches = [
                 p
                 for p in self.persons
-                if len(p.words) >= 2 and word in (lx.key(p.words[0]), lx.key(p.words[-1]))
+                if not p.packs
+                and len(p.words) >= 2
+                and word in (lx.key(p.words[0]), lx.key(p.words[-1]))
             ]
             if len(matches) == 1:
                 matches[0].seed = matches[0].seed or seed
+                matches[0].uncut += _group_uncut(group)
                 continue
             if len(matches) > 1:
                 continue
-            best = min(group, key=lambda c: (_STRENGTH_RANK[c.strength], c.order))
-            self.persons.append(Person(len(self.persons), best.name, best.tokens, best.words, seed))
+            found = [
+                p
+                for p in self.persons
+                if p.packs
+                and len(p.words) >= 2
+                and word in (lx.key(p.words[0]), lx.key(p.words[-1]))
+            ]
+            if len(found) == 1:
+                target = found[0]
+                target.seed = target.seed or seed
+                existing = any(not c.packs for c in group)
+                target.merged += ((group[0].words[0], seed, existing),)
+                target.uncut += _group_uncut(group)
+                continue
+            basis = [c for c in group if not c.packs] or group
+            best = min(basis, key=lambda c: (_STRENGTH_RANK[c.strength], c.order))
+            self.persons.append(
+                Person(
+                    len(self.persons),
+                    best.name,
+                    best.tokens,
+                    best.words,
+                    seed,
+                    packs=_group_packs(group),
+                    uncut=_group_uncut(group),
+                )
+            )
 
     def _add_account(self, value: str) -> Account | None:
         if not value or lx.is_excluded_account(value):
@@ -420,9 +473,15 @@ class Registry:
     # --- aliases --------------------------------------------------------------------------
 
     @staticmethod
-    def _word_variants(word: str, seed: bool, out: dict[str, bool]) -> bool:
+    def _word_variants(
+        word: str,
+        seed: bool,
+        out: dict[str, bool],
+        weak: Callable[[str], bool] | None = None,
+    ) -> bool:
+        weak = weak or _weak_core
         if " " in word:
-            if not _weak_core(word.split()[-1]):
+            if not weak(word.split()[-1]):
                 _put(out, _expand(word, upper=True), True)
                 return True
             titled = " ".join(w[:1].upper() + w[1:] for w in word.split())
@@ -430,7 +489,7 @@ class Registry:
             return True
         if len(word) < 2:
             return False
-        if _weak_core(word):
+        if weak(word):
             if not seed:
                 return False
             cap = word[:1].upper() + word[1:]
@@ -446,9 +505,10 @@ class Registry:
         variants: dict[str, bool] = {}
         base: list[str] = []
         toks = p.tokens
+        weak = p.weak_core if p.packs else None
         if len(p.words) >= 2:
             full = " ".join(toks)
-            insensitive = not all(lx.is_common_like(w) for w in p.words)
+            insensitive = not all(p.common_like(w) for w in p.words)
             shown = toks
             if not insensitive:
                 shown = tuple(
@@ -473,11 +533,28 @@ class Registry:
                 ):
                     continue
                 seedish = p.seed or (p.cap_common and lx.is_common_surname(w))
-                if w not in base and w != full and self._word_variants(w, seedish, variants):
+                if w not in base and w != full and self._word_variants(w, seedish, variants, weak):
                     base.append(w)
         else:
             word = p.words[0]
-            self._word_variants(word, p.seed or lx.is_common_like(word), variants)
+            self._word_variants(word, p.seed or p.common_like(word), variants, weak)
+        # A single-word group from an existing cue that was folded into a pack-only person
+        # keeps the alias it would get as a person of its own.
+        for word, seed, existing in p.merged:
+            if (
+                existing
+                and self._word_variants(word, seed or lx.is_common_like(word), variants)
+                and word not in base
+            ):
+                base.append(word)
+        # A word seen with a cut case suffix is redacted whole too, so a wrong cut never leaves
+        # the rest of the name in clear. When the stem is a weak word ("Deniz" is a TR word),
+        # the whole word is matched capitalized only, as the stem would be.
+        for word in dict.fromkeys(p.uncut):
+            if (weak or _weak_core)(capture._cut_suffix(word)):
+                self._word_variants(word, True, variants, lambda _w: True)
+            else:
+                self._word_variants(word, p.seed, variants, weak)
         return variants, base
 
     def _compile(self) -> None:
@@ -792,6 +869,16 @@ def _gaps(spans: Sequence[tuple[int, int]], n: int) -> list[tuple[int, int]]:
 
 def _weak_core(word: str) -> bool:
     return lx.is_common_like(word) or lx.is_hard_stop(word)
+
+
+def _group_uncut(group: Sequence[NameCandidate]) -> tuple[str, ...]:
+    return tuple(dict.fromkeys(u for c in group for u in c.uncut))
+
+
+def _group_packs(group: Sequence[NameCandidate]) -> frozenset[str]:
+    if any(not c.packs for c in group):
+        return frozenset()
+    return frozenset(code for c in group for code in c.packs)
 
 
 def _covers(confirmed: str, value: str) -> bool:

@@ -5,6 +5,7 @@ import subprocess
 import time
 
 import pytest
+from _timing import cpu_per_call
 
 from piigex.transcript import capture
 from piigex.transcript.capture import SelfIdentity, iter_contexts, read_tokens
@@ -691,6 +692,11 @@ _ADVERSARIAL = [
     "scp " + "a." * 25_000 + " c@d:",
     "$" * 50_000 + " scp a@b:",
     "(" * 50_000 + "scp",
+    "jag heter Sara " + "Lindqvist " * 10_000,
+    "Pan " * 12_500,
+    "Hej " * 12_500,
+    "Mvh\n" * 12_500,
+    "benim adım " * 5_000,
 ]
 
 
@@ -708,9 +714,7 @@ def test_capture_patterns_are_linear(pattern: object) -> None:
 
 def test_capture_whole_pass_is_fast_on_adversarial_input() -> None:
     for text in _ADVERSARIAL:
-        start = time.perf_counter()
-        capture.capture([seg(text)])
-        assert time.perf_counter() - start < 1.0, text[:20]
+        assert cpu_per_call(capture.capture, [seg(text)]) < 1.0, text[:20]
 
 
 # --- fix round 1 -------------------------------------------------------------------------

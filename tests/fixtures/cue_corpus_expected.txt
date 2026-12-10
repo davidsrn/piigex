@@ -1,0 +1,121 @@
+Aino	weak	salutation	tr
+Aino	weak	salutation	tr
+Aino Kowalska	weak	weak_intro	pl
+Aino Lindqvist	weak	honorific	cs,pl
+Aino Nováková	weak	honorific	ro
+Aino Ruiz	weak	signature	sv
+Ana	weak	salutation	da,sv
+Ana	weak	salutation	fi
+Ana Hansen	strong	intro	pl
+Ana Nielsen	weak	signature	tr
+Anna	weak	salutation	cs
+Anna	weak	salutation	da,sv
+Anna Kowalska	strong	intro	fi
+Anna Kowalska	strong	intro	nb
+Anna Lindqvist	weak	honorific	tr
+Anna Nielsen	strong	intro	sv
+Anna Ruiz	weak	weak_intro	ro
+Anna Virtanen	weak	honorific	tr
+Anna Virtanen	weak	signature	da,nb,sv
+Ayşe	weak	salutation	da
+Ayşe	weak	salutation	tr
+Ayşe Kowalska	strong	intro	fi
+Ayşe Lindqvist	weak	honorific	tr
+Ayşe Nielsen	strong	intro	sv
+Ayşe Nováková	strong	intro	sv
+Ayşe Popescu	weak	signature	sv
+Ayşe Ruiz	strong	intro	nb
+Ayşe Ruiz	weak	salutation	fi,nb
+Ayşe Virtanen	strong	intro	fi
+Ayşe Virtanen	strong	intro	ro
+Ayşe Yılmaz	strong	intro	pl
+Can Nováková	strong	intro	fi
+Can Yılmaz	strong	intro	nb
+Dag Lindqvist	strong	intro	pl
+Dag Park	strong	intro	cs
+Deniz	weak	salutation	cs
+Deniz	weak	salutation	da
+Deniz Nielsen	strong	intro	tr
+Deniz Nielsen	weak	salutation	fi,nb
+Deniz Nováková	strong	intro	nb
+Deniz Núñez	weak	honorific	ro
+Ingrid	weak	salutation	da
+Ingrid	weak	salutation	fi
+Ingrid Nielsen	strong	intro	tr
+Ingrid Nielsen	weak	honorific	cs,pl
+Ingrid Nielsen	weak	weak_intro	fi
+Ingrid Nováková	weak	honorific	tr
+Ingrid Núñez	strong	intro	tr
+Ingrid Yılmaz	weak	weak_intro	fi
+Ioana	weak	salutation	fi
+Ioana	weak	salutation	tr
+Ioana Hansen	weak	honorific	ro
+Ioana Lindqvist	strong	intro	cs
+Ioana Nielsen	weak	salutation	fi,nb
+Ioana Ruiz	strong	intro	sv
+Ioana Ruiz	weak	signature	pl
+Jana	weak	salutation	cs
+Jana Nielsen	strong	intro	tr
+Jana Nielsen	weak	weak_intro	fi
+Jana Nováková	weak	honorific	ro
+Jana Núñez	strong	intro	tr
+Jana Park	weak	honorific	ro
+Jana Virtanen	strong	intro	ro
+Jana Virtanen	weak	signature	da,nb,sv
+Jana Yılmaz	strong	intro	pl
+Jo	weak	salutation	cs
+Jo	weak	salutation	da
+Jo	weak	salutation	da
+Jo	weak	salutation	da,sv
+Jo	weak	salutation	fi
+Jo	weak	salutation	fi
+Jo Hansen	strong	intro	cs
+Jo Kowalska	strong	intro	da
+Jo Kowalska	weak	honorific	ro
+Jo Lindqvist	strong	intro	sv
+Jo Park	strong	intro	pl
+Jo Park	weak	honorific	ro
+Jo Ruiz	strong	intro	da
+Jo Virtanen	weak	signature	tr
+Liv	weak	salutation	fi
+Liv	weak	salutation	pl
+Liv	weak	salutation	tr
+Liv Kowalska	weak	honorific	tr
+Liv Núñez	strong	intro	sv
+Liv Ruiz	strong	intro	fi
+Liv Virtanen	weak	honorific	ro
+Maj	weak	salutation	cs
+Maj	weak	salutation	fi
+Maj Hansen	strong	intro	da
+Maj Kowalska	weak	signature	cs
+Maj Lindqvist	weak	honorific	tr
+Maj Núñez	weak	weak_intro	ro
+Maj Park	weak	honorific	ro
+Maj Virtanen	weak	signature	tr
+Marta	weak	salutation	da,sv
+Marta	weak	salutation	da,sv
+Marta Hansen	weak	salutation	fi,nb
+Marta Hansen	weak	signature	da,nb,sv
+Marta Lindqvist	weak	weak_intro	pl
+Marta Nováková	strong	intro	fi
+Marta Nováková	weak	weak_intro	fi
+Marta Núñez	weak	weak_intro	pl
+Marta Popescu	strong	intro	pl
+Marta Yılmaz	strong	intro	fi
+Marta Yılmaz	weak	signature	pl
+Mette	weak	salutation	cs
+Mette	weak	salutation	cs
+Mette	weak	salutation	da,sv
+Mette	weak	salutation	pl
+Mette Hansen	strong	intro	ro
+Mette Hansen	weak	weak_intro	pl
+Mette Lindqvist	weak	honorific	tr
+Mette Núñez	strong	intro	sv
+Mette Popescu	weak	signature	sv
+Mette Yılmaz	strong	intro	nb
+Sara	weak	salutation	fi
+Sara Lindqvist	strong	intro	fi
+Sara Lindqvist	weak	honorific	tr
+Sara Ruiz	weak	salutation	fi,nb
+Sol Hansen	strong	intro	da
+Sol Lindqvist	strong	intro	cs
