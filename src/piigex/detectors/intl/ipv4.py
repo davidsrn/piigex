@@ -28,7 +28,7 @@ class Ipv4Detector(Detector):
     default_enabled = True
 
     pattern = re.compile(
-        rf"(?<![.\d]){_OCTET}\.{_OCTET}\.{_OCTET}\.{_OCTET}(?!\.?\d)",
+        rf"(?<![.\d]){_OCTET}\.{_OCTET}\.{_OCTET}\.{_OCTET}(?!\d|\.[A-Za-z0-9_\-.])",
         re.ASCII,
     )
 

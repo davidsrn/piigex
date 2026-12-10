@@ -120,9 +120,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   so `detectors="es_dni"` also matched any detector name inside that string.
   `min_feasibility` ignores case too: `"High"` used to fall back to medium
   silently and now means high, and an unknown value raises.
-- `intl_ipv4` and `intl_mac` now redact an address right before a full stop, as at
-  the end of a sentence (`ip 10.0.0.5.`). Version strings such as `1.2.3.4.5` still
-  do not match.
+- `intl_ipv4` and `intl_mac` now redact an address right before a full stop that
+  ends it, as at the end of a sentence (`ip 10.0.0.5.`). A full stop followed by a
+  letter, digit, `_`, `-` or another full stop still blocks the match, so version
+  strings and file names such as `1.2.3.4.5`, `pkg-1.2.3.4.whl` and
+  `00:11:22:33:44:55.txt` stay as written.
 
 ## [0.9.0] - 2026-12-10
 

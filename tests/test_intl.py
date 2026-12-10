@@ -234,10 +234,40 @@ def test_ipv4_no_fire_on_too_many_octets(ipv4_scrubber: Scrubber) -> None:
         ("10.0.0.5.\n", "{{IPV4}}.\n"),
         ("(10.0.0.5).", "({{IPV4}})."),
         ("Server at 192.168.1.20. Then", "Server at {{IPV4}}. Then"),
+        ("at 10.0.0.5.\n", "at {{IPV4}}.\n"),
+        ("ip=10.0.0.5.;", "ip={{IPV4}}.;"),
     ],
 )
 def test_ipv4_before_a_full_stop(ipv4_scrubber: Scrubber, text: str, expected: str) -> None:
     assert ipv4_scrubber.clean(text) == expected
+
+
+def test_mac_before_a_full_stop() -> None:
+    assert Scrubber(detectors=["intl_mac"]).clean("mac 0011.2233.4455.") == "mac {{MAC}}."
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "python-3.10.0.1.tar.gz",
+        "pkg-1.2.3.4.whl",
+        "jdk-11.0.2.1.zip",
+        "app 4.8.0.1.dev0",
+        "lib 2.4.1.0.post1",
+        "ver 6.1.0.12.el8",
+        "fw 1.0.0.1.bin",
+        "1.2.3.4.a",
+        "00:11:22:33:44:55.txt",
+        "1.2.3.4.5",
+        "v1.2.3.4.5",
+        "192.168.1.20.0",
+        "mac 0011.2233.4455.6677",
+        "10.0.0.5.example.com",
+        "file 10.0.0.5.log",
+    ],
+)
+def test_ip_and_mac_not_before_a_word(text: str) -> None:
+    assert Scrubber(detectors=["intl_ipv4", "intl_mac"]).clean(text) == text
 
 
 def test_ipv4_no_fire_on_leading_zeros(ipv4_scrubber: Scrubber) -> None:
