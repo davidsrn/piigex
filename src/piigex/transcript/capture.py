@@ -564,38 +564,102 @@ def _cues(phrases: Iterable[str]) -> str:
     return "|".join(re.escape(p).replace(r"\ ", "[ \\t]") for p in parts)
 
 
-STRONG_INTRO = re.compile(
-    r"(?<![^\W_])(?i:"
-    + _cues(
-        [
-            "my name is",
-            "call me",
-            "me llamo",
-            "mi nombre es",
-            "je m'appelle",
-            "je m’appelle",
-            "mon nom est",
-            "mon prénom est",
-            "ich heiße",
-            "ich heisse",
-            "mein name ist",
-            "mi chiamo",
-            "il mio nome è",
-            "meu nome é",
-            "me chamo",
-            "chamo-me",
-            "mijn naam is",
-            "ik heet",
-        ]
-    )
-    + r")[ \t]{1,3}"
+STRONG_PHRASES = (
+    "my name is",
+    "call me",
+    "me llamo",
+    "mi nombre es",
+    "je m'appelle",
+    "je m’appelle",
+    "mon nom est",
+    "mon prénom est",
+    "ich heiße",
+    "ich heisse",
+    "mein name ist",
+    "mi chiamo",
+    "il mio nome è",
+    "meu nome é",
+    "me chamo",
+    "chamo-me",
+    "mijn naam is",
+    "ik heet",
 )
 
-WEAK_INTRO = re.compile(
-    r"(?<![^\W_])(?i:"
-    + _cues(["i'm", "i’m", "i am", "soy", "je suis", "ich bin", "sono", "sou", "ik ben"])
-    + r")[ \t]{1,3}"
+WEAK_PHRASES = (
+    "i'm",
+    "i’m",
+    "i am",
+    "soy",
+    "je suis",
+    "ich bin",
+    "sono",
+    "sou",
+    "ik ben",
 )
+
+SALUTATION_PHRASES = (
+    "thank you",
+    "thanks",
+    "hello",
+    "hey",
+    "hi",
+    "dear",
+    "hola",
+    "estimado",
+    "estimada",
+    "gracias",
+    "bonjour",
+    "salut",
+    "cher",
+    "chère",
+    "merci",
+    "hallo",
+    "lieber",
+    "liebe",
+    "danke",
+    "ciao",
+    "caro",
+    "cara",
+    "gentile",
+    "grazie",
+    "olá",
+    "oi",
+    "obrigado",
+    "obrigada",
+    "beste",
+    "hoi",
+    "bedankt",
+)
+
+CLOSING_PHRASES = (
+    "regards",
+    "best",
+    "best regards",
+    "kind regards",
+    "cheers",
+    "thanks",
+    "saludos",
+    "un saludo",
+    "atentamente",
+    "cordialement",
+    "bien à vous",
+    "mit freundlichen grüßen",
+    "mit freundlichen grüssen",
+    "viele grüße",
+    "viele grüsse",
+    "lg",
+    "cordiali saluti",
+    "saluti",
+    "atenciosamente",
+    "abraços",
+    "met vriendelijke groet",
+    "groeten",
+)
+
+
+STRONG_INTRO = re.compile(r"(?<![^\W_])(?i:" + _cues(STRONG_PHRASES) + r")[ \t]{1,3}")
+
+WEAK_INTRO = re.compile(r"(?<![^\W_])(?i:" + _cues(WEAK_PHRASES) + r")[ \t]{1,3}")
 
 HONORIFIC = re.compile(
     r"(?<![^\W_])(?:Sig\.ra|Dott\.ssa|(?:Srta|Sra|Sr|Sig|Dott|Dhr|Mevr)\."
@@ -603,73 +667,11 @@ HONORIFIC = re.compile(
 )
 
 SALUTATION = re.compile(
-    r"^[ \t]{0,8}(?i:"
-    + _cues(
-        [
-            "thank you",
-            "thanks",
-            "hello",
-            "hey",
-            "hi",
-            "dear",
-            "hola",
-            "estimado",
-            "estimada",
-            "gracias",
-            "bonjour",
-            "salut",
-            "cher",
-            "chère",
-            "merci",
-            "hallo",
-            "lieber",
-            "liebe",
-            "danke",
-            "ciao",
-            "caro",
-            "cara",
-            "gentile",
-            "grazie",
-            "olá",
-            "oi",
-            "obrigado",
-            "obrigada",
-            "beste",
-            "hoi",
-            "bedankt",
-        ]
-    )
-    + r")(?:[ \t]{0,3},)?[ \t]{1,3}",
+    r"^[ \t]{0,8}(?i:" + _cues(SALUTATION_PHRASES) + r")(?:[ \t]{0,3},)?[ \t]{1,3}",
     re.MULTILINE,
 )
 
-CLOSINGS = frozenset(
-    lx.key(p)
-    for p in (
-        "regards",
-        "best",
-        "best regards",
-        "kind regards",
-        "cheers",
-        "thanks",
-        "saludos",
-        "un saludo",
-        "atentamente",
-        "cordialement",
-        "bien à vous",
-        "mit freundlichen grüßen",
-        "mit freundlichen grüssen",
-        "viele grüße",
-        "viele grüsse",
-        "lg",
-        "cordiali saluti",
-        "saluti",
-        "atenciosamente",
-        "abraços",
-        "met vriendelijke groet",
-        "groeten",
-    )
-)
+CLOSINGS = frozenset(lx.key(p) for p in CLOSING_PHRASES)
 
 
 def _pack_phrases(kind: str, *, lower: bool = False) -> list[str]:
