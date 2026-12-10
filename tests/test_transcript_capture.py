@@ -519,6 +519,9 @@ def test_common_word_given_name_gets_no_alias_of_its_own() -> None:
         "Sayın Can Bey,",
         "Merhaba Ali Hanım!",
         "Sayın Can Efendi,",
+        "Merhaba Ali Beyler!",
+        "Merhaba Ali Beyin!",
+        "Sayın Can Hanımlar,",
     ],
 )
 def test_common_head_false_positives(text: str) -> None:

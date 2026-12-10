@@ -1191,7 +1191,27 @@ _NAME_HEADS = (
 ) - _NOT_HEADS
 # Titles written after the name ("Ali Bey", "Ayşe Hanım"). They are no surname.
 _POSTPOSED_TITLES = _keys(
-    ["bey", "beyefendi", "hanım", "hanim", "hanımefendi", "hanimefendi", "efendi"]
+    [
+        "bey",
+        "beyefendi",
+        "hanım",
+        "hanim",
+        "hanımefendi",
+        "hanimefendi",
+        "efendi",
+        "beyler",
+        "beyin",
+        "beye",
+        "beyi",
+        "hanımlar",
+        "hanımın",
+        "hanıma",
+        "hanımı",
+        "hanimlar",
+        "hanimin",
+        "hanima",
+        "hanimi",
+    ]
 )
 
 
