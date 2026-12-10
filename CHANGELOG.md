@@ -18,14 +18,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and CITATION.cff name pairs, CSV exports with an email column, "This is Name from ..." in
   the conversation, and JSON name fields (`firstName` with `lastName`, `name` under
   `contact` or beside an email, `displayName` beside an email, `"authors": [...]`), both
-  parsed and inside tool output text. A name must be 2 to 4 words. Titles stay outside the
-  token, middle initials are dropped, and `Last, First` is turned around in mail headers,
-  quoted display names and quoted CSV name fields. The name as written becomes one token, and
-  an initial never becomes an alias. Team, service, company and calendar display names and
-  placeholders such as `Foo Bar` or `John Doe` are skipped through two new word lists, and
-  `--keep` drops a name found this way like any other. Output for the bundled sample
-  transcripts is unchanged. The new anchors and their known limits are described in
-  docs/transcript.md.
+  parsed and inside tool output text, where a pair counts only within 300 characters. These
+  lines are also read inside Claude Code's numbered Read output. A name must be 2 to 4
+  words. Titles stay outside the token, middle initials are dropped, and `Last, First` is
+  turned around in mail headers, quoted display names and quoted CSV name fields. The name
+  as written becomes one token, and an initial never becomes an alias. Team, service,
+  company and calendar display names and placeholders such as `Foo Bar` or `John Doe` are
+  skipped through two new word lists, and `--keep` drops a name found this way like any
+  other. A person another cue found keeps the aliases that cue gives. Output for the
+  bundled sample transcripts is unchanged. The new anchors and their known limits are
+  described in docs/transcript.md.
 
 ## [0.9.0] - 2026-12-10
 

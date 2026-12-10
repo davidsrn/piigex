@@ -166,7 +166,17 @@ A few rules keep look-alike output out:
   use those keys for places. `username`, `userName`, `login` and `handle` are never names.
 - JSON inside text (a tool result, a file the assistant printed, a Python dict) is read
   from its quoted pairs. Two pairs belong together only when no bracket sits between them
-  and they are at most 300 characters apart.
+  and they are at most 300 characters apart. This holds for a first and a last name, and
+  for a `name` or `displayName` and the email next to it.
+- Claude Code's Read output, which numbers every line (`     2→Ana Ruiz <ar@example.com>`),
+  is read as if the numbers were not there, so a contacts file, a CSV export, a YAML file or
+  a CITATION.cff the assistant opened gives the same names as the file itself.
+- A YAML list may sit under its key or at the key's own column (`maintainers:` then
+  `- Ana Ruiz`). It ends at the first line that is neither an item nor indented deeper.
+- Words in front of a name are dropped only when they are lowercase, a sentence starter or
+  a contact word (`Please email Ana Ruiz <...>`, `Contact Ana Ruiz <...>`). A capitalized
+  word such as "New" in `New York Times <...>` belongs to the display name, so nothing is
+  registered there.
 
 `--keep` drops a name found this way like any other, and the report counts it under `kept`.
 
@@ -427,9 +437,15 @@ only after the map.
   (`class Marta`) is replaced there too.
 - Identity lines are read only in the shapes listed above. A lowercase introduction (`hi
   im marta núñez`), a reply line without an email (`On Mon, ... Ana Ruiz wrote:`), a single
-  `count<TAB>Name` line, a one-word name, a CSV row with no email field and a CSV name
-  column under an unlisted header (`Kontakt`, `nombre`) register nothing, unless the row
-  has exactly two fields.
+  `count<TAB>Name` line, a one-word name and a CSV row with no email field register
+  nothing. Neither does a CSV name column under an unlisted header (`Kontakt`, `nombre`),
+  unless the row has exactly two fields.
+- A list key that is not a header key is read only as a YAML list: a one-line
+  `Attendees: Ana Ruiz, Ion Popescu` registers nothing, and neither does
+  `{"contributors": ["Ana Ruiz"]}` in JSON.
+- A display name that looks like a person but is a product or a sender
+  (`Spotify Premium <premium@example.com>`, `Visit Barcelona <info@example.com>`) is
+  registered and redacted. Use `--keep` to leave it.
 - Scripts without letter case (Chinese, Japanese, Korean, Arabic, Hebrew, Thai) are not
   read on identity lines, since a name is found by its capital letters.
 - Names written with HTML entities, byte escapes or a soft hyphen inside
