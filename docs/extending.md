@@ -91,6 +91,15 @@ register(ExampleDetector())
 - Validators must be pure functions of the candidate. The engine checks each
   distinct value once per scan and reuses the result. With `validate=False` it
   only validates the candidate that wins at each position.
+- Validators may receive folded candidates. The main scan matches on a folded
+  copy of the text (see [the API notes](api.md#folded-characters-and-separators)),
+  so `validate()` sees `4111 1111 1111 1111` where the text has no-break spaces
+  and ASCII digits where it has Arabic-Indic or full-width ones, with zero-width
+  characters removed. `normalize()` gets the folded value too. `Match.value` and
+  the offsets still refer to the original text. A pattern that relies on a no-break
+  space or a full-width character still matches: when the text holds a foldable
+  character the engine also scans the original text and keeps what that scan
+  finds outside the folded matches.
 
 ### Redacting part of a match with `value_group`
 
