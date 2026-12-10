@@ -204,7 +204,7 @@ def test_stable_tokens_share_folded_spellings() -> None:
     one = TokenMap()
     single = f"card {ARABIC} ok, IBAN {_iban(chr(0xA0))} ok"
     out = s.clean(single, token_map=one)
-    assert restore(out, one.to_map()).text == single
+    assert restore(out, one.to_map()) == single
     emails = TokenMap()
     out = s.clean(f"a núñez@example.com b {NFD}", token_map=emails)
     assert out == "a {{EMAIL_1}} b {{EMAIL_1}}"
