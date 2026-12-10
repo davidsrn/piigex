@@ -40,17 +40,17 @@ what is and is not redacted.
 from piigex import clean, scan
 
 clean("Send payment to ES91 2100 0418 4502 0005 1332 by Friday")
-# → "Send payment to {{IBAN}} by Friday"
+# -> "Send payment to {{IBAN}} by Friday"
 
 scan("IBAN: DE89370400440532013000")
-# → [Match(name='intl_iban', token='IBAN', start=6, end=28,
-#          value='DE89370400440532013000', valid=True)]
+# -> [Match(name='intl_iban', token='IBAN', start=6, end=28,
+#           value='DE89370400440532013000', valid=True, path='')]
 
 # Fine-grained control
 from piigex import Scrubber
 s = Scrubber(regions=["es", "intl"], stable_tokens=True)
 s.clean("DNI 12345678Z and card 4111 1111 1111 1111")
-# → "DNI {{ES_DNI_1}} and card {{CREDIT_CARD_1}}"
+# -> "DNI {{ES_DNI_1}} and card {{CREDIT_CARD_1}}"
 ```
 
 ---
@@ -58,7 +58,8 @@ s.clean("DNI 12345678Z and card 4111 1111 1111 1111")
 ## JSON / dict payloads
 
 `clean_json` and `scan_json` walk nested dicts, lists, and tuples. They only touch
-string values; keys, numbers, booleans, and the overall structure are left untouched.
+string values; keys, numbers, booleans, and the overall structure are left untouched,
+except 4+ digit values under credential keys when `secrets_assignment` is on.
 `scan_json` returns each `Match` with a dotted `path` showing where the PII was found.
 
 ```python
@@ -70,7 +71,7 @@ payload = {
 }
 
 piigex.clean_json(payload)
-# → {"user": {"email": "{{EMAIL}}", "iban": "{{IBAN}}"}, "amount": 100}
+# -> {"user": {"email": "{{EMAIL}}", "iban": "{{IBAN}}"}, "amount": 100}
 
 for m in piigex.scan_json(payload):
     print(f"{m.path}: {m.name}")
@@ -96,11 +97,11 @@ from piigex import Scrubber
 from piigex.strategies import Hash
 
 Scrubber(strategy="mask").clean("card 4111 1111 1111 1111")
-# → "card **** **** **** 1111"
+# -> "card **** **** **** 1111"
 Scrubber(strategy=Hash(key=b"sixteen byte key")).clean("DNI 12345678Z")
-# → "DNI {{ES_DNI_f0369c07c964}}"
+# -> "DNI {{ES_DNI_f0369c07c964}}"
 Scrubber(strategy=lambda m: f"<{m.name}>").clean("DNI 12345678Z")
-# → "DNI <es_dni>"
+# -> "DNI <es_dni>"
 ```
 
 A mask keeps the last characters visible, so it is not anonymisation. A keyed hash is a
@@ -117,7 +118,7 @@ tm = TokenMap()
 out = Scrubber(stable_tokens=True).clean("DNI 12345678Z", token_map=tm)
 # out == "DNI {{ES_DNI_1}}"
 restore("Reply about " + out, tm.to_map())
-# → "Reply about DNI 12345678Z"
+# -> "Reply about DNI 12345678Z"
 ```
 
 On the command line, `piigex scrub -o shared.log --map shared.map.json < app.log` writes
@@ -134,7 +135,7 @@ from piigex import Scrubber
 from piigex.presets import SECRET_DETECTORS
 
 Scrubber(detectors=list(SECRET_DETECTORS)).clean("DB_PASSWORD=hunter22")
-# → "DB_PASSWORD={{SECRETS_ASSIGNMENT}}"
+# -> "DB_PASSWORD={{SECRETS_ASSIGNMENT}}"
 ```
 
 ## Context keywords for label ties
@@ -159,10 +160,9 @@ See [docs/api.md](docs/api.md) for the keyword rules.
 Norway, Switzerland, the United States, Canada, Australia, New Zealand, Argentina,
 Brazil, Chile, Mexico, China, India, Israel, South Korea, Turkey and South Africa, plus
 international identifiers (IBAN, BIC, credit cards, email, IP and MAC addresses) and
-secrets. 93 are on by default. The other 34
-(phone numbers, low-risk shape-only IDs, bare digit IDs with a weak check digit
-and secrets) are off, since they produce more false positives. Turn them on by name
-with `detectors=[...]`.
+secrets. 93 are on by default. The other 34 (phone numbers, low-risk shape-only IDs,
+bare digit IDs with a weak check digit, two Canadian IDs and secrets) are off, since
+they produce more false positives. Turn them on by name with `detectors=[...]`.
 
 | Region | Default-on detectors |
 |--------|---------------------|
@@ -221,7 +221,8 @@ Opt-in detectors (default disabled, `feasibility="medium"`):
   `secrets_anthropic_key`, `secrets_openai_key`, `secrets_google_api_key`, `secrets_jwt`,
   `secrets_private_key`, `secrets_url_credentials`, `secrets_assignment`. These catch API
   keys, tokens, PEM and PGP private keys, passwords in URLs and assignments whose key
-  names a credential (`KEY=value`, `KEY: value`, `"key": "value"`, `'key' => 'value'`).
+  names a credential (`KEY=value`, `KEY: value`, `key := "value"`, `"key": "value"`,
+  `'key' => 'value'`).
   `secrets_url_credentials` replaces only `user:password`, and `secrets_assignment`
   replaces only the value, so `DB_PASSWORD=hunter22` becomes
   `DB_PASSWORD={{SECRETS_ASSIGNMENT}}`. With `secrets_assignment` on, `clean_json` and
@@ -257,16 +258,18 @@ adds a further 560 MB.
 | scrubadub | regex + optional NLP | ~335 MB | Limited (IBAN only) | Optional |
 | Microsoft Presidio | NLP + ML | ~200 MB + model | Via custom recognizers | Yes (default) |
 
-Size breakdown for piigex: `python-stdnum` is 5.7 MB and the piigex source itself is
-about 150 KB. scrubadub 2.x pulls in scipy, numpy, scikit-learn, phonenumbers, faker,
-nltk, regex, and dateparser as transitive dependencies. Most of its install weight is
+Size breakdown for piigex: a fresh wheel install measured piigex at 1.13 MB including
+bytecode, plus 4.21 MB for `python-stdnum`, about 5.3 MB in total. scrubadub 2.x
+pulls in scipy, numpy, scikit-learn, phonenumbers, faker, nltk, regex, and dateparser
+as transitive dependencies. Most of its install weight is
 that ML/data stack, not the detection code.
 
 Throughput: the default `Scrubber().clean` ran at a median of 3.7 MB/s on a 10 MB mixed
-corpus, and 1.9 MB/s with all 127 detectors on. These are the medians of three runs of the
-benchmark, measured on a slow Windows VM. Run `python scripts/bench.py` to get a figure
-for your machine; [docs/benchmarks.md](docs/benchmarks.md) has the details. The other
-libraries were not benchmarked here.
+corpus, and 1.9 MB/s with all 127 detectors on. These are the medians of three runs
+of the benchmark, measured on a slow Windows 11 virtual machine. Run
+`python scripts/bench.py` to get a figure for your machine;
+[docs/benchmarks.md](docs/benchmarks.md) has the details. The other libraries were not
+benchmarked here.
 
 ---
 
@@ -275,7 +278,7 @@ libraries were not benchmarked here.
 ```python
 from piigex import Scrubber, clean, scan, Match
 
-# Module-level convenience (uses the default Scrubber: all high/medium detectors)
+# Module-level convenience (uses the default Scrubber: the 93 default-on detectors)
 scan(text: str) -> list[Match]
 clean(text: str) -> str
 
@@ -287,9 +290,10 @@ s = Scrubber(
     prefer=None,               # ["us", "gb"]: break same-length label ties
     min_feasibility="medium",  # "high" | "medium" | "low"
     validate=True,             # False = shape-only, skip checksum
-    stable_tokens=False,       # True → same value → same numbered token per call
+    stable_tokens=False,       # True -> same value -> same numbered token per call
     token_format="{{{name}}}", # produces {{TOKEN}} by default
-    token_map=None,            # pass a persistent TokenMap to share state across calls
+    token_map=None,            # a persistent TokenMap shares state across calls;
+                               # needs stable_tokens=True or a Hash strategy
     strategy="token",          # "mask", Mask(...), Hash(key=...) or a callable
 )
 
@@ -301,7 +305,8 @@ Match(name, token, start, end, value, valid, path)
 ### Validation behaviour
 
 `validate=True` (default): regex locates, checksum confirms. Matches with invalid checksums
-are returned with `valid=False` and are **not** replaced by `clean()`.
+are returned with `valid=False`, where they overlap no valid match, and are **not**
+replaced by `clean()`.
 
 `validate=False`: shape-match only. This is useful for catching likely PII even when
 the value is truncated or encoded.
@@ -311,7 +316,7 @@ the value is truncated or encoded.
 ```python
 s = Scrubber(stable_tokens=True)
 s.clean("NIE X1234567L appears again as X1234567L")
-# → "NIE {{ES_NIE_1}} appears again as {{ES_NIE_1}}"
+# -> "NIE {{ES_NIE_1}} appears again as {{ES_NIE_1}}"
 ```
 
 Normalized equivalents (e.g. spaced vs. compact IBAN) map to the same token index.
@@ -321,7 +326,7 @@ The counter resets each `clean()` call unless you pass a persistent `TokenMap`:
 from piigex import TokenMap
 tm = TokenMap()
 s.clean(doc1, token_map=tm)
-s.clean(doc2, token_map=tm)  # same values → same indices across both docs
+s.clean(doc2, token_map=tm)  # same values -> same indices across both docs
 ```
 
 `tm.to_map()` returns the tokens and their original values, and `restore` puts the
