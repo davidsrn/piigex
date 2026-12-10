@@ -14,6 +14,7 @@ class Detector(ABC):
     default_enabled: ClassVar[bool]
     value_group: ClassVar[str | None] = None
     key_aware: ClassVar[bool] = False
+    context: ClassVar[tuple[str, ...]] = ()
 
     @abstractmethod
     def validate(self, candidate: str) -> bool: ...

@@ -19,6 +19,7 @@ class EuVatDetector(Detector):
     region = "intl"
     feasibility = "high"
     default_enabled = True
+    context = ("vat", "eu vat")
 
     pattern = re.compile(
         r"(?<![A-Za-z0-9])"

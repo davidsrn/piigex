@@ -16,6 +16,7 @@ class BtwDetector(Detector):
     region = "nl"
     feasibility = "high"
     default_enabled = True
+    context = ("btw nummer", "btw nr", "btw id", "omzetbelastingnummer", "vat")
 
     pattern = re.compile(
         r"(?<![A-Za-z0-9])NL\d{9}B\d{2}(?![A-Za-z0-9])",

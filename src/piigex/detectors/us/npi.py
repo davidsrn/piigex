@@ -18,6 +18,7 @@ class NpiDetector(Detector):
     region = "us"
     feasibility = "high"
     default_enabled = True
+    context = ("npi", "national provider")
 
     pattern = re.compile(r"(?<!\d)\d{10}(?!\d)", re.ASCII)
 

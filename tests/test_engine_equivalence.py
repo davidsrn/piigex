@@ -35,6 +35,9 @@ UNICODE = ["é", "Ñ", "ß", "٣", "²", "東", "K", "İ"]
 UNICODE += ["ſ", "\U0001f600", " ", "１", "ñ"]
 PROSE = ["the", "account", "was", "opened", "by", "Ana", "on", "Monday", "and", "closed"]
 PROSE += ["later", "with", "no", "reason", "given"]
+# Context keywords in any case, so values tied on a span sometimes follow one.
+KEYWORDS = sorted({kw for d in get_registry().values() for kw in d.context})
+KEYWORDS += [kw.upper() for kw in KEYWORDS]
 _ENGINE_TESTS = ("test_engine_robust.py", "test_engine_perf.py", "test_prefilter.py")
 
 
@@ -140,7 +143,7 @@ def _corpus() -> list[str]:
             elif r < 0.72:
                 piece = rng.choice(slices)
             elif r < 0.82:
-                piece = " ".join(rng.choices(PROSE, k=rng.randint(1, 6)))
+                piece = " ".join(rng.choices(PROSE + KEYWORDS, k=rng.randint(1, 6)))
             elif r < 0.9:
                 piece = rng.choice(UNICODE)
             else:
@@ -157,6 +160,10 @@ def _corpus() -> list[str]:
     rng.shuffle(order)
     for i in range(0, len(order), 8):
         texts.append("".join(" " + v + " " + rng.choice(SEPARATORS) for v in order[i : i + 8]))
+    # And once on its own line: a random neighbour can glue onto a sample (a "-" or
+    # "_" next to an API key) and hide the only valid value of a detector whenever a
+    # new test literal or fixture shifts the shuffle.
+    texts.append("\n".join(lits))
     texts += ["", " ", "\n", "AB12 " * 40, "1" * 200, "A" * 200, "\u00e9" * 20]
     return texts
 
@@ -216,6 +223,7 @@ class _OracleEngine(ReferenceEngine):
         self._prefer_rank = scrubber._prefer_rank
         self._main = scrubber._main
         self._grouped = scrubber._grouped
+        self._init_context()
         self._pattern = _Earliest(self._main)  # type: ignore[assignment]
 
 
@@ -395,3 +403,14 @@ def test_raising_detectors_do_not_change_other_results() -> None:
     finally:
         for d in dets:
             _REGISTRY.pop(d.name, None)
+
+
+def test_corpus_exercises_context_keywords(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Some corpus texts put a keyword before a tied value, so the comparisons
+    # above cover the keyword step and not only the plain tie-break.
+    with_context = Scrubber(detectors=ALL)
+    for det in get_registry().values():
+        monkeypatch.setattr(type(det), "context", ())
+    plain = Scrubber(detectors=ALL)
+    changed = [t for t in CORPUS if with_context.scan(t) != plain.scan(t)]
+    assert len(changed) > 5

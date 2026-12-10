@@ -16,6 +16,7 @@ class UtrDetector(Detector):
     region = "gb"
     feasibility = "high"
     default_enabled = True
+    context = ("utr", "unique taxpayer reference")
 
     pattern = re.compile(r"(?<![A-Za-z0-9])\d{10}(?![A-Za-z0-9])", re.ASCII)
 

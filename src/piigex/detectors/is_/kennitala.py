@@ -14,6 +14,7 @@ class KennitalaDetector(Detector):
     region = "is"
     feasibility = "high"
     default_enabled = True
+    context = ("kennitala",)
 
     pattern = re.compile(
         r"(?<!\d)[0-7]\d[01]\d{3}-\d{3}[09](?!\d)",

@@ -18,6 +18,7 @@ class LtAsmensDetector(Detector):
     region = "lt"
     feasibility = "high"
     default_enabled = True
+    context = ("asmens kodas",)
 
     pattern = re.compile(r"(?<!\d)[1-6]\d{10}(?!\d)", re.ASCII)
 

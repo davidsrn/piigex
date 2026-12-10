@@ -18,6 +18,7 @@ class PlPeselDetector(Detector):
     region = "pl"
     feasibility = "high"
     default_enabled = True
+    context = ("pesel",)
 
     pattern = re.compile(r"(?<!\d)\d{11}(?!\d)", re.ASCII)
 

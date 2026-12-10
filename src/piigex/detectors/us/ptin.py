@@ -16,6 +16,7 @@ class PtinDetector(Detector):
     region = "us"
     feasibility = "high"
     default_enabled = True
+    context = ("ptin",)
 
     pattern = re.compile(r"(?<![A-Za-z0-9])P\d{8}(?![A-Za-z0-9])", re.ASCII)
 

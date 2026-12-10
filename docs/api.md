@@ -58,9 +58,33 @@ Some identifiers share a shape and a checksum. A 10-digit US NPI such as
 `011000015` also passes the French `fr_siren` check. The value is redacted
 either way. Only the token label can be wrong.
 
-When two valid candidates cover the same span, the engine picks the detector
-whose name sorts first. That is why a default `Scrubber()` labels the NPI
-above as `bg_pnf`. There are two fixes:
+When two valid candidates cover the same span, the engine first looks for a
+context keyword written before the value. Detectors list these keywords in
+their `context` ClassVar: `us_npi` has `npi` and `national provider`, `bg_pnf`
+has `pnf` and `лнч`. A keyword counts when it ends within 48 characters before
+the value, on the same line. Case does not matter, and a space in a keyword
+also matches `-`, `_` or `.`, so `T.C. Kimlik No` finds the `tr_tckimlik`
+keyword `t c kimlik`. A keyword must not be glued to a letter or digit before
+it or to a letter after it. A digit may follow it, so `PNF1234567893` counts.
+When several tied detectors have a keyword in range, the one with the nearest
+keyword wins.
+
+```python
+Scrubber().scan("NPI: 1234567893")[0].name         # "us_npi"
+Scrubber().scan("PNF 1234567893")[0].name          # "bg_pnf"
+Scrubber().scan("routing 011000015")[0].name       # "us_rtn"
+Scrubber().scan("NPI 1234567893, PNF 1234567893")  # us_npi, then bg_pnf
+```
+
+Keywords change the label only. They never make an invalid value valid, never
+widen or shrink a span, and never hand the match to a detector that did not
+match the same span. Keywords written after the value are not used. Text is
+matched as written, so a keyword typed with a combining accent (NFD) does not
+match a keyword stored with the composed letter.
+
+With no keyword in range, the engine picks the detector whose name sorts
+first. That is why a default `Scrubber()` labels a bare `1234567893` as
+`bg_pnf`. There are two ways to change that:
 
 - `regions=["us"]` drops the other regions from the active set, so they never
   compete.
@@ -79,6 +103,16 @@ Scrubber(prefer=["bg_pnf", "us"]).scan("1234567893")[0].name  # "bg_pnf"
 match beat a longer one. It applies after the validity filter, so with
 `validate=True` a valid candidate still beats an invalid one. `prefer=None`
 and `prefer=[]` behave the same as leaving it out.
+
+A context keyword outranks `prefer`. The keyword is evidence about one
+occurrence, while `prefer` is a default for the whole text, so
+`Scrubber(prefer=["us"])` still labels `PESEL 96481834803` as `pl_pesel`.
+Without a keyword in range, `prefer` decides as before. Two tied detectors
+whose keywords sit at the same distance also fall back to `prefer`, then to
+alphabetical order.
+
+[docs/collisions.md](collisions.md) lists the default detectors that accept
+the same test samples. Each of them has context keywords.
 
 ### Validation
 
@@ -281,24 +315,32 @@ es_only = get_detectors(regions=["es"])
 ## Conflict resolution
 
 When the scan engine finds candidates from multiple detectors at the same text
-position, it selects one match using two rules in order:
+position, it selects one match using these rules in order:
 
 1. **Longest match wins.** The candidate with the highest end offset is chosen.
    This is the common case; most detector shapes do not overlap.
 
-2. **Alphabetical tie-break.** When two or more candidates end at the same
-   position, the one whose `name` sorts earliest alphabetically wins. Detectors
-   are registered in sorted directory order, so this tie-break is deterministic
-   and reproducible across runs.
+2. **Nearest context keyword.** Among candidates that end at the same
+   position, the one whose keyword ends nearest before the match wins, counting
+   keywords within 48 characters on the same line. See
+   [Label collisions](#label-collisions).
+
+3. **`prefer` rank**, when `prefer` is set.
+
+4. **Alphabetical tie-break.** The candidate whose `name` sorts earliest
+   alphabetically wins. Detectors are registered in sorted directory order, so
+   this tie-break is deterministic and reproducible across runs.
 
 When `validate=True` (the default), invalid candidates are filtered out before
-either rule is applied. A valid shorter match therefore beats an invalid longer
-one.
+any rule is applied. A valid shorter match therefore beats an invalid longer
+one. When every candidate at a position is invalid, the same rules pick the
+label of the invalid match that `scan()` reports. With `validate=False` the
+rules apply to every candidate.
 
-This policy means that on 9- and 10-digit Luhn-valid values, cross-region
+On 9- and 10-digit Luhn-valid values with no keyword nearby, cross-region
 collisions can occur: the value is always redacted, but the token label reflects
-whichever detector comes first alphabetically. Known collisions are documented
-in [docs/coverage.md](coverage.md). Using `Scrubber(detectors=[...])` to enable
+whichever detector comes first alphabetically. Known collisions are listed in
+[docs/collisions.md](collisions.md). Using `Scrubber(detectors=[...])` to enable
 only the detectors you need removes the ambiguity entirely.
 
 ## Token naming

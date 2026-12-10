@@ -18,6 +18,7 @@ class SiMaticnaDetector(Detector):
     region = "si"
     feasibility = "high"
     default_enabled = True
+    context = ("matična številka", "maticna stevilka")
 
     pattern = re.compile(r"(?<!\d)\d{7}(?:\d{3})?(?!\d)", re.ASCII)
 

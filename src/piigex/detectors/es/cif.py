@@ -17,6 +17,7 @@ class CifDetector(Detector):
     region = "es"
     feasibility = "high"
     default_enabled = True
+    context = ("cif",)
 
     pattern = re.compile(
         r"(?<![A-Za-z0-9])[A-HJNP-UVW]\d{7}[\dA-J](?![A-Za-z0-9])",

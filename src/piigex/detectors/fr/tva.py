@@ -17,6 +17,7 @@ class TvaDetector(Detector):
     region = "fr"
     feasibility = "high"
     default_enabled = True
+    context = ("tva", "tva intracommunautaire", "vat")
 
     pattern = re.compile(
         r"(?<![A-Za-z0-9])FR[A-HJ-NP-Z0-9]{2}\d{9}(?![A-Za-z0-9])",
