@@ -165,7 +165,8 @@ on the same line, or if `clean_json` or `scan_json` found the text under a dict
 key that the same keywords match (`bic_code`, but not `bicCode`). Otherwise the
 candidate is dropped before validation, as if the pattern had not matched:
 other detectors at the same place still compete, and `scan()` does not report
-it as invalid. The gate applies with `validate=False` too.
+it as invalid. The gate applies with `validate=False` too, and in both the
+folded scan and the scan of the original text.
 
 ```python
 class BicDetector(Detector):
