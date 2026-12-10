@@ -221,3 +221,98 @@ def test_scrub_unwritable_output_writes_nothing(cli: Any, tmp_path: Path) -> Non
     assert r.code == 2 and "nothing written" in r.err
     assert not mp.exists()
     assert [f.name for f in tmp_path.iterdir()] == []
+
+
+def test_scrub_json_lone_surrogate_value_exits_2(cli: Any, tmp_path: Path) -> None:
+    mp, out = tmp_path / "m.json", tmp_path / "out.json"
+    payload = b'{"note": "password=\'ab\\ud800cdefg\' and 12345678Z"}'
+    args = ["scrub", "--json", "--detectors", "secrets_assignment,es_dni", "--map", str(mp)]
+    r = cli(args, payload)
+    assert r.code == 2 and "lone surrogate" in r.err and "nothing written" in r.err
+    assert r.out == b"" and not mp.exists()
+    r = cli([*args, "-o", str(out)], payload)
+    assert r.code == 2 and not mp.exists() and not out.exists()
+    assert [f.name for f in tmp_path.iterdir()] == []
+
+
+def test_scrub_json_input_must_be_utf8(cli: Any, tmp_path: Path) -> None:
+    mp, out = tmp_path / "m.json", tmp_path / "out.json"
+    payload = b'{"note": "caf\xe9 ' + IBAN.encode() + b'"}'
+    r = cli(["scrub", "--json", "-o", str(out), "--map", str(mp)], payload)
+    assert r.code == 2 and "JSON input must be UTF-8" in r.err and "nothing written" in r.err
+    assert r.out == b"" and [f.name for f in tmp_path.iterdir()] == []
+    assert cli(["scrub", "--json"], payload).code == 2
+    ok = cli(["scrub", "--json"], b'\xef\xbb\xbf{"note": "caf\xc3\xa9"}')
+    assert ok.code == 0 and json.loads(ok.out) == {"note": "café"}
+
+
+@pytest.mark.parametrize("eol", [b"\n", b"\r\n", b"\r"])
+def test_scrub_keeps_line_endings(cli: Any, tmp_path: Path, eol: bytes) -> None:
+    data = b"a " + IBAN.encode() + eol + b"b" + eol
+    assert cli(["scrub"], data).out == b"a {{IBAN}}" + eol + b"b" + eol
+    out = tmp_path / "out.txt"
+    cli(["scrub", "-o", str(out)], data)
+    assert out.read_bytes() == b"a {{IBAN}}" + eol + b"b" + eol
+
+
+def test_scrub_rejects_undelimited_token_format_with_map(cli: Any, tmp_path: Path) -> None:
+    mp = tmp_path / "m.json"
+    r = cli(["scrub", "--token-format", "{name}", "--map", str(mp)], TEXT.encode())
+    assert r.code == 2 and "--map" in r.err and "nothing written" in r.err
+    assert r.out == b"" and not mp.exists()
+    plain = cli(["scrub", "--token-format", "{name}"], f"x {IBAN}".encode())
+    assert plain.code == 0 and plain.out == b"x IBAN"
+
+
+class _BrokenBuffer:
+    def write(self, data: bytes) -> int:
+        raise BrokenPipeError(32, "Broken pipe")
+
+    def flush(self) -> None:
+        pass
+
+
+class _BrokenStdout:
+    buffer = _BrokenBuffer()
+
+    def write(self, text: str) -> int:
+        raise BrokenPipeError(32, "Broken pipe")
+
+    def flush(self) -> None:
+        pass
+
+
+@pytest.mark.parametrize("existing", [None, b'{"old": "map"}'])
+def test_scrub_stdout_failure_rolls_back_map(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, existing: bytes | None
+) -> None:
+    mp = tmp_path / "m.json"
+    if existing is not None:
+        mp.write_bytes(existing)
+    err = io.StringIO()
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(TEXT.encode()), encoding="utf-8"))
+    monkeypatch.setattr(sys, "stdout", _BrokenStdout())
+    monkeypatch.setattr(sys, "stderr", err)
+    with pytest.raises(SystemExit) as info:
+        main(["scrub", "--map", str(mp)])
+    assert info.value.code == 2
+    message = err.getvalue()
+    assert "standard output" in message and "no map was kept" in message
+    assert "nothing written" not in message
+    if existing is None:
+        assert not mp.exists()
+    else:
+        assert mp.read_bytes() == existing
+    assert [f.name for f in tmp_path.iterdir()] == ([] if existing is None else ["m.json"])
+
+
+def test_scrub_stdout_failure_without_map(monkeypatch: pytest.MonkeyPatch) -> None:
+    err = io.StringIO()
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(TEXT.encode()), encoding="utf-8"))
+    monkeypatch.setattr(sys, "stdout", _BrokenStdout())
+    monkeypatch.setattr(sys, "stderr", err)
+    with pytest.raises(SystemExit) as info:
+        main(["scrub"])
+    assert info.value.code == 2
+    assert "cannot write to standard output" in err.getvalue()
+    assert "map" not in err.getvalue()

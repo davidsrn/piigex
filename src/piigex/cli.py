@@ -12,7 +12,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from piigex.core import Scrubber
+from piigex.core import Scrubber, map_format_error
 from piigex.tokens import TokenMap
 
 
@@ -34,14 +34,15 @@ def _build_scrubber(args: argparse.Namespace) -> Scrubber:
     )
 
 
-def _read_stdin_text() -> str:
-    # UTF-8 whatever the locale says; bytes that are not UTF-8 are kept with
-    # surrogateescape and written back unchanged.
+def _read_stdin_text(*, strict: bool = False) -> str:
+    # UTF-8 whatever the locale says. Bytes that are not UTF-8 are kept with
+    # surrogateescape and written back unchanged, unless strict. Line endings
+    # are kept as they are.
     buf = getattr(sys.stdin, "buffer", None)
     if buf is None:
         return sys.stdin.read()
     data: bytes = buf.read()
-    return data.decode("utf-8-sig", errors="surrogateescape")
+    return data.decode("utf-8-sig", errors="strict" if strict else "surrogateescape")
 
 
 def _stream_is(fd: int, path: str) -> bool:
@@ -62,6 +63,9 @@ def _scrub_refusal(args: argparse.Namespace) -> str | None:
         return None
     if map_path == "-":
         return "--map needs a file path, not '-'"
+    fmt_error = map_format_error(args.token_format)
+    if fmt_error:
+        return fmt_error.replace("used with a token_map", "used with --map")
     if _same_file(map_path, output):
         return "the map and the output must be different files"
     if _stream_is(0, map_path):
@@ -77,17 +81,22 @@ def _cmd_scrub(args: argparse.Namespace) -> int:
         _err(f"{refusal}; nothing written")
         return 2
     scrubber = _build_scrubber(args)
-    text = _read_stdin_text()
+    try:
+        text = _read_stdin_text(strict=args.json)
+    except UnicodeDecodeError:
+        # RFC 8259: JSON exchanged between systems is UTF-8.
+        _err("JSON input must be UTF-8; nothing written")
+        return 2
     tm = TokenMap() if args.map_path else None
     if args.json:
         result = json.dumps(scrubber.clean_json(json.loads(text), token_map=tm))
     else:
         result = scrubber.clean(text, token_map=tm)
-    out = result.encode("utf-8", errors="surrogateescape")
     to_file = bool(args.output) and args.output != "-"
     staged: list[tuple[str, str]] = []
     try:
-        # The map goes first: when it cannot be replaced, the output is untouched.
+        out = result.encode("utf-8", errors="surrogateescape")
+        map_data = None
         if tm is not None:
             from piigex.transcript.redactor import MIXED_UTF8, dump_map, encode_text
 
@@ -95,13 +104,33 @@ def _cmd_scrub(args: argparse.Namespace) -> int:
             if any("\udc80" <= c <= "\udcff" for c in text):
                 # Tells restore to read the reply as UTF-8 with the same stray bytes.
                 value_map["source_encoding"] = MIXED_UTF8
-            data = encode_text(dump_map(value_map), "utf-8")
-            staged.append((_stage(args.map_path, data, private=True), args.map_path))
+            map_data = encode_text(dump_map(value_map), "utf-8")
+    except UnicodeEncodeError:
+        # A lone surrogate (from a JSON \ud800 escape, say) has no UTF-8 form.
+        _err("a value cannot be written as UTF-8 (it holds a lone surrogate); nothing written")
+        return 2
+    try:
+        # The map goes first: when it cannot be replaced, the output is untouched.
+        old_map: bytes | None = None
+        if map_data is not None:
+            if not to_file:
+                with contextlib.suppress(FileNotFoundError):
+                    old_map = Path(args.map_path).read_bytes()
+            staged.append((_stage(args.map_path, map_data, private=True), args.map_path))
         if to_file:
             staged.append((_stage(args.output, out), args.output))
         _publish(staged)
         if not to_file:
-            _emit(None, result, out)
+            try:
+                _emit(None, result, out)
+            except (OSError, ValueError) as exc:
+                # The map must never exist without its output, so it goes back.
+                if map_data is not None:
+                    _roll_back([(args.map_path, old_map)])
+                detail = exc.strerror if isinstance(exc, OSError) and exc.strerror else exc
+                kept = "; no map was kept" if map_data is not None else ""
+                _err(f"cannot write to standard output: {detail}{kept}")
+                return 2
     except PartialWriteError as exc:
         _err(
             f"cannot write: {exc.strerror}; {exc.path} could not be put back and does not "
