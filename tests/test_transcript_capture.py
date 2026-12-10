@@ -670,6 +670,18 @@ _ADVERSARIAL = [
     "Regards,\n" + "Jo Park\n" * 6_250,
     "my name is Julio " + "Ruiz " * 10_000,
     "I'm Ana " + "Abril " * 10_000,
+    "scp" + " a/b" * 16_666,
+    "scp" + " -p 2" * 10_000 + " a@b:",
+    "$ scp " + "a." * 25_000,
+    "rsync " + "x: " * 16_666,
+    "scp" + " a/" * 16_666 + "@b",
+    "x" * 50_000 + "$ scp a@b:",
+    "[" + "a" * 50_000,
+    "PS " + "a" * 50_000,
+    "scp " + "-" * 50_000,
+    "scp " + "~" * 50_000 + " a@b:",
+    "C:\\Users\\Bob" + " Then" * 12_500,
+    "C:\\Users\\Ana" + " Links" * 12_500,
 ]
 
 
@@ -894,6 +906,10 @@ def _capture_time(text: str) -> float:
         "Hi Jo Park,\nRegards,\nJo Park\n",
         "my name is Julio Ruiz Can Bob. ",
         "I'm Ana Abril Gil. ",
+        "$ scp -P 22 ./a.txt jo@box:/tmp\n",
+        "rsync is slow, ask jo@box later\n",
+        "C:\\Users\\Bob Then Alice ran it\n",
+        "Thanks Bob Great!\n",
     ],
 )
 def test_particle_and_profile_capture_scales_linearly(unit: str) -> None:
@@ -1228,7 +1244,7 @@ def test_ssh_prose_is_not_a_target(text: str) -> None:
         ("C:\\Users\\Marta Núñez Téléchargements", "Marta Núñez"),
         ("C:\\Users\\Marta Núñez Saved Games", "Marta Núñez"),
         ("C:\\Users\\Marta Núñez OneDrive, ok", "Marta Núñez"),
-        ("C:\\Users\\Marta Núñez Desktop\\x", "Marta Núñez Desktop"),
+        ("C:\\Users\\Marta Núñez Desktop\\x", "Marta Núñez"),
         ("C:\\Users\\Marta Saved Núñez", "Marta Saved Núñez"),
         ("C:\\Users\\mnunez   <DIR>", "mnunez"),
         ("C:\\Users\\mnunez Desktop", "mnunez"),
@@ -1236,3 +1252,92 @@ def test_ssh_prose_is_not_a_target(text: str) -> None:
 )
 def test_profile_stops_at_dir_listing_and_folder_names(line: str, account: str) -> None:
     assert accounts(line) == [account]
+
+
+# --- M3.9 review round 1 -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "scp is ok but bob@workbox: hi",
+        "If scp fails, email jdoe@example.com\nThen jdoe can help.",
+        "rsync is slow, ask bob@workbox later",
+        "sftp access: mail jo@box now",
+        "run scp file mnunez@workbox:/tmp",
+        "ssh is great, mail bob@workbox now",
+    ],
+)
+def test_copy_command_prose_registers_nothing(text: str) -> None:
+    assert accounts(text) == []
+    assert hosts(text) == []
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "scp ./a.txt mnunez@workbox:/tmp",
+        "$ scp -P 2222 -r dir/ mnunez@workbox:~/x",
+        "% rsync -av --delete src/ mnunez@workbox:/dst",
+        "> sftp -i ~/.ssh/key mnunez@workbox",
+        "[jo@box repo]$ scp mnunez@workbox:/var/x .",
+        "PS C:\\repo> scp C:\\x.txt mnunez@workbox:/tmp",
+    ],
+)
+def test_copy_command_at_line_start_with_paths_is_captured(line: str) -> None:
+    assert "mnunez" in accounts(line)
+    assert "workbox" in hosts(line)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Thanks Bob Great!",
+        "Thanks Ana Perfect.",
+        "Hi Ana Super,",
+        "Thanks Bob Nice.",
+        "Hi Jo Fine,",
+    ],
+)
+def test_evaluative_word_is_not_a_surname(text: str) -> None:
+    assert names(text) == []
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Hi Jo Park,", ["Jo Park"]),
+        ("Regards,\nBob Brown", ["Bob Brown"]),
+        ("Dr. Ana Klein said so", ["Ana Klein"]),
+        ("Hola Pieter del Campo,", ["Pieter del Campo"]),
+    ],
+)
+def test_curated_common_surnames_are_accepted(text: str, expected: list[str]) -> None:
+    assert names(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("line", "account"),
+    [
+        ("C:\\Users\\Bob Then Alice ran it again today ok", "Bob"),
+        ("C:\\Users\\Jo Park", "Jo Park"),
+        ("C:\\Users\\Ana Links Ruiz", "Ana Links Ruiz"),
+        ("C:\\Users\\Marta Núñez Desktop", "Marta Núñez"),
+        ("C:\\Users\\Marta Núñez Desktop 2 Dir(s)", "Marta Núñez"),
+        ("Directory of C:\\Users\\Ana De La Cruz", "Ana De La Cruz"),
+    ],
+)
+def test_profile_extra_words_must_be_uncommon_or_surnames(line: str, account: str) -> None:
+    assert accounts(line) == [account]
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("I'm Ana French Toast", []),
+        ("I'm Ana English Gil", []),
+        ("I'm Ana Abril Gil", ["Ana Abril Gil"]),
+    ],
+)
+def test_weak_middle_exception_is_weekdays_and_months_only(text: str, expected: list[str]) -> None:
+    assert names(text) == expected

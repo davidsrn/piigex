@@ -1430,3 +1430,52 @@ def test_folder_cut_profile_yields_to_terminated_profile() -> None:
     texts = ["C:\\Users\\Marta Núñez Desktop", "C:\\Users\\Marta Núñez\\x"]
     reg = build(texts, zone="machine")
     assert [a.value for a in reg.accounts] == ["Marta Núñez"]
+
+
+# --- M3.9 review round 1 -----------------------------------------------------------------
+
+
+def test_copy_command_prose_keeps_address_owner() -> None:
+    text = "If scp fails, email jdoe@example.com\nThen jdoe can help."
+    reg = build([text])
+    assert reg.accounts == []
+    assert Run(reg, Scrubber(detectors=[]))(text) == text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "scp is ok but bob@workbox: hi",
+        "rsync is slow, ask bob@workbox later",
+        "sftp access: mail jo@box now",
+    ],
+)
+def test_copy_command_prose_registers_nothing(text: str) -> None:
+    reg = build([text])
+    assert (reg.accounts, reg.hosts, reg.persons) == ([], [], [])
+
+
+def test_evaluative_words_get_no_alias() -> None:
+    reg = build(["Thanks Bob Great!", "Thanks Ana Perfect."])
+    assert reg.persons == []
+    run = Run(reg)
+    assert run("Great, that works. Great job") == "Great, that works. Great job"
+    assert run("Perfect.") == "Perfect."
+
+
+def test_curated_surname_alias_only_for_listed_words() -> None:
+    run = Run(build(["Regards,\nBob Brown"]))
+    assert run("Brown agreed, brown bag") == "{{PERSON_1}} agreed, brown bag"
+
+
+@pytest.mark.parametrize("escape", ["\\007", "\\033", "\\177", "\\012"])
+def test_names_after_three_digit_octal_escapes(escape: str) -> None:
+    reg = build([], names=["Marta Núñez"])
+    assert Run(reg)(f"{escape}Marta") == f"{escape}{{{{PERSON_1}}}}"
+
+
+def test_profile_does_not_join_capitalized_prose() -> None:
+    line = "C:\\Users\\Bob Then Alice ran it again today ok"
+    reg = build([line], zone="machine")
+    assert [a.value for a in reg.accounts] == ["Bob"]
+    assert Run(reg)(line) == "C:\\Users\\{{USER_1}} Then Alice ran it again today ok"

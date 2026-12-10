@@ -575,6 +575,26 @@ EXCLUDED_HOSTS = frozenset(
     }
 )
 
+# Frequent surnames that are also common words. Only these may follow an uncommon first word
+# in a salutation, signature or honorific, and they get capitalized-only aliases.
+COMMON_SURNAMES = _words(
+    """
+    park lane brown white young king hill wood green black rose bell cook long little moore ford
+    price fox hunt stone marsh field fields ward bush rich read grant banks mills lake page hall
+    wells shaw holmes burns rivers baker turner carter walker hunter archer mason porter fisher
+    cooper miller taylor webb butler bishop knight marshall woods brooks gray grey reed cross
+    glass mann sharp swift strong short hart rice ball wall
+    sierra prieto mayor calvo leal rubio blanco rojo delgado bravo alegre santos cano pastor
+    herrero molina castillo romero serrano campos montes vega iglesias rey cruz duque conde
+    lobo rico prado cuesta toro campo rosa paz luz sol valle rio río monte torre fuente olmo
+    blanc petit roux brun fontaine chevalier boucher mercier bonnet marchand berger moulin
+    lebrun lacroix roy leroy bois
+    klein lang jung fuchs weiss schwarz braun wolf koch bauer becker wagner weber meyer
+    neumann krause schneider fischer hahn vogel roth kaiser könig graf berg stein busch
+    engel kraft sommer winter
+    """
+)
+
 WINDOWS_FOLDERS = frozenset(
     _words(
         """
@@ -629,6 +649,8 @@ _HARD_STOP_KEYS = frozenset(
     key(w) for w in ROLE_WORDS | ADDRESSEES | WEEKDAYS | MONTHS | NATIONALITIES
 )
 _CALENDAR_KEYS = frozenset(key(w) for w in WEEKDAYS | MONTHS | NATIONALITIES)
+_DATE_KEYS = frozenset(key(w) for w in WEEKDAYS | MONTHS)
+_COMMON_SURNAME_KEYS = frozenset(key(w) for w in COMMON_SURNAMES)
 _LABEL_STOP_KEYS = frozenset(key(w) for w in LABEL_STOPLIST)
 _MAILBOX_STOP_KEYS = frozenset(key(w) for w in MAILBOX_STOPLIST)
 
@@ -674,6 +696,14 @@ def is_hard_stop(word: str) -> bool:
 
 def is_calendar(word: str) -> bool:
     return key(word) in _CALENDAR_KEYS
+
+
+def is_date_word(word: str) -> bool:
+    return key(word) in _DATE_KEYS
+
+
+def is_common_surname(word: str) -> bool:
+    return key(word) in _COMMON_SURNAME_KEYS
 
 
 def is_windows_folder(name: str) -> bool:

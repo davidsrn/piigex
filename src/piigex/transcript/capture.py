@@ -324,7 +324,7 @@ def _calendar_first(words: Sequence[str]) -> bool:
 
 
 def _calendar_middle(words: Sequence[str], i: int) -> bool:
-    return 0 < i < len(words) - 1 and lx.is_calendar(words[i]) and _uncommon_name(words[i + 1])
+    return 0 < i < len(words) - 1 and lx.is_date_word(words[i]) and _uncommon_name(words[i + 1])
 
 
 def acceptable(
@@ -561,6 +561,19 @@ PROMPTS: tuple[re.Pattern[str], ...] = (
     ),
 )
 
+# scp, sftp and rsync count only as the first word of a line (after an optional indent and
+# prompt), and only options or path-like arguments may come before the target.
+_COPY_START = (
+    r"^[ \t]{0,8}(?:(?:\[[^\]\n]{1,200}\]|PS[ \t][^\n>]{1,200}|[^\s]{0,200})[$%#>][ \t]{1,4})?"
+    r"(?:scp|sftp|rsync)"
+)
+_COPY_ARG = (
+    r"(?:-[pPioeFlJc][ \t]{1,4}[^\s@-][^\s@]{0,200}"
+    r"|-[A-Za-z0-9-]{1,30}(?=[ \t])"
+    r"|(?=[^\s@]{0,200}[/\\~.])[^\s@]{1,200}(?=[ \t])"
+    r"|[^\s@]{0,199}:(?=[ \t]))"
+)
+_COPY_ARGS = r"(?:[ \t]{1,4}" + _COPY_ARG + r"){0,6}"
 _SSH_OPTS = r"(?:[ \t]{1,4}-[A-Za-z0-9]{1,12}(?:[ \t]{1,4}[^\s@-][^\s@]{0,200})?){0,6}"
 _DOTS = r"(?P<d>(?:\.[A-Za-z0-9-]{1,63}){0,8})"
 SSH_TARGETS: tuple[re.Pattern[str], ...] = (
@@ -575,12 +588,18 @@ SSH_TARGETS: tuple[re.Pattern[str], ...] = (
         + r"(?![\w@-])"
     ),
     re.compile(
-        r"(?<![\w-])(?:scp|sftp|rsync)(?:[ \t]{1,4}[^\s@]{1,200}){0,6}[ \t]{1,4}"
+        _COPY_START + _COPY_ARGS + r"[ \t]{1,4}" + _PU + "@" + _PH + _DOTS + r"(?=[ \t]|$)",
+        re.MULTILINE,
+    ),
+    re.compile(
+        _COPY_START
+        + _COPY_ARGS
+        + r"(?:[ \t]{1,4}[\w-]{1,64})?[ \t]{1,4}"
         + _PU
         + "@"
         + _PH
         + _DOTS
-        + r"(?=:|[ \t]|$)",
+        + ":",
         re.MULTILINE,
     ),
 )
@@ -659,23 +678,38 @@ def _name_shaped(word: str) -> bool:
     return word[:1].isupper() and _NAME_SHAPE.fullmatch(word) is not None
 
 
+# A folder name ends a profile only when what follows it is not another name-shaped word:
+# the end of the run (a separator, terminator or line end) or a word such as `2`.
 def _folder_at(words: Sequence[str], i: int) -> bool:
-    if lx.is_windows_folder(words[i]):
+    for size in (1, 2):
+        rest = i + size
+        if rest > len(words) or not lx.is_windows_folder(" ".join(words[i:rest])):
+            continue
+        if rest == len(words) or not _name_shaped(words[rest]):
+            return True
+    return False
+
+
+def _profile_joins(word: str) -> bool:
+    if lx.is_windows_folder(word) or lx.is_common_surname(word):
         return True
-    return i + 1 < len(words) and lx.is_windows_folder(words[i] + " " + words[i + 1])
+    return not lx.is_common(word) or word.casefold() in lx.PARTICLES
 
 
-def _shaped_profile(value: str) -> str:
+def _profile_words(value: str, *, shaped: bool) -> str:
     end = 0
     found = list(_PROFILE_WORD.finditer(value))
     words = [m.group() for m in found]
     for i, m in enumerate(found):
         word = m.group()
-        if i == 0 and not _name_shaped(word):
-            return word
-        if i > 0 and _folder_at(words, i):
+        if i == 0:
+            if shaped and not _name_shaped(word):
+                return word
+            end = m.end()
+            continue
+        if _folder_at(words, i):
             break
-        if _name_shaped(word):
+        if not shaped or (_name_shaped(word) and _profile_joins(word)):
             end = m.end()
         elif word not in lx.PARTICLES:
             break
@@ -693,8 +727,8 @@ def iter_contexts(text: str) -> Iterator[ContextHit]:
             after = start + len(matched)
             ending = text[after : after + 3].lstrip(" \t")[:1]
             value = matched
-            if _PROFILE_SEP.search(value) and ending not in _HARD_PATH_END:
-                value = _shaped_profile(value)
+            if _PROFILE_SEP.search(value):
+                value = _profile_words(value, shaped=ending not in _HARD_PATH_END)
             multi_word = _PROFILE_SEP.search(value) is not None
             soft = multi_word and (value != matched or ending in _SOFT_PATH_END)
             if value:
@@ -778,19 +812,19 @@ def _add_name(
     return True
 
 
+# A 2-3 word weak-rule name whose later words are common only because they are known surnames.
 def _common_tail(words: Sequence[str], max_words: int) -> bool:
     if not 2 <= len(words) <= max_words or lx.is_stop(" ".join(words)):
         return False
     if not _uncommon_name(words[0]) or lx.is_function_word(words[0]):
         return False
-    return not any(
-        lx.is_hard_stop(w)
-        or lx.is_stop(w)
-        or lx.is_label_stop(w)
-        or lx.is_mailbox_stop(w)
-        or lx.is_function_word(w)
-        or lx.key(w) in _SENTENCE_STARTERS
-        for w in words[1:]
+    rest = words[1:]
+    if not any(lx.is_common_surname(w) for w in rest):
+        return False
+    return all(
+        lx.is_common_surname(w)
+        or (_uncommon_name(w) and not lx.is_label_stop(w) and not lx.is_mailbox_stop(w))
+        for w in rest
     )
 
 
@@ -806,8 +840,8 @@ def _add_weak(
         out, parsed, "weak", order, rule, lexicon=True, max_words=max_words
     ):
         return
-    if _common_tail(parsed.words, 3):
-        out.append(NameCandidate(parsed.tokens, parsed.words, "weak", order, rule, True))
+    if _common_tail(parsed.words, min(max_words, 3)):
+        out.append(NameCandidate(parsed.tokens, parsed.words, "weak", order, rule, cap_common=True))
 
 
 def _add_longest(

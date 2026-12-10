@@ -38,7 +38,7 @@ _LEFT = (
     r"(?:(?<![^\W_])|(?<=\\[nrtbfvae0])|(?<=\\u[0-9A-Fa-f]{4})|(?<=\\U[0-9A-Fa-f]{8})"
     r"|(?<=\\x[0-9A-Fa-f]{2})|(?<=%[0-9A-Fa-f]{2})|(?<=%u[0-9A-Fa-f]{4})"
     r"|(?<=[\[;?0-9][@-~])|(?<=\x1b[0-9=>])|(?<=[()][AB0-2])|(?<=\\e[0-9=>])"
-    r"|(?<=\\x1[bB][0-9=>])|(?<=\\u001[bB][0-9=>])|(?<=\\033[0-9=>])|(?<=\\0[0-7]{2}))"
+    r"|(?<=\\x1[bB][0-9=>])|(?<=\\u001[bB][0-9=>])|(?<=\\033[0-9=>])|(?<=\\[0-7]{3}))"
 )
 _DOMAIN_SUFFIX = re.compile(r"(?P<base>[^.]{1,64})\.(?P<dom>[A-Z0-9][A-Z0-9-]{1,14})")
 _STRENGTH_RANK: dict[str, int] = {"seed": 0, "strong": 1, "weak": 1, "confirm": 2}
@@ -320,9 +320,17 @@ class Registry:
         for group in multi:
             best = min(group, key=lambda c: (_STRENGTH_RANK[c.strength], c.order))
             seed = any(c.strength == "seed" for c in group)
-            person = Person(len(self.persons), best.name, best.tokens, best.words, seed)
-            person.cap_common = any(c.cap_common for c in group)
-            self.persons.append(person)
+            cap_common = any(c.cap_common for c in group)
+            self.persons.append(
+                Person(
+                    len(self.persons),
+                    best.name,
+                    best.tokens,
+                    best.words,
+                    seed,
+                    cap_common=cap_common,
+                )
+            )
         for group in single:
             word = lx.key(group[0].words[0])
             seed = any(c.strength == "seed" for c in group)
@@ -456,7 +464,7 @@ class Registry:
             last = " ".join(toks[last_at:])
             core = toks[-1] if last_at < len(toks) - 1 else last
             for w in dict.fromkeys((first, last, core)):
-                seedish = p.seed or (p.cap_common and " " not in w and not lx.is_hard_stop(w))
+                seedish = p.seed or (p.cap_common and lx.is_common_surname(w))
                 if w not in base and w != full and self._word_variants(w, seedish, variants):
                     base.append(w)
         else:
