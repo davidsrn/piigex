@@ -225,7 +225,10 @@ are case-sensitive. The form depends on the kind of detector, and detectors that
 match the same value use the same form, so the digest stays the same when a value gets
 another label (through `prefer`, a context keyword or a new detector); only the prefix
 changes. As a result, two tokens with different labels and the same digest hold the
-same value. A detector's `normalize()` plays no part, so changing it does not change
+same value. One case keeps the form of the winner: a secret assignment value that is
+also a valid structured ID on the same span (`password=<IBAN>`) is hashed as the ID by
+default and exactly when `prefer` ranks `secrets_assignment` first, so that `prefer`
+setting changes its digest. A detector's `normalize()` plays no part, so changing it does not change
 pseudonyms. Pseudonyms are stable for the same key, value and piigex version.
 
 `key` must be `bytes` (a `str` or `bytearray` raises `TypeError`) of at least 16 bytes,

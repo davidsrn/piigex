@@ -55,7 +55,8 @@ and renamed into place before the output, like the transcript command does. `scr
 refuses, with exit status 2 and nothing written, when `--map` is `-`, the same file as
 `-o`, the file standard input reads from (`--map in.txt < in.txt`), or the file
 standard output goes to (`--map out.txt > out.txt`). It also refuses `-o` when it is
-the file standard input reads from. With `--map`, `--token-format` must put a character
+the file standard input reads from, and refuses writing to standard output when it is
+closed (use `-o`). With `--map`, `--token-format` must put a character
 that is not a letter, digit or `_` right before and right after `{name}`, such as
 `[{name}]`, so `restore` can tell where a token ends. If writing to standard output
 fails, the map is put back as it was. When the input has bytes that are not UTF-8, the

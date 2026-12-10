@@ -413,7 +413,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     real data, so a mask is not anonymisation.
   - A hash renders `{{ES_DNI_<digest>}}`, where the digest is HMAC-SHA256 of the
     matched text under a key of at least 16 bytes, cut to 12 to 64 hex characters, and
-    a value keeps its digest when it changes label. Separator and case variants share a
+    a value keeps its digest when it changes label, except a secret assignment value
+    that `prefer` moves to `secrets_assignment` from a structured ID on the same
+    span. Separator and case variants share a
     pseudonym for structured IDs; emails and IPs keep their separators, and secrets are
     hashed exactly. The key is not shown in `repr()`, in error messages or in maps, but
     a pickled `Hash` holds it. Anyone with the key can recover values by trying
@@ -637,7 +639,8 @@ Full per-detector list with feasibility and default-on/opt-in status in
 
 #### Command-line interface
 
-- `piigex scrub`: read stdin, write redacted output to stdout.
+- `piigex scrub`: read stdin, write redacted output to stdout. With standard output
+  closed and no `-o`, it exits 2 before reading input, and leaves any map alone.
 - `piigex scan`: read stdin, write a JSON array of matches to stdout.
 - Common flags: `--regions`, `--detectors`, `--exclude`, `--min-feasibility`,
   `--no-validate`, `--json`.

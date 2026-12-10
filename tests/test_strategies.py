@@ -341,6 +341,23 @@ def test_hash_digest_survives_relabel_by_prefer() -> None:
     assert _digest(plain) == _digest(preferred)
 
 
+def test_secret_assignment_tie_keeps_the_winner_form() -> None:
+    # Documented exception: the value-group secret and the IBAN tie on an identical
+    # span, and each label hashes in its own form.
+    names = ["intl_iban", "secrets_assignment"]
+    text = f"password={IBAN}"
+    plain = Scrubber(detectors=names, strategy=Hash(key=KEY)).clean(text)
+    preferred = Scrubber(
+        detectors=names, strategy=Hash(key=KEY), prefer=["secrets_assignment"]
+    ).clean(text)
+    assert plain == "password={{IBAN_" + _hex(IBAN.lower()) + "}}"
+    assert preferred == "password={{SECRETS_ASSIGNMENT_" + _hex(IBAN) + "}}"
+    for prefer in ([], ["secrets_assignment"]):
+        tm = TokenMap()
+        s = Scrubber(detectors=names, strategy=Hash(key=KEY), prefer=prefer)
+        assert restore(s.clean(text, token_map=tm), tm.to_map()) == text
+
+
 # (detector a, its keyword or None, detector b, its keyword or None, sample, detectors)
 RELABEL_PAIRS: list[tuple[str, str | None, str, str | None, str, list[str] | None]] = [
     ("de_vat", "ust id", "intl_eu_vat", None, "DE129274202", None),
