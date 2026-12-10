@@ -125,8 +125,9 @@ reads it only when your detector and another one match the same span and both
 pass validation (or both fail it, or `validate=False` is set). It then labels
 the value after the detector whose keyword ends nearest before it, within 48
 characters on the same line. Without a keyword in range, `prefer` and
-alphabetical order decide as before. Context only changes the label: it never
-makes a value valid, never changes a span and never enables a detector.
+alphabetical order decide as before. On its own, context only changes the label:
+it never makes a value valid, never changes a span and never enables a detector.
+`needs_context` (below) is the one exception.
 
 Matching ignores case. A space in a keyword also matches a run of `-`, `_` or
 `.`, so `"t c kimlik"` finds `T.C. Kimlik No`. A letter or digit right before
@@ -138,6 +139,30 @@ not, so `PNF1234567893` counts for `"pnf"`. Keywords may use any script
 tuple, or when a keyword is empty, is not lowercase, is longer than 40
 characters, or has whitespace other than single spaces between words.
 `context` on a `value_group` or `key_aware` detector is ignored.
+
+### Gating a shape on a keyword with `needs_context`
+
+Some shapes are also ordinary words. A BIC made only of letters (`DEUTDEDB`) is
+spelled like `DATABASE` or `USERNAME`. `needs_context` is an optional compiled
+pattern. When a candidate's value fullmatches it, the candidate counts only if
+one of the detector's own `context` keywords ends within 48 characters before it
+on the same line, or if `clean_json` or `scan_json` found the text under a dict
+key that the same keywords match (`bic_code`, but not `bicCode`). Otherwise the
+candidate is dropped before validation, as if the pattern had not matched:
+other detectors at the same place still compete, and `scan()` does not report
+it as invalid. The gate applies with `validate=False` too.
+
+```python
+class BicDetector(Detector):
+    context = ("bic", "swift", "bank", "iban")
+    needs_context = re.compile(r"[A-Z]{8}(?:[A-Z]{3})?", re.ASCII)
+```
+
+Values the gate pattern does not fullmatch (`CITIUS33`) are matched as usual.
+`Scrubber` raises `ValueError` naming the detector when `needs_context` is set
+with an empty `context`, when the pattern has any flag other than `re.ASCII`,
+or when the detector has a `value_group`. Unlike plain `context`, a gate does
+decide whether a value is found, so keep the pattern narrow.
 
 Pick keywords from the identifier's official name and its usual
 abbreviations, in English and in the local language. A keyword outranks

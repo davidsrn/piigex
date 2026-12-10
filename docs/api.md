@@ -324,6 +324,15 @@ for m in piigex.scan_json(payload):
 Keys that contain `.`, `[`, or `]` are bracket-quoted in the path
 (`segment["weird.key"]`) so the segments stay unambiguous.
 
+A BIC made only of letters (`DEUTDEDB`) is redacted only after `BIC`, `SWIFT`,
+`bank` or `IBAN` on the same line, since it is spelled like `DATABASE`. In
+`clean_json` and `scan_json` the dict key a string sits under counts too. A string
+uses its own key, a string in a list (at any depth) uses the key that holds the
+list, and a nested dict uses its own keys. `{"bic": "DEUTDEDB"}` and
+`{"swift": [["DEUTDEDB"]]}` are redacted; `{"x": {"y": "DEUTDEDB"}}`,
+`["DEUTDEDB"]` and camelCase keys such as `{"bicCode": "DEUTDEDB"}` are not, while
+`bic_code` and `swift-code` are. BICs with a digit (`CITIUS33`) match anywhere.
+
 When `secrets_assignment` is enabled, a value whose dict key names a
 credential (`password`, `DB_PASS`, `apiKey`, `client_secret`, `pin` and so on)
 is treated as a secret as a whole. `clean_json` replaces a string with
@@ -365,6 +374,15 @@ and to dict keys in `clean_json`.
   when glued to letters in front, as in `PGPASSWORD` or `clientsecret`.
 - Keys whose last word is a setting such as `timeout`, `port`, `count`, `type` or
   `endpoint` are not credentials (`auth_timeout`, `token_endpoint`).
+- Code on one line gets three narrow rules (see
+  [Redacting AI transcripts](transcript.md#secrets-in-code) for the full list).
+  A closing bracket that belongs to a call before the key stays outside the value,
+  so `f(token=abc123def)` keeps its `)`. Inside an argument list, `str`, `bytes`,
+  `int`, `bool`, `Any`, `SecretStr`, `SecretBytes` and `Optional[...]` of those are
+  types, not secrets. In `key: T = value` the value is redacted, and so is `T`
+  unless it is one of those types.
+- `password` is not a placeholder here, so `password=password` is redacted. In a
+  URL (`postgres://user:password@db/x`) `secrets_url_credentials` still leaves it.
 
 ## `TokenMap`
 

@@ -202,6 +202,38 @@ never register as people.
   unless the whole value is a known name, account or host. Identifiers in them are
   still redacted.
 
+## Secrets in code
+
+`secrets_assignment` is on in transcript mode and reads `key=value` and `key: value`
+wherever the key names a credential, code included. Three rules keep code readable.
+Each one looks at a single line, and none of them can uncover a secret:
+
+- A closing `)`, `]` or `}` at the end of an unquoted value stays in place when the value
+  has no partner for it and an opener of the same kind is still open before the key on
+  that line. `f(token=abc123def)` becomes `f(token={{SECRETS_ASSIGNMENT_1}})`, and
+  `Credentials (user: ana, password: CloudService)` keeps its `)`. Any other character
+  at the end stops the rule, so `PASSWORD=Tr0ub4dor);` is redacted whole.
+- Inside a call or def argument list (an open `(` right after a name, as in `login(`),
+  the types `str`, `bytes`, `int`, `bool`, `Any`, `SecretStr`, `SecretBytes` and
+  `Optional[...]` of those are left alone, so
+  `def login(username: str, password: str) -> Token:` is unchanged. Elsewhere these
+  words are judged like any other value.
+- In `key: T = value`, with a space on each side of `=`, the value is redacted as in
+  `key = value`, and `T` is redacted too unless it is one of the types above.
+  `password: str = "hunter22"` becomes `password: str = "{{SECRETS_ASSIGNMENT_1}}"`.
+
+`password` is no longer a placeholder here: `password=password` is redacted.
+
+Some code is still redacted on purpose, because a Markdown-quoted password
+(`` password: `S3cretP4ss` ``) looks the same as a command, and a password can be any
+word:
+
+- `const token = await getToken();` loses `await`.
+- `export OPENAI_API_KEY=$(cat ~/.openai)` loses `$(cat`.
+- ``secret = `cat key.txt` `` loses `` `cat ``.
+- `api_key=api_key`, `auth: AuthConfig` and `def f(api_key=api_key):` lose the value
+  after the key, `api_key):` included in the last one.
+
 ## Names you know and names to keep
 
 When you already know who is in a transcript, put them in a names file instead of

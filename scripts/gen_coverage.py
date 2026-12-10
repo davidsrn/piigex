@@ -12,16 +12,55 @@ import sys
 from piigex.detectors import get_registry
 
 REGION_NAMES = {
-    "at": "Austria", "au": "Australia", "be": "Belgium", "bg": "Bulgaria", "ca": "Canada",
-    "ch": "Switzerland", "cz": "Czech Republic", "de": "Germany", "dk": "Denmark",
-    "ee": "Estonia", "es": "Spain", "fi": "Finland", "fr": "France", "gb": "United Kingdom",
-    "gr": "Greece", "hr": "Croatia", "hu": "Hungary", "ie": "Ireland", "is": "Iceland",
-    "it": "Italy", "lt": "Lithuania", "lv": "Latvia", "nl": "Netherlands", "no": "Norway",
-    "nz": "New Zealand", "pl": "Poland", "pt": "Portugal", "ro": "Romania", "se": "Sweden",
-    "si": "Slovenia", "sk": "Slovakia", "us": "United States", "intl": "International",
-    "ar": "Argentina", "br": "Brazil", "cl": "Chile", "cn": "China", "il": "Israel",
-    "in": "India", "kr": "South Korea", "mx": "Mexico", "tr": "Turkey", "za": "South Africa",
+    "at": "Austria",
+    "au": "Australia",
+    "be": "Belgium",
+    "bg": "Bulgaria",
+    "ca": "Canada",
+    "ch": "Switzerland",
+    "cz": "Czech Republic",
+    "de": "Germany",
+    "dk": "Denmark",
+    "ee": "Estonia",
+    "es": "Spain",
+    "fi": "Finland",
+    "fr": "France",
+    "gb": "United Kingdom",
+    "gr": "Greece",
+    "hr": "Croatia",
+    "hu": "Hungary",
+    "ie": "Ireland",
+    "is": "Iceland",
+    "it": "Italy",
+    "lt": "Lithuania",
+    "lv": "Latvia",
+    "nl": "Netherlands",
+    "no": "Norway",
+    "nz": "New Zealand",
+    "pl": "Poland",
+    "pt": "Portugal",
+    "ro": "Romania",
+    "se": "Sweden",
+    "si": "Slovenia",
+    "sk": "Slovakia",
+    "us": "United States",
+    "intl": "International",
+    "ar": "Argentina",
+    "br": "Brazil",
+    "cl": "Chile",
+    "cn": "China",
+    "il": "Israel",
+    "in": "India",
+    "kr": "South Korea",
+    "mx": "Mexico",
+    "tr": "Turkey",
+    "za": "South Africa",
     "secrets": "Secrets (API keys, tokens)",
+}
+
+# A short mark next to "on" in the detector tables.
+DEFAULT_MARKS: dict[str, str] = {
+    "intl_bic": "all-letter form needs a keyword",
 }
 
 DETECTOR_NOTES: dict[str, str] = {
@@ -30,14 +69,27 @@ DETECTOR_NOTES: dict[str, str] = {
         "(Tarjeta de Identidad de Extranjero) card. The detector covers both because "
         "the number format and checksum are identical."
     ),
+    "intl_bic": (
+        "A BIC with a digit in the location or branch code (`CITIUS33`) matches anywhere. "
+        "One made only of letters (`DEUTDEDB`) also spells code words such as `DATABASE` "
+        "and `USERNAME`, so it counts only after `BIC`, `SWIFT`, `bank` or `IBAN` on the "
+        "same line, or under a JSON key with one of those words (`bic_code`, not `bicCode`)."
+    ),
     "intl_email": (
         "The pattern covers common real-world addresses (RFC 5321 practical subset). "
         "Quoted local parts, IP literals, and other RFC 5322 extensions are not matched."
     ),
+    "intl_ipv4": (
+        "Addresses that never name a host are left alone: `0.0.0.0`, loopback "
+        "`127.0.0.0/8`, `255.255.255.255`, netmasks such as `255.255.255.0`, multicast "
+        "`224.0.0.0/4` and reserved `240.0.0.0/4`. Private, CGNAT, link-local and "
+        "documentation addresses are still redacted."
+    ),
     "intl_mac": (
         "MAC addresses can identify network hardware and, under GDPR Article 4(1), "
         "constitute personal data when linkable to an individual (e.g. device logs, "
-        "network traffic records)."
+        "network traffic records). The all-zero and all-`f` addresses "
+        "(`00:00:00:00:00:00`, `ff:ff:ff:ff:ff:ff`) are left alone."
     ),
 }
 
@@ -81,9 +133,7 @@ def main() -> None:
     reg = get_registry()
     by_region: dict[str, list[tuple[str, str, str, bool]]] = {}
     for name, d in sorted(reg.items()):
-        by_region.setdefault(d.region, []).append(
-            (name, d.token, d.feasibility, d.default_enabled)
-        )
+        by_region.setdefault(d.region, []).append((name, d.token, d.feasibility, d.default_enabled))
 
     total = len(reg)
     default_on = sum(1 for _, d in reg.items() if d.default_enabled)
@@ -136,6 +186,8 @@ def main() -> None:
         out.write("|---|---|---|---|\n")
         for name, token, feas, enabled in sorted(dets):
             default = "on" if enabled else "off"
+            if name in DEFAULT_MARKS:
+                default += f" ({DEFAULT_MARKS[name]})"
             out.write(f"| `{name}` | `{{{{{token}}}}}` | {feas} | {default} |\n")
 
     if DETECTOR_NOTES:
