@@ -61,21 +61,20 @@ text, and every value in them is fictional.
 
 ### 0.9.0, 10 MB corpus
 
-<!-- BENCH_TODO: figures predate tolerant matching and precision rules -->
-
 Measured on 2026-12-10 on a slow Windows 11 virtual machine, Python 3.13.
 `python scripts/bench.py` was run three times with its default settings: the 10 MB
 mixed corpus of 64,465 lines, 3 timed runs per case.
 Each run column is that run's median MB/s, and the last column is the median of
-the three. The default Scrubber has 93 detectors and finds 35,482 valid matches
-in the corpus. With every detector on there are 127.
+the three. The default Scrubber has 93 detectors and finds 43,182 valid matches
+in the corpus. With every detector on there are 127. These figures include tolerant
+matching and the precision rules.
 
 | Case | Run 1 | Run 2 | Run 3 | Median MB/s |
 |---|---:|---:|---:|---:|
-| `Scrubber().clean` (93 detectors) | 3.52 | 4.12 | 3.74 | 3.74 |
-| `Scrubber(stable_tokens=True).clean` | 3.73 | 3.54 | 3.64 | 3.64 |
-| `Scrubber(detectors=<all>).clean` (127 detectors) | 1.90 | 1.89 | 1.88 | 1.89 |
-| `Scrubber().scan` | 3.80 | 3.83 | 3.72 | 3.80 |
+| `Scrubber().clean` (93 detectors) | 3.40 | 3.45 | 3.51 | 3.45 |
+| `Scrubber(stable_tokens=True).clean` | 2.86 | 3.20 | 3.23 | 3.20 |
+| `Scrubber(detectors=<all>).clean` (127 detectors) | 1.85 | 1.84 | 1.84 | 1.84 |
+| `Scrubber().scan` | 3.52 | 3.51 | 3.55 | 3.52 |
 
 ### After the engine speed-up, 2 MB (older run)
 
