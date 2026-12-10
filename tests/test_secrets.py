@@ -781,8 +781,9 @@ def test_presets_exports_is_secret_key() -> None:
 def test_nested_assignment_in_rejected_value() -> None:
     s = Scrubber(detectors=["secrets_assignment"])
     text = 'TOKEN="{password=hunter22}"'
-    assert s.clean(text) == 'TOKEN="{password={{SECRETS_ASSIGNMENT}}"'
-    assert [(m.value, m.valid) for m in s.scan(text)] == [("hunter22}", True)]
+    # The "}" closes the "{" opened before the key, so it stays outside (M6.6 R4a).
+    assert s.clean(text) == 'TOKEN="{password={{SECRETS_ASSIGNMENT}}}"'
+    assert [(m.value, m.valid) for m in s.scan(text)] == [("hunter22", True)]
 
 
 def test_trailing_backslash_kept_out_of_value() -> None:
