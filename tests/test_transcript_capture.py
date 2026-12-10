@@ -5,6 +5,7 @@ import subprocess
 import time
 
 import pytest
+from _timing import cpu_per_call
 
 from piigex.transcript import capture
 from piigex.transcript.capture import SelfIdentity, iter_contexts, read_tokens
@@ -711,23 +712,9 @@ def test_capture_patterns_are_linear(pattern: object) -> None:
         assert time.perf_counter() - start < 1.0, text[:20]
 
 
-def _cpu_per_call(text: str) -> float:
-    # thread_time ticks in 15.6 ms steps on Windows and ignores time spent preempted, so the
-    # call repeats until the clock has moved at least 0.1 s.
-    gc.collect()
-    calls = 0
-    start = time.thread_time()
-    while True:
-        capture.capture([seg(text)])
-        calls += 1
-        spent = time.thread_time() - start
-        if spent >= 0.1:
-            return spent / calls
-
-
 def test_capture_whole_pass_is_fast_on_adversarial_input() -> None:
     for text in _ADVERSARIAL:
-        assert _cpu_per_call(text) < 1.0, text[:20]
+        assert cpu_per_call(capture.capture, [seg(text)]) < 1.0, text[:20]
 
 
 # --- fix round 1 -------------------------------------------------------------------------

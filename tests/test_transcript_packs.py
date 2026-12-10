@@ -1,19 +1,18 @@
 from __future__ import annotations
 
 import dataclasses
-import gc
 import hashlib
 import importlib.util
 import json
 import re
 import sys
-import time
 from collections import Counter
 from collections.abc import Iterator
 from pathlib import Path
 from types import ModuleType
 
 import pytest
+from _timing import cpu_per_call
 
 from piigex.transcript import _packs, capture, formats
 from piigex.transcript import lexicon as lx
@@ -800,11 +799,4 @@ _ADVERSARIAL = [
 
 @pytest.mark.parametrize("text", _ADVERSARIAL, ids=lambda t: t[:12])
 def test_pack_pass_is_fast_on_adversarial_input(text: str) -> None:
-    # CPU time per call, repeated until the clock has moved at least 0.1 s.
-    gc.collect()
-    calls = 0
-    start = time.thread_time()
-    while time.thread_time() - start < 0.1:
-        capture.capture([seg(text)])
-        calls += 1
-    assert (time.thread_time() - start) / calls < 1.0
+    assert cpu_per_call(capture.capture, [seg(text)]) < 1.0
