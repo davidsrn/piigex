@@ -304,7 +304,7 @@ def test_golden_catches_a_wider_span(monkeypatch: pytest.MonkeyPatch) -> None:
     assert picked
     cls = type(get_registry()["es_dni"])
     validate = cls.validate
-    wide = re.compile(r"(?<![A-Za-z0-9])\d{8}[A-Z](?![A-Za-z0-9])(?: (?=\S))?", re.ASCII)
+    wide = re.compile(f"(?:{cls.pattern.pattern})(?: (?=\\S))?", cls.pattern.flags)
     monkeypatch.setattr(cls, "pattern", wide)
     monkeypatch.setattr(cls, "validate", lambda self, c: validate(self, c.rstrip()))
     core._bucket.cache_clear()
