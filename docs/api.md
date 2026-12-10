@@ -38,6 +38,7 @@ Scrubber(
     token_format: str = "{{{name}}}",
     token_map: TokenMap | None = None,
     prefer: list[str] | None = None,
+    strategy: str | Mask | Hash | Callable[[Match], str] = "token",
 )
 ```
 
@@ -165,6 +166,80 @@ s.clean(doc1)  # values get tokens 1, 2, 3...
 s.clean(doc2)  # same values across docs reuse those indices
 ```
 
+### Strategies
+
+`strategy` decides what replaces a match in `clean()` and `clean_json()`. `scan()` and
+`scan_json()` ignore it.
+
+```python
+from piigex.strategies import Hash, Mask
+
+Scrubber(strategy="token")                   # default: {{ES_DNI}}, as above
+Scrubber(strategy="mask")                    # Mask() with its defaults
+Scrubber(strategy=Mask(keep=2, char="#"))
+Scrubber(strategy=Hash(key=b"16 or more bytes"))
+Scrubber(strategy=lambda m: f"<{m.name}>")   # any callable taking a Match
+```
+
+`Mask` and `Hash` are frozen dataclasses in `piigex.strategies`; they are not exported
+from `piigex`. A wrong strategy fails in `Scrubber(...)`, not in `clean()`: `"hash"`
+and unknown strings raise `ValueError` (a hash needs a key), and the classes
+themselves (`strategy=Mask`) or a value that is not callable raise `TypeError`.
+
+**Mask** (`Mask(keep=4, char="*")`) replaces each letter and digit of the value with
+`char`, except the last `keep` of them. Spaces and punctuation stay where they are:
+
+```python
+s = Scrubber(strategy="mask")
+s.clean("card 4111 1111 1111 1111")  # -> "card **** **** **** 1111"
+s.clean("mail marta.nunez@example.com")  # -> "mail *****.*****@******e.com"
+```
+
+A value with `keep` or fewer letters and digits is masked whole, so a short value is
+never shown in full, and `keep=0` masks everything. Values from the `secrets`
+detectors, from `value_group` detectors (fragments included), keyed JSON secrets and
+any match that overlaps a credential value always become exactly 8 `char`, so neither
+their tail nor their length shows. `char` must be one character that is not a letter,
+a digit, `{` or `}`, and `keep` must be 0 or more; otherwise `ValueError`.
+`token_format` and `stable_tokens` do not apply to masks.
+
+A mask cannot be undone, and it is not anonymisation: the visible tail is real data.
+
+**Hash** (`Hash(key, length=12)`) gives a pseudonym that stays the same across calls,
+files and runs, so two exports redacted with the same key can still be joined on the
+redacted column:
+
+```python
+s = Scrubber(strategy=Hash(key=key))  # key: bytes, at least 16 of them
+s.clean("DNI 12345678Z")  # -> "DNI {{ES_DNI_3fa9c0d1e2b4}}" (digest depends on the key)
+```
+
+The digest is the first `length` hex characters of HMAC-SHA256 over the detector's
+`normalize()` of the value, rendered through `token_format`. Spaced and compact forms
+of one value share a digest, and so do values that differ only in case. The detector
+name is not part of the input, so the digest stays the same when a value gets another
+label (through `prefer`, a context keyword or a new detector); only the prefix changes.
+As a result, two tokens with different labels and the same digest hold the same
+normalised value. Pseudonyms are stable for the same key, value and piigex version: a
+change to a detector's `normalize()` changes its digests.
+
+`key` must be `bytes` (a `str` or `bytearray` raises `TypeError`) of at least 16 bytes,
+and `length` must be 12 to 64. `repr(Hash(...))` leaves the key out, no error message
+contains it, and it is never written to a map. `stable_tokens` is ignored, since the
+digest is stable already.
+
+This is pseudonymisation, not anonymisation. Many identifiers have small value spaces
+(an 8-digit DNI has 10^8 values), so anyone who has the key can find a value by trying
+every candidate. Keep the key secret.
+
+**Callable**: any other callable gets the `Match` and returns the text to insert, as
+is. A return value that is not a `str` raises `TypeError`, and an exception from the
+callable propagates. A `value_group` detector can report fragments of one value; each
+fragment is its own `Match`.
+
+`TranscriptRedactor` has no strategy: its person, account and host tokens and its audit
+need the token shapes.
+
 ## `Match`
 
 ```python
@@ -195,16 +270,31 @@ The per-call `token_map=` on `clean()` overrides the scrubber's persistent
 token map for that call only. Use it when you want a stable-token document
 boundary without rebuilding the scrubber.
 
+Which `TokenMap` a call records into:
+
+- Token strategy with `stable_tokens=True`: the `token_map` argument, else the
+  scrubber's own `token_map`, else a new one for this call.
+- Hash strategy: the `token_map` argument or the scrubber's own one, when there is
+  one. Otherwise nothing is recorded.
+- Token strategy with `stable_tokens=False`: a `token_map` argument raises
+  `ValueError("token_map needs stable_tokens=True")`, and so does
+  `Scrubber(token_map=tm)`. Without the counter there is nothing to record.
+- Mask and callable strategies: a `token_map` argument, or `Scrubber(token_map=...)`,
+  raises `ValueError`.
+
 ## `Scrubber.scan_json` / `Scrubber.clean_json`
 
 ```python
 Scrubber.scan_json(obj: Any) -> list[Match]
-Scrubber.clean_json(obj: Any) -> Any
+Scrubber.clean_json(obj: Any, *, token_map: TokenMap | None = None) -> Any
 ```
 
 Both walk nested dicts, lists, and tuples. They only touch string values.
 Keys, numbers, booleans, `None`, and the surrounding structure are preserved.
-Unknown types pass through unchanged.
+Unknown types pass through unchanged. `clean_json` applies the strategy to string
+values and keyed secrets, and uses one `TokenMap` for the whole object, so with
+`stable_tokens=True` two different DNIs in two fields become `{{ES_DNI_1}}` and
+`{{ES_DNI_2}}`. Its `token_map=` argument follows the same rules as on `clean()`.
 
 `scan_json` populates `Match.path` with a dotted path showing where the PII
 was found:
@@ -270,8 +360,30 @@ tm = TokenMap()
 tm.get("intl_iban", "es9121000418450200051332")  # -> 1 (first time)
 tm.get("intl_iban", "es9121000418450200051332")  # -> 1 (same input)
 tm.get("intl_iban", "de89370400440532013000")    # -> 2 (new input)
-tm.reset()  # counters and seen-set cleared
+tm.reset()  # counters, seen-set and recorded values cleared
 ```
+
+Each time `clean()` or `clean_json()` hands out a token through a map, the map records
+the token string, the detector and the first raw value seen. `to_map()` returns them in
+the format `restore` reads, the same one the transcript redactor writes:
+
+```python
+tm = TokenMap()
+s = Scrubber(stable_tokens=True)
+out = s.clean("DNI 12345678Z", token_map=tm)
+tm.to_map()
+# {"piigex_map": 1, "warning": "Contains the original values. Keep it local.",
+#  "tokens": {"{{ES_DNI_1}}": {"kind": "es_dni", "value": "12345678Z"}}}
+restore(out, tm.to_map())  # -> "DNI 12345678Z"
+```
+
+The map holds the original values, so keep it local. A spaced and a compact form of one
+value share a token, and the map keeps the first form, which `restore` puts back for
+both. If one token string would stand for two different values, the map raises
+`ValueError` naming the detector, never the value. With a hash that means a digest
+collision, which `length >= 12` makes unlikely. With the counter it happens only when
+two custom detectors share a `token` name; give each custom detector its own. A
+`TokenMap` must not be shared between threads.
 
 ## `TranscriptRedactor` and `restore`
 
@@ -298,6 +410,18 @@ text.restored, text.unknown  # how many tokens were replaced and left alone
 `restore` returns a `str` subclass with two counters. The API never raises on audit
 failures; check `result.report["audit"]["failures"]`. See [transcript.md](transcript.md)
 for what is redacted, the map format and the audit.
+
+`restore` also takes maps from `TokenMap.to_map()` and `piigex scrub --map`. It looks up
+every `{{...}}` string of letters, digits and underscores in the map, so hash digests
+work, and it matches keys of a custom `token_format` such as `[ES_DNI_1]` literally,
+longest first. `.unknown` counts strings shaped like counter tokens (`{{ES_DNI_7}}`)
+that are not in the map. `restore(clean(text), tm.to_map())` gives back `text` when each
+value occurs in one raw form and the input has no token-shaped strings of its own. Plain
+`clean`, unlike the transcript redactor, does not reserve numbers that are already in
+the text, so a literal `{{ES_DNI_1}}` in the input is restored to the value too.
+
+`restore` works on text. In JSON output, a value with `"`, `\` or a control character is
+inserted raw and can break the JSON, and an integer secret comes back as a string.
 
 ## Registry helpers
 
