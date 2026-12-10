@@ -26,7 +26,7 @@ echo "DNI 12345678Z and IBAN GB29NWBK60161331926819" | piigex scrub
 | `--detectors NAME[,NAME...]` | run only the named detectors (overrides defaults) |
 | `--exclude NAME[,NAME...]` | drop named detectors from the active set |
 | `--regions CODE[,CODE...]` | restrict the default set to these ISO-2 region codes (e.g. `es,intl`); codes are case-insensitive |
-| `--prefer CODE_OR_NAME[,...]` | break equal-length label ties in favour of these regions or detectors (e.g. `us,gb`) |
+| `--prefer CODE_OR_NAME[,...]` | break equal-length label ties in favour of these regions or detectors (e.g. `us,gb`); case-insensitive |
 | `--min-feasibility {high,medium,low}` | drop default detectors weaker than this tier (default: `medium`) |
 | `--no-validate` | skip checksum validation; redact every shape-level match |
 | `--stable-tokens` | replace repeated values with `{{TOKEN_1}}`, `{{TOKEN_2}}`, ... (per stdin) |
@@ -108,6 +108,11 @@ echo "Email: alice@example.com" | piigex scan
 `--exclude`, `--regions`, `--prefer`, `--min-feasibility`, `--no-validate`, `--json`. The
 output is a JSON array of matches.
 
+Standard input is read as UTF-8, as `scrub` reads it, and a UTF-8 byte order mark is
+dropped. `start` and `end` count code points in the decoded text after the mark. Line
+endings are kept, so each `\r` of a CRLF line ending counts as one. With `--json`,
+input that is not UTF-8 exits with status 2 and `piigex: JSON input must be UTF-8`.
+
 With `--json`, the input is parsed as JSON, the structure is walked, and the
 `path` field on each match indicates where the value was found:
 
@@ -142,8 +147,9 @@ The other options, refusal rules and exit codes are in [transcript.md](transcrip
 
 - `0`: success.
 - `1`: `piigex transcript` strict audit failure.
-- `2`: an argparse argument error, a refused path, a failed write, or invalid JSON
-  input to `scrub --json` or `scan --json` (`piigex: invalid JSON input ...`).
+- `2`: an argparse argument error, a refused path, a failed write, `scrub --json` or
+  `scan --json` input that is not UTF-8 (`piigex: JSON input must be UTF-8`), or
+  invalid JSON input to either (`piigex: invalid JSON input ...`).
 
 Validation failures inside a payload do not affect the exit code. They just produce
 matches with `valid: false`.
