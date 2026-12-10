@@ -6,8 +6,10 @@ import socket
 import subprocess
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import Literal
 
+from piigex.transcript import _packs
 from piigex.transcript import lexicon as lx
 from piigex.transcript.segments import Segment
 
@@ -39,6 +41,7 @@ class NameCandidate:
     order: Order
     rule: str
     cap_common: bool = False
+    packs: frozenset[str] = frozenset()
 
     @property
     def name(self) -> str:
@@ -130,6 +133,129 @@ def read_self_identity() -> SelfIdentity:
     except OSError:
         notes.append("self: host name could not be read")
     return SelfIdentity(git_name, account, host, tuple(notes))
+
+
+# --- cue packs -------------------------------------------------------------------------------
+# Pack word sets apply only to candidates from a pack cue (see _Scope) and to persons found
+# only through pack cues (registry.Person.common_like). The global lexicon never sees them.
+
+
+def _keys(words: Iterable[str]) -> frozenset[str]:
+    return frozenset(lx.key(w) for w in words)
+
+
+@dataclass(frozen=True, eq=False)
+class PackWords:
+    code: str
+    hard: frozenset[str]
+    dates: frozenset[str]
+    calendar: frozenset[str]
+    common: frozenset[str]
+    ambiguous: frozenset[str]
+    starters: frozenset[str]
+
+
+def _cue_words(pack: _packs.Pack) -> list[str]:
+    phrases = pack.strong + pack.weak + pack.salutations + pack.signoffs + pack.honorifics
+    return [w.rstrip(".") for p in phrases for w in p.split()]
+
+
+def pack_words(pack: _packs.Pack) -> PackWords:
+    dates = _keys(pack.weekdays + pack.months)
+    calendar = dates | _keys(pack.nationalities)
+    return PackWords(
+        pack.code,
+        calendar | _keys(pack.hard),
+        dates,
+        calendar,
+        _keys(pack.common) | _keys(_cue_words(pack)),
+        _keys(pack.ambiguous),
+        _keys(pack.starters),
+    )
+
+
+_PACKS: tuple[PackWords, ...] = tuple(pack_words(p) for p in _packs.PACKS)
+
+
+def _cue_key(phrase: str) -> str:
+    return lx.key(" ".join(phrase.split()))
+
+
+def _cue_table() -> dict[tuple[str, str], frozenset[str]]:
+    table: dict[tuple[str, str], set[str]] = {}
+    for p in _packs.PACKS:
+        for kind in ("strong", "weak", "salutations", "signoffs", "honorifics"):
+            for phrase in getattr(p, kind):
+                table.setdefault((kind, _cue_key(phrase)), set()).add(p.code)
+    return {k: frozenset(v) for k, v in table.items()}
+
+
+_PACK_CUES = _cue_table()
+_ANCHORED = _keys(a for p in _packs.PACKS for a in p.anchored)
+_MULTI = _keys(m for p in _packs.PACKS for m in p.multi)
+
+
+@dataclass(frozen=True, eq=False)
+class _Scope:
+    codes: frozenset[str]
+    hard: frozenset[str]
+    dates: frozenset[str]
+    calendar: frozenset[str]
+    common: frozenset[str]
+    starters: frozenset[str]
+    suffixes: bool
+
+    def is_hard(self, word: str) -> bool:
+        return lx.key(word) in self.hard
+
+    def is_common(self, word: str) -> bool:
+        return lx.key(word) in self.common
+
+
+def _union(sets: Iterable[frozenset[str]]) -> frozenset[str]:
+    out: set[str] = set()
+    for s in sets:
+        out |= s
+    return frozenset(out)
+
+
+@lru_cache(maxsize=512)
+def _scope_for(packs: tuple[PackWords, ...], codes: frozenset[str], cue: str) -> _Scope | None:
+    own = [p for p in packs if p.code in codes]
+    if not own:
+        return None
+    # A cue that is also an ordinary word of another pack's language (DA "tak" is PL "yes")
+    # adds that pack's hard and common words to the checks.
+    extra = [p for p in packs if p.code not in codes and (cue in p.common or cue in p.hard)]
+    both = own + extra
+    ambiguous = _union(p.ambiguous for p in both)
+    return _Scope(
+        frozenset(p.code for p in own),
+        _union(p.hard for p in both),
+        _union(p.dates for p in both),
+        _union(p.calendar for p in both),
+        _union(p.common for p in both) - ambiguous,
+        _union(p.starters for p in own),
+        any(p.code == "tr" for p in own),
+    )
+
+
+def _scope(kind: str, phrase: str) -> _Scope | None:
+    packs = _PACKS
+    if not packs:
+        return None
+    cue = _cue_key(phrase)
+    codes = _PACK_CUES.get((kind, cue))
+    return None if codes is None else _scope_for(packs, codes, cue)
+
+
+def pack_keys(codes: frozenset[str]) -> frozenset[str]:
+    return _pack_keys(_PACKS, codes)
+
+
+@lru_cache(maxsize=256)
+def _pack_keys(packs: tuple[PackWords, ...], codes: frozenset[str]) -> frozenset[str]:
+    return _union(p.hard | p.common | p.ambiguous for p in packs if p.code in codes)
 
 
 # --- name shape -----------------------------------------------------------------------------
@@ -235,7 +361,12 @@ def _weak_single(word: str) -> bool:
 
 
 def _name_follows(
-    toks: Sequence[tuple[str, int, int]], i: int, *, strict: bool, uncommon: bool = False
+    toks: Sequence[tuple[str, int, int]],
+    i: int,
+    *,
+    strict: bool,
+    uncommon: bool = False,
+    scope: _Scope | None = None,
 ) -> bool:
     if lx.key(toks[i][0]) in _CLAUSE_WORDS or i + 1 >= len(toks):
         return False
@@ -246,10 +377,38 @@ def _name_follows(
         and not _label_stop(nxt)
         and not lx.is_function_word(nxt)
         and not (uncommon and (lx.is_hard_stop(nxt) or _plain_common(nxt)))
+        and not (
+            scope is not None
+            and (
+                lx.key(nxt) in scope.starters
+                or (uncommon and (scope.is_hard(nxt) or scope.is_common(nxt)))
+            )
+        )
     )
 
 
 def _cuts_intro(
+    toks: Sequence[tuple[str, int, int]],
+    i: int,
+    words: Sequence[str],
+    *,
+    strict: bool,
+    scope: _Scope | None = None,
+) -> bool:
+    if _cuts_global(toks, i, words, strict=strict):
+        return True
+    if scope is None:
+        return False
+    word = toks[i][0]
+    if lx.key(word) in scope.starters:
+        return True
+    if not scope.is_hard(word) or _name_follows(toks, i, strict=strict, uncommon=True, scope=scope):
+        return False
+    last = i + 1 >= len(toks) or not is_name_word(toks[i + 1][0], strict=strict)
+    return strict or len(words) != 1 or not last
+
+
+def _cuts_global(
     toks: Sequence[tuple[str, int, int]], i: int, words: Sequence[str], *, strict: bool
 ) -> bool:
     word = toks[i][0]
@@ -277,6 +436,7 @@ def parse_name(
     stop_starters: bool = False,
     max_words: int | None = None,
     particles: frozenset[str] = lx.PARTICLES,
+    scope: _Scope | None = None,
 ) -> ParsedName | None:
     used: list[str] = []
     words: list[str] = []
@@ -294,7 +454,7 @@ def parse_name(
         if is_name_word(word, strict=strict):
             if stop_function and not words and (folded in _INTRO_STOP or lx.is_function_word(word)):
                 break
-            if stop_starters and words and _cuts_intro(toks, i, words, strict=strict):
+            if stop_starters and words and _cuts_intro(toks, i, words, strict=strict, scope=scope):
                 break
             used.extend(pending)
             pending = []
@@ -310,21 +470,34 @@ def parse_name(
     return ParsedName(tuple(used), tuple(words), end, tuple(cuts), tuple(ends))
 
 
-def _uncommon_name(word: str) -> bool:
-    return not (
+def _uncommon_name(word: str, scope: _Scope | None = None) -> bool:
+    if (
         lx.is_common_like(word)
         or lx.is_stop(word)
         or lx.is_hard_stop(word)
         or lx.key(word) in _SENTENCE_STARTERS
-    )
+    ):
+        return False
+    if scope is None:
+        return True
+    k = lx.key(word)
+    return not (k in scope.hard or k in scope.common or k in scope.starters)
 
 
-def _calendar_first(words: Sequence[str]) -> bool:
-    return len(words) >= 2 and lx.is_calendar(words[0]) and _uncommon_name(words[1])
+def _calendar_first(words: Sequence[str], scope: _Scope | None = None) -> bool:
+    if len(words) < 2:
+        return False
+    if scope is None:
+        return lx.is_calendar(words[0]) and _uncommon_name(words[1])
+    calendar = lx.is_calendar(words[0]) or lx.key(words[0]) in scope.calendar
+    return calendar and _uncommon_name(words[1], scope)
 
 
-def _calendar_middle(words: Sequence[str], i: int) -> bool:
-    return 0 < i < len(words) - 1 and lx.is_date_word(words[i]) and _uncommon_name(words[i + 1])
+def _calendar_middle(words: Sequence[str], i: int, scope: _Scope | None = None) -> bool:
+    if scope is None:
+        return 0 < i < len(words) - 1 and lx.is_date_word(words[i]) and _uncommon_name(words[i + 1])
+    date = lx.is_date_word(words[i]) or lx.key(words[i]) in scope.dates
+    return 0 < i < len(words) - 1 and date and _uncommon_name(words[i + 1], scope)
 
 
 def acceptable(
@@ -335,6 +508,7 @@ def acceptable(
     max_words: int = 4,
     hard_first: bool = False,
     hard_middle: bool = False,
+    scope: _Scope | None = None,
 ) -> bool:
     if not 1 <= len(words) <= max_words:
         return False
@@ -347,7 +521,26 @@ def acceptable(
         if lx.is_hard_stop(words[i]) and not (hard_middle and _calendar_middle(words, i)):
             return False
     common = lx.is_common_like if plurals else lx.is_common
-    return not (lexicon and any(common(w) for w in words))
+    if lexicon and any(common(w) for w in words):
+        return False
+    return scope is None or _pack_acceptable(
+        words, scope, lexicon=lexicon, hard_first=hard_first, hard_middle=hard_middle
+    )
+
+
+# The pack checks run after the global ones and can only reject more. A strong cue (lexicon
+# False) is checked against the pack's hard words in the first position only, like the global
+# hard stops; other cues are also checked against the pack's common words.
+def _pack_acceptable(
+    words: Sequence[str], scope: _Scope, *, lexicon: bool, hard_first: bool, hard_middle: bool
+) -> bool:
+    skip_first = hard_first and _calendar_first(words, scope)
+    if not skip_first and scope.is_hard(words[0]):
+        return False
+    for i in range(1, len(words) if lexicon else 0):
+        if scope.is_hard(words[i]) and not (hard_middle and _calendar_middle(words, i, scope)):
+            return False
+    return not (lexicon and any(scope.is_common(w) for w in words))
 
 
 def full_name(text: str, *, strict: bool) -> ParsedName | None:
@@ -477,6 +670,57 @@ CLOSINGS = frozenset(
         "groeten",
     )
 )
+
+
+def _pack_phrases(kind: str, *, lower: bool = False) -> list[str]:
+    phrases = {phrase for p in _packs.PACKS for phrase in getattr(p, kind)}
+    return sorted({p.lower() for p in phrases} if lower else phrases)
+
+
+_Trie = dict[str, "_Trie"]
+
+
+# The phrases as a character trie ("j(?:ag[ \t]heter|eg[ \t]he(?:dder|ter))"), so each
+# position is tested against one branch per letter instead of every phrase in turn. Like
+# _cues, a space matches a space or a tab, and a longer phrase is tried before its prefix.
+def _trie_cues(phrases: Iterable[str]) -> str:
+    trie: _Trie = {}
+    for phrase in phrases:
+        node = trie
+        for ch in phrase:
+            node = node.setdefault(ch, {})
+        node[""] = {}
+    return _trie_re(trie)
+
+
+def _trie_re(node: _Trie) -> str:
+    alts = [
+        ("[ \\t]" if ch == " " else re.escape(ch)) + _trie_re(node[ch]) for ch in sorted(node) if ch
+    ]
+    end = "" in node
+    if not alts or (len(alts) == 1 and not end):
+        return "".join(alts)
+    return "(?:" + "|".join(alts) + ("|" if end else "") + ")"
+
+
+# Pack cues get their own patterns, so the existing cue patterns above keep their exact
+# sources and candidates. The "c" group holds the matched phrase, which maps to its packs.
+# The intro patterns run over the lowered text (_lowered) and the left word bound is checked
+# in _bounded: a pattern that starts with plain literals lets the regex engine skip ahead to
+# the next possible first letter, which keeps the extra scans cheap on long transcripts.
+PACK_STRONG = re.compile(
+    r"(?P<c>" + _trie_cues(_pack_phrases("strong", lower=True)) + r")[ \t]{1,3}"
+)
+PACK_WEAK = re.compile(r"(?P<c>" + _trie_cues(_pack_phrases("weak", lower=True)) + r")[ \t]{1,3}")
+PACK_HONORIFIC = re.compile(r"(?P<c>" + _trie_cues(_pack_phrases("honorifics")) + r")[ \t]{1,3}")
+PACK_SALUTATION = re.compile(
+    r"^[ \t]{0,8}(?i:(?P<c>"
+    + _trie_cues(_pack_phrases("salutations"))
+    + r"))(?:[ \t]{0,3},)?[ \t]{1,3}",
+    re.MULTILINE,
+)
+_TR_SUFFIX = re.compile(r"(?<=[^\W\d_])['’][^\W\d_]{1,9}\Z")
+
 
 LABEL_TIMESTAMP = re.compile(r"\[[0-9][0-9:.APMapm ]{0,20}\][ \t]{0,3}")
 LABEL_BOLD = re.compile(r"\*\*([^*:\n]{1,60}):\*\*")
@@ -652,6 +896,11 @@ PATTERNS: tuple[re.Pattern[str], ...] = (
     WINDOWS_HOST,
     SUFFIX_HOST,
     MAC_HOST_PERSON,
+    PACK_STRONG,
+    PACK_WEAK,
+    PACK_HONORIFIC,
+    PACK_SALUTATION,
+    _TR_SUFFIX,
 )
 
 
@@ -802,6 +1051,7 @@ def _add_name(
     max_words: int = 4,
     hard_first: bool = False,
     hard_middle: bool = False,
+    scope: _Scope | None = None,
 ) -> bool:
     if parsed is None or not min_words <= len(parsed.words) <= max_words:
         return False
@@ -819,24 +1069,26 @@ def _add_name(
         max_words=max_words,
         hard_first=hard_first,
         hard_middle=hard_middle,
+        scope=scope,
     ):
         return False
-    out.append(NameCandidate(parsed.tokens, parsed.words, strength, order, rule))
+    packs = frozenset() if scope is None else scope.codes
+    out.append(NameCandidate(parsed.tokens, parsed.words, strength, order, rule, packs=packs))
     return True
 
 
 # A 2-3 word weak-rule name whose later words are common only because they are known surnames.
-def _common_tail(words: Sequence[str], max_words: int) -> bool:
+def _common_tail(words: Sequence[str], max_words: int, scope: _Scope | None = None) -> bool:
     if not 2 <= len(words) <= max_words or lx.is_stop(" ".join(words)):
         return False
-    if not _uncommon_name(words[0]) or lx.is_function_word(words[0]):
+    if not _uncommon_name(words[0], scope) or lx.is_function_word(words[0]):
         return False
     rest = words[1:]
     if not any(lx.is_known_surname(w) for w in rest):
         return False
     return all(
         lx.is_known_surname(w)
-        or (_uncommon_name(w) and not lx.is_label_stop(w) and not lx.is_mailbox_stop(w))
+        or (_uncommon_name(w, scope) and not lx.is_label_stop(w) and not lx.is_mailbox_stop(w))
         for w in rest
     )
 
@@ -848,13 +1100,19 @@ def _add_weak(
     rule: str,
     *,
     max_words: int,
+    scope: _Scope | None = None,
 ) -> None:
     if parsed is None or _add_name(
-        out, parsed, "weak", order, rule, lexicon=True, max_words=max_words
+        out, parsed, "weak", order, rule, lexicon=True, max_words=max_words, scope=scope
     ):
         return
-    if _common_tail(parsed.words, min(max_words, 3)):
-        out.append(NameCandidate(parsed.tokens, parsed.words, "weak", order, rule, cap_common=True))
+    if _common_tail(parsed.words, min(max_words, 3), scope):
+        packs = frozenset() if scope is None else scope.codes
+        out.append(
+            NameCandidate(
+                parsed.tokens, parsed.words, "weak", order, rule, cap_common=True, packs=packs
+            )
+        )
 
 
 def _add_longest(
@@ -869,6 +1127,7 @@ def _add_longest(
     max_words: int,
     hard_first: bool = False,
     hard_middle: bool = False,
+    scope: _Scope | None = None,
 ) -> None:
     if parsed is None:
         return
@@ -877,7 +1136,7 @@ def _add_longest(
             return
         if len(cand.words) == 1 and _weak_single(cand.words[0]):
             continue
-        if _particle_phrase(cand):
+        if _particle_phrase(cand, scope if lexicon else None):
             continue
         if _add_name(
             out,
@@ -890,18 +1149,143 @@ def _add_longest(
             max_words=max_words,
             hard_first=hard_first,
             hard_middle=hard_middle,
+            scope=scope,
         ):
             return
 
 
-def _particle_phrase(parsed: ParsedName | None) -> bool:
+def _particle_phrase(parsed: ParsedName | None, scope: _Scope | None = None) -> bool:
     if parsed is None or len(parsed.tokens) == len(parsed.words) or len(parsed.words) < 2:
         return False
-    return all(_plain_common(w) for w in parsed.words)
+    if scope is None:
+        return all(_plain_common(w) for w in parsed.words)
+    return all(_plain_common(w) or scope.is_common(w) for w in parsed.words)
 
 
 def _plain_common(word: str) -> bool:
     return lx.is_common_like(word) and lx.key(word) not in lx.AMBIGUOUS_NAMES
+
+
+def _cut_suffix(word: str) -> str:
+    m = _TR_SUFFIX.search(word)
+    if m is None or not m.group()[1:].islower():
+        return word
+    return word[: m.start()]
+
+
+# TR names take case suffixes after an apostrophe (Yılmaz'dır, Ayşe'nin); the suffix is cut
+# from each word before the checks and before registration.
+def _pack_parsed(parsed: ParsedName | None, scope: _Scope) -> ParsedName | None:
+    if parsed is None or not scope.suffixes:
+        return parsed
+    tokens = tuple(_cut_suffix(t) for t in parsed.tokens)
+    words = tuple(_cut_suffix(w) for w in parsed.words)
+    return ParsedName(tokens, words, parsed.end, parsed.cuts, parsed.ends)
+
+
+def _after_break(text: str, start: int) -> bool:
+    i = start
+    while i > 0 and start - i < 8 and text[i - 1] in " \t":
+        i -= 1
+    return i == 0 or text[i - 1] in "\r\n.!?,:"
+
+
+def _lowered(text: str) -> str:
+    # str.lower keeps every offset except for U+0130, which lowers to two characters.
+    low = text.replace("İ", "i").lower()
+    return low if len(low) == len(text) else "".join(c.lower()[:1] for c in text)
+
+
+# finditer with a (?<![^\W_]) left bound: a match inside a word is dropped and the search
+# resumes one character later, so a cue that starts inside the dropped match is still found.
+def _bounded(pattern: re.Pattern[str], text: str, hay: str) -> Iterator[re.Match[str]]:
+    pos = 0
+    while True:
+        m = pattern.search(hay, pos)
+        if m is None:
+            return
+        start = m.start()
+        if start == 0 or not text[start - 1].isalnum():
+            yield m
+            pos = m.end()
+        else:
+            pos = start + 1
+
+
+def _pack_cue_names(seg: Segment, out: list[NameCandidate]) -> None:
+    if not _PACKS:
+        return
+    text = seg.text
+    low = _lowered(text)
+    for m in _bounded(PACK_STRONG, text, low):
+        cue = m.group("c")
+        scope = _scope("strong", cue)
+        if scope is None or (_cue_key(cue) in _ANCHORED and not _after_break(text, m.start())):
+            continue
+        parsed = parse_name(
+            read_tokens(text, m.end(), limit=16),
+            strict=False,
+            stop_function=True,
+            stop_starters=True,
+            max_words=6,
+            particles=_INTRO_PARTICLES,
+            scope=scope,
+        )
+        _add_longest(
+            out,
+            _pack_parsed(parsed, scope),
+            "strong",
+            _order(seg, m.end()),
+            "intro",
+            lexicon=False,
+            min_words=1,
+            max_words=6,
+            hard_first=True,
+            scope=scope,
+        )
+    for m in _bounded(PACK_WEAK, text, low):
+        scope = _scope("weak", m.group("c"))
+        if scope is None:
+            continue
+        parsed = parse_name(
+            read_tokens(text, m.end()), strict=True, stop_starters=True, scope=scope
+        )
+        _add_longest(
+            out,
+            _pack_parsed(parsed, scope),
+            "weak",
+            _order(seg, m.end()),
+            "weak_intro",
+            lexicon=True,
+            min_words=2,
+            max_words=4,
+            hard_middle=True,
+            scope=scope,
+        )
+    for m in _bounded(PACK_HONORIFIC, text, text):
+        cue = m.group("c")
+        scope = _scope("honorifics", cue)
+        if scope is None:
+            continue
+        parsed = _pack_parsed(parse_name(read_tokens(text, m.end()), strict=True), scope)
+        # "Pan" and "Pani" are also English words ("the Pan Pacific", "Pan Macmillan").
+        if parsed is None or (_cue_key(cue) in _MULTI and len(parsed.words) < 2):
+            continue
+        _add_weak(out, parsed, _order(seg, m.end()), "honorific", max_words=3, scope=scope)
+    for m in PACK_SALUTATION.finditer(text):
+        scope = _scope("salutations", m.group("c"))
+        if scope is None:
+            continue
+        parsed = parse_name(read_tokens(text, m.end()), strict=True)
+        if parsed is None:
+            continue
+        q = parsed.end
+        while q < len(text) and text[q] in " \t":
+            q += 1
+        if q < len(text) and text[q] not in ",!.\r\n":
+            continue
+        parsed = _pack_parsed(parsed, scope)
+        _add_weak(out, parsed, _order(seg, m.end()), "salutation", max_words=3, scope=scope)
 
 
 def _cue_names(seg: Segment, out: list[NameCandidate]) -> None:
@@ -954,6 +1338,7 @@ def _cue_names(seg: Segment, out: list[NameCandidate]) -> None:
         if q < len(text) and text[q] not in ",!.\r\n":
             continue
         _add_weak(out, parsed, _order(seg, m.end()), "salutation", max_words=3)
+    _pack_cue_names(seg, out)
 
 
 def _lines(text: str) -> Iterator[tuple[int, str]]:
@@ -975,11 +1360,16 @@ def _signatures(seg: Segment, out: list[NameCandidate]) -> None:
         stripped = line.strip()
         if len(stripped) > 32 or following[i] < 0:
             continue
+        scope: _Scope | None = None
         if stripped != "--" and lx.key(stripped.rstrip(",.!:").strip()) not in CLOSINGS:
-            continue
+            scope = _scope("signoffs", stripped.rstrip(",.!:"))
+            if scope is None:
+                continue
         off2, name_line = lines[following[i]]
         parsed = full_name(name_line, strict=True)
-        _add_weak(out, parsed, _order(seg, off2), "signature", max_words=4)
+        if scope is not None:
+            parsed = _pack_parsed(parsed, scope)
+        _add_weak(out, parsed, _order(seg, off2), "signature", max_words=4, scope=scope)
 
 
 def _label_of(line: str) -> str | None:
