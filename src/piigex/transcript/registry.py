@@ -41,7 +41,7 @@ _LEFT = (
 )
 _DOMAIN_SUFFIX = re.compile(r"(?P<base>[^.]{1,64})\.(?P<dom>[A-Z0-9][A-Z0-9-]{1,14})")
 _STRENGTH_RANK: dict[str, int] = {"seed": 0, "strong": 1, "weak": 1, "confirm": 2}
-Twin = tuple[tuple[str, ...], tuple[str, ...], bool]
+Twin = tuple[tuple[str, ...], tuple[str, ...], bool, bool]
 _SUFFIX = re.compile(r"['’][^\W\d_]{1,9}(?![^\W_])")
 
 
@@ -110,8 +110,10 @@ class Person:
     merged: tuple[tuple[str, bool, bool], ...] = ()
     # Words a TR pack cue saw with a case suffix that was cut ("Yılmaz'dır").
     uncut: tuple[str, ...] = ()
-    # Names an existing cue gave before a suffix was cut: (tokens, words, cap_common). Each
-    # keeps every variant it had, so the cut never redacts less.
+    # Names an existing cue gave before a suffix was cut: (tokens, words, cap_common, False).
+    # Each keeps every variant it had, so the cut never redacts less. A written twin (True)
+    # holds the name as an identity line wrote it (with initials or reordered) and the name
+    # words it gave.
     twins: tuple[Twin, ...] = ()
 
     @property
@@ -584,12 +586,32 @@ class Registry:
                 self._word_variants(word, True, variants, lambda _w: True)
             else:
                 self._word_variants(word, p.seed, variants, weak)
-        for toks, words, cap_common in dict.fromkeys(p.twins):
+        for toks, words, cap_common, written in dict.fromkeys(p.twins):
+            if written:
+                self._written_aliases(p, toks, words, cap_common, variants)
+                continue
             twin = Person(p.index, " ".join(toks), toks, words, p.seed, cap_common=cap_common)
             for v, insensitive in self._person_aliases(twin)[0].items():
                 _put(variants, (v,), insensitive)
         _apostrophes(variants)
         return variants, base
+
+    # The written form is one full-span alias (separators, case, folds, escapes); every
+    # single-word alias comes from the name words, never from an initial or a reordered token.
+    def _written_aliases(
+        self,
+        p: Person,
+        toks: tuple[str, ...],
+        words: tuple[str, ...],
+        cap_common: bool,
+        variants: dict[str, bool],
+    ) -> None:
+        insensitive = not all(p.common_like(w) for w in words)
+        for sep in (" ", "_", "-", ".", ""):
+            _put(variants, _expand(sep.join(toks), upper=True), insensitive)
+        twin = Person(p.index, " ".join(words), words, words, p.seed, cap_common=cap_common)
+        for v, ins in self._person_aliases(twin)[0].items():
+            _put(variants, (v,), ins)
 
     def _compile(self) -> None:
         person_variants: dict[str, bool] = {}
@@ -961,7 +983,9 @@ def _apostrophes(variants: dict[str, bool]) -> None:
 
 def _group_twins(group: Sequence[NameCandidate]) -> tuple[Twin, ...]:
     return tuple(
-        dict.fromkeys((c.raw_tokens, c.raw_words, c.cap_common) for c in group if c.raw_tokens)
+        dict.fromkeys(
+            (c.raw_tokens, c.raw_words, c.cap_common, c.written) for c in group if c.raw_tokens
+        )
     )
 
 
