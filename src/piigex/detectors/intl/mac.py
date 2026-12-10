@@ -27,7 +27,7 @@ class MacDetector(Detector):
         r"|"
         r"[0-9A-Fa-f]{4}\.[0-9A-Fa-f]{4}\.[0-9A-Fa-f]{4}"  # Cisco dot
         r")"
-        r"(?![0-9A-Fa-f:.\-])",
+        r"(?![0-9A-Fa-f:\-]|\.[0-9A-Fa-f])",
     )
 
     def validate(self, candidate: str) -> bool:

@@ -33,6 +33,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `api_key=api_key` is still redacted on purpose: a Markdown-quoted password looks the
   same.
 
+### Fixed
+
+- `intl_ipv4` and `intl_mac` now redact an address right before a full stop, as at
+  the end of a sentence (`ip 10.0.0.5.`). Version strings such as `1.2.3.4.5` still
+  do not match.
+
 ## [0.9.0] - 2026-12-10
 
 ### Added
