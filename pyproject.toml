@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "piigex"
-version = "0.3.0"
+version = "0.9.0"
 description = "Lightweight PII detection and redaction for structured identifiers using regex and checksum validation"
 readme = { file = "README.md", content-type = "text/markdown" }
 license = { file = "LICENSE" }
@@ -47,6 +47,26 @@ dev = [
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/piigex"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "/src",
+    "/tests",
+    "/scripts",
+    "/docs/api.md",
+    "/docs/benchmarks.md",
+    "/docs/cli.md",
+    "/docs/collisions.md",
+    "/docs/coverage.md",
+    "/docs/extending.md",
+    "/docs/index.md",
+    "/docs/transcript.md",
+    "/README.md",
+    "/CHANGELOG.md",
+    "/LICENSE",
+    "/SECURITY.md",
+]
+exclude = ["__pycache__", "*.pyc"]
 
 [tool.ruff]
 line-length = 100
