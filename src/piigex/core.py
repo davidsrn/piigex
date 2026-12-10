@@ -406,7 +406,7 @@ class Scrubber:
         for m in self._scan_text(view.text, self._retreat):
             s, e = span(m.start, m.end)
             folded.append(Match(m.name, m.token, s, e, text[s:e], m.valid))
-        return self._merge_floor(text, folded, self._scan_text(text, False))
+        return self._merge_floor(text, folded, self._scan_text(text, self._retreat))
 
     def _merge_floor(
         self, text: str, folded: list[Match], floor: list[Match]

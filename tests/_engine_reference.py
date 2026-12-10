@@ -129,7 +129,7 @@ class ReferenceEngine:
             start = index[m.start]
             end = index[m.end - 1] + 1 if m.end > m.start else start
             mapped.append(Match(m.name, m.token, start, end, text[start:end], m.valid))
-        floor = self._scan_main(text, retreat=False)
+        floor = self._scan_main(text, retreat=True)
         strong_mapped = [m for m in mapped if self._strong(m)]
         covered: set[int] = set()
         for m in strong_mapped:

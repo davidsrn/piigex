@@ -94,6 +94,10 @@ CLEAN_CASES: list[tuple[str, str]] = [
     ),
     ("東" * 70 + "info@example.com", "東" * 70 + "{{EMAIL}}"),
     ("max@firma.deüber", "{{EMAIL}}über"),
+    ("x\u200bES91 2100 0418 4502 0005 1332\n2024 total", "x\u200b{{IBAN}}\n2024 total"),
+    ("\uff58ES91 2100 0418 4502 0005 1332\n2024 total", "\uff58{{IBAN}}\n2024 total"),
+    ("\u00e9" * 70 + "info@example.com", "\u00e9" * 10 + "{{EMAIL}}"),
+    ("Gr\u00fc\u00dfeinfo@x.com", "{{EMAIL}}"),
     ("mail иван@example.com ok", "mail иван@example.com ok"),
 ]
 
@@ -101,6 +105,30 @@ CLEAN_CASES: list[tuple[str, str]] = [
 @pytest.mark.parametrize(("text", "expected"), CLEAN_CASES)
 def test_clean_rubric(text: str, expected: str) -> None:
     assert clean(text) == expected
+
+
+FLOOR_PREFIXES = [
+    "x\u200b",
+    "x\u00ad",
+    "x\ufeff",
+    "x\u200f",
+    "1\u2060",
+    "\uff58",
+    "\uff29",
+    "\uff11",
+    "\u0661",
+]
+
+
+@pytest.mark.parametrize("prefix", FLOOR_PREFIXES)
+def test_floor_scan_retreats(prefix: str) -> None:
+    # The folded view glues the prefix to the IBAN, so only the floor scan of
+    # the original finds it, and it must cut the line-break group as well.
+    text = prefix + "ES91 2100 0418 4502 0005 1332\n2024 total"
+    out = Scrubber(strategy=Mask()).clean(text)
+    assert out.startswith(prefix) and out.endswith("\n2024 total")
+    masked = out[len(prefix) : -len("\n2024 total")]
+    assert masked == Mask()._apply("ES91 2100 0418 4502 0005 1332")
 
 
 def test_folding_is_invisible_in_unmatched_text() -> None:
