@@ -15,6 +15,11 @@ from piigex.tokens import TokenMap
 from piigex.types import Match
 
 _SAFE_FLAGS = re.ASCII
+# Context keywords count only within this many characters before a match, on
+# the same line, and may be at most _MAX_KEYWORD characters long.
+_WINDOW = 48
+_MAX_KEYWORD = 40
+_NO_HIT = 1 << 30
 
 
 def _format_key(k: object) -> str:
@@ -33,6 +38,52 @@ def _checked(check: Callable[[str], bool], value: str) -> bool:
         return check(value)
     except Exception:
         return True
+
+
+def _checked_keywords(det: Detector) -> tuple[str, ...]:
+    keywords = det.context
+    if not isinstance(keywords, (tuple, list)):
+        raise ValueError(f"Detector {det.name!r} context must be a tuple of keywords")
+    for kw in keywords:
+        if (
+            not isinstance(kw, str)
+            or not kw
+            or kw != kw.strip()
+            or kw != kw.lower()
+            or len(kw) > _MAX_KEYWORD
+        ):
+            raise ValueError(
+                f"Detector {det.name!r} context keyword {kw!r} must be a non-empty "
+                f"lowercase string of at most {_MAX_KEYWORD} characters with no "
+                "leading or trailing spaces"
+            )
+    return tuple(keywords)
+
+
+@lru_cache(maxsize=256)
+def _keyword_pattern(keywords: tuple[str, ...]) -> re.Pattern[str]:
+    # Longest keyword first, so "nhs number" wins over "nhs" at the same place.
+    # A space matches any run of spaces, "-", "_" or ".". No letter or digit
+    # may come before a keyword and no letter after it; a digit may follow.
+    alternatives = sorted(set(keywords), key=lambda k: (-len(k), k))
+    body = "|".join(r"[ \-_.]+".join(map(re.escape, k.split())) for k in alternatives)
+    return re.compile(rf"(?<![^\W_])(?:{body})(?![^\W\d_])", re.IGNORECASE)
+
+
+def _nearest(pat: re.Pattern[str], text: str, lo: int, stop: int, start: int) -> int | None:
+    # Distance from the end of the last keyword hit that ends by start, or None.
+    # Searching the whole text between lo and stop lets the bounds see the
+    # real neighbouring characters.
+    dist = None
+    pos = lo
+    while True:
+        m = pat.search(text, pos, stop)
+        if m is None:
+            return dist
+        e = m.end()
+        if e <= start:
+            dist = start - e
+        pos = e
 
 
 def _merge_invalid(valid: list[Match], invalid: list[Match]) -> list[Match]:
@@ -136,6 +187,25 @@ class Scrubber:
         self._dispatch: tuple[_Bucket, ...] = tuple(table)
         self._everyone: _Bucket = _bucket(tuple(self._main))
 
+        # Context keywords pick the label among candidates tied on the span.
+        # They are read from the detectors' current ClassVars here, never from
+        # the cached buckets, so a changed context shows in the next Scrubber.
+        self._index: dict[str, int] = {d.name: i for i, d in enumerate(self._main)}
+        self._context: dict[str, re.Pattern[str]] = {}
+        every_keyword: set[str] = set()
+        for d in self._main:
+            keywords = _checked_keywords(d)
+            if keywords:
+                self._context[d.name] = _keyword_pattern(keywords)
+                every_keyword.update(keywords)
+        self._any_keyword: re.Pattern[str] | None = (
+            _keyword_pattern(tuple(sorted(every_keyword))) if every_keyword else None
+        )
+        self._ctx_dispatch: tuple[bool, ...] = tuple(
+            any(d.name in self._context for d in b.dets) for b in table
+        )
+        self._ctx_everyone: bool = bool(self._context)
+
     def scan(self, text: str) -> list[Match]:
         results = self._scan_main(text)
         if self._grouped:
@@ -235,11 +305,14 @@ class Scrubber:
         # Equivalent to: at each position where some detector pattern matches,
         # earliest first, match every detector there, keep the valid candidates
         # when validate=True and any is valid, then take the longest, then the
+        # one whose context keyword sits nearest before the position, then the
         # best prefer rank, then the first in registry order. The lanes find
         # those positions; the dispatch table skips detectors that cannot start
         # at the character found and matches the rest in one regex call; the
         # candidates are validated in preference order only until the winner is
         # known, and each (detector, value) pair is validated once per scan.
+        # Keywords are searched only when two or more candidates tie on the
+        # winner's span, and then validate only the candidates they point to.
         results: list[Match] = []
         invalid: list[Match] = []
         if not self._main:
@@ -250,6 +323,7 @@ class Scrubber:
         nxt = [_next_trigger(lane, text, 0, none) for lane in lanes]
         lane_ids = range(len(lanes))
         dispatch = self._dispatch
+        ctx_dispatch = self._ctx_dispatch
         validate = self._validate
         rank = self._prefer_rank
         order = (lambda c: (-c[1], rank[c[0].name])) if rank else (lambda c: -c[1])
@@ -265,7 +339,13 @@ class Scrubber:
                     start = t
             if start == none:
                 break
-            bucket = dispatch[min(ord(text[start]), 128)] if start < text_len else self._everyone
+            if start < text_len:
+                slot = min(ord(text[start]), 128)
+                bucket = dispatch[slot]
+                has_ctx = ctx_dispatch[slot]
+            else:
+                bucket = self._everyone
+                has_ctx = self._ctx_everyone
             cands = bucket.candidates(text, start)
             if not cands:
                 # The lanes run with ASCII semantics and the detector patterns
@@ -273,21 +353,42 @@ class Scrubber:
                 # could with the single combined regex before.
                 pos = start + 1
                 continue
-            if len(cands) > 1:
+            tied = len(cands) > 1
+            if tied:
                 cands.sort(key=order)
-            for det, end in cands:
+            if validate:
+                w = 0
+                for det, end in cands:
+                    value = text[start:end]
+                    key = (det.name, value)
+                    ok = memo.get(key)
+                    if ok is None:
+                        ok = memo[key] = _checked(det.validate, value)
+                    if ok:
+                        valid = True
+                        break
+                    w += 1
+                else:
+                    w = 0
+                    det, end = cands[0]
+                    value = text[start:end]
+                    valid = False
+                if has_ctx and tied:
+                    pick = self._by_context(text, start, cands, w, memo, valid)
+                    if pick != w:
+                        det, end = cands[pick]
+                        value = text[start:end]
+            else:
+                pick = (
+                    self._by_context(text, start, cands, 0, memo, False) if has_ctx and tied else 0
+                )
+                det, end = cands[pick]
                 value = text[start:end]
                 key = (det.name, value)
                 ok = memo.get(key)
                 if ok is None:
                     ok = memo[key] = _checked(det.validate, value)
-                if ok or not validate:
-                    valid = ok
-                    break
-            else:
-                det, end = cands[0]
-                value = text[start:end]
-                valid = memo[(det.name, value)]
+                valid = ok
             match = Match(det.name, det.token, start, end, value, valid)
             if validate and not valid:
                 # An invalid candidate must not hide a valid one that starts
@@ -300,6 +401,79 @@ class Scrubber:
         if invalid:
             results = _merge_invalid(results, invalid)
         return results
+
+    def _by_context(
+        self,
+        text: str,
+        start: int,
+        cands: list[tuple[Detector, int]],
+        w: int,
+        memo: dict[tuple[str, str], bool],
+        check: bool,
+    ) -> int:
+        # cands is sorted by (longest end, prefer rank, registry order) and w is
+        # the current winner. Returns the index of the candidate tied with w on
+        # its span whose keyword sits nearest before start, or w. With check,
+        # w is valid and a candidate replaces it only when it is valid too;
+        # otherwise every tied candidate is already settled (all invalid, or
+        # validate=False) and no validator runs here.
+        end = cands[w][1]
+        a = w
+        while a > 0 and cands[a - 1][1] == end:
+            a -= 1
+        b = w + 1
+        n = len(cands)
+        while b < n and cands[b][1] == end:
+            b += 1
+        if b - a < 2:
+            return w
+        context = self._context
+        names = [cands[i][0].name for i in range(a, b)]
+        pats = [(a + j, context[nm]) for j, nm in enumerate(names) if nm in context]
+        if not pats:
+            return w
+        lo = start - _WINDOW if start > _WINDOW else 0
+        cut = max(text.rfind("\n", lo, start), text.rfind("\r", lo, start))
+        if cut >= lo:
+            lo = cut + 1
+        if lo >= start:
+            return w
+        stop = start + 1 if start < len(text) else start
+        any_keyword = self._any_keyword
+        if any_keyword is None or any_keyword.search(text, lo, stop) is None:
+            return w
+        rank = self._prefer_rank
+        index = self._index
+        hits: list[tuple[int, int, int, int]] = []
+        wdist = _NO_HIT
+        for i, pat in pats:
+            dist = _nearest(pat, text, lo, stop, start)
+            if dist is None:
+                continue
+            if i == w:
+                wdist = dist
+                continue
+            det = cands[i][0]
+            hits.append((dist, rank[det.name] if rank else 0, index[det.name], i))
+        if not hits:
+            return w
+        wdet = cands[w][0]
+        best = (wdist, rank[wdet.name] if rank else 0, index[wdet.name])
+        hits.sort()
+        for dist, r, idx, i in hits:
+            if (dist, r, idx) >= best:
+                break
+            if check:
+                det = cands[i][0]
+                value = text[start:end]
+                key = (det.name, value)
+                ok = memo.get(key)
+                if ok is None:
+                    ok = memo[key] = _checked(det.validate, value)
+                if not ok:
+                    continue
+            return i
+        return w
 
     def clean(self, text: str, *, token_map: TokenMap | None = None) -> str:
         # Explicit if/else (not a ternary) because operator precedence makes the
