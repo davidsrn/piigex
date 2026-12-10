@@ -393,8 +393,13 @@ class Registry:
                 and len(p.words) >= 2
                 and word in (lx.key(p.words[0]), lx.key(p.words[-1]))
             ]
-            for p in matches:
-                if p.index in identity_only and any(not c.packs for c in group):
+            # A kept word gets no alias of its own from an identity-only person, as it gets
+            # none as a person of its own.
+            absorbed = [p for p in matches if p.index in identity_only]
+            if absorbed and key in kept and not seed:
+                self.kept += 1
+            elif any(not c.packs for c in group):
+                for p in absorbed:
                     p.merged += ((group[0].words[0], seed, True),)
             if len(matches) == 1:
                 matches[0].seed = matches[0].seed or seed

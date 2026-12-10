@@ -984,7 +984,7 @@ HEADER_KEY = re.compile(
     + "|".join(_HEADER_WORDS)
     + r")s?|"
     + "|".join(_LIST_WORDS)
-    + r"))(?P=q)[ \t]{0,4}(?:\*\*)?:(?:\*\*)?(?P<v>(?:[ \t][^\n]*)?)$",
+    + r"))(?P=q)[ \t]{0,4}(?:\*\*)?:(?:\*\*)?(?P<v>(?:[ \t\u00a0][^\n]*)?)$",
     re.MULTILINE,
 )
 _HEADER_SPLIT = re.compile(r"[,;]| and | & ")
@@ -998,6 +998,9 @@ TEXT_PAIR = re.compile(
     r"|(?P<o>[{\[]))"
 )
 _BRACKET = re.compile(r"[{}\[\]]")
+# The domain of an email that may be a whole CSV field (see _csv_names).
+_CSV_DOMAIN = re.compile(r"[\w-]{1,63}(?:\.[\w-]{1,63}){1,8}")
+_LOCAL_CHAR = re.compile(r"[\w.+-]")
 _READ_PREFIX = re.compile(r"^[ \t]{0,8}\d{1,9}→", re.MULTILINE)
 _QUOTED = re.compile(r"\"([^\"\\\n]{1,300})\"|\\\"([^\"\\\n]{1,300})\\\"|'([^'\\\n]{1,300})'")
 
@@ -1032,6 +1035,8 @@ PATTERNS: tuple[re.Pattern[str], ...] = (
     PACK_SALUTATION,
     _TR_SUFFIX,
     _READ_PREFIX,
+    _CSV_DOMAIN,
+    _LOCAL_CHAR,
     INTRO_FROM,
     _ANGLE_EMAIL,
     _POSTNOMINAL,
@@ -2011,6 +2016,13 @@ def _angle_names(seg: Segment, out: list[NameCandidate], git: frozenset[Order]) 
             _add_identity(out, identity_name(stretch, True, order=order))
             continue
         words = stretch.split()[-10:]
+        # A contact word or a header key in front of a name ("Ping Ana Ruiz", "Maintainer
+        # Ana Ruiz") is never part of it, even where the rest would read as a longer name.
+        while len(words) > 2 and (
+            lx.key(words[0]) in _CONTACT_VERBS
+            or lx.key(words[0]).removesuffix("s") in _HEADER_WORDS
+        ):
+            words = words[1:]
         while len(words) >= 2:
             c = identity_name(" ".join(words), order=order)
             if c is not None:
@@ -2029,11 +2041,11 @@ _CONTACT_VERBS = _keys(["contact", "email", "e-mail", "mail", "write", "ask", "p
 
 def _droppable(word: str) -> bool:
     k = lx.key(word)
-    if k in _CONTACT_VERBS:
+    if k in _CONTACT_VERBS or k in _SENTENCE_STARTERS:
         return True
     if lx.is_org_word(word) or lx.is_placeholder(word):
         return False
-    return not word[:1].isupper() or k in _SENTENCE_STARTERS
+    return not word[:1].isupper()
 
 
 def _mail_names(seg: Segment, out: list[NameCandidate]) -> None:
@@ -2232,10 +2244,78 @@ def _csv_block(
             _add_identity(out, identity_name(name, order=order, rule="csv"))
 
 
+# Only a block with a row whose field is exactly an email gives a name, and a line without
+# ",", ";" or a tab never belongs to a block. So the blocks are worked out only in the runs of
+# delimited lines around a line that can hold such a field, with the same result as reading
+# every line.
 def _csv_names(seg: Segment, out: list[NameCandidate]) -> None:
-    if "@" not in seg.text:
+    text = seg.text
+    if "@" not in text:
         return
-    lines = list(_lines(seg.text))
+    done = -1
+    for at in _field_emails(text):
+        if at < done:
+            continue
+        start = text.rfind("\n", 0, at + 1) + 1
+        while start > 0:
+            prev = text.rfind("\n", 0, start - 1) + 1
+            if not _has_delimiter(text, prev, start - 1):
+                break
+            start = prev
+        end = text.find("\n", at + 1)
+        end = len(text) if end < 0 else end
+        while end < len(text):
+            nxt = text.find("\n", end + 1)
+            nxt = len(text) if nxt < 0 else nxt
+            if not _has_delimiter(text, end + 1, nxt):
+                break
+            end = nxt
+        _csv_run(seg, text, start, end, out)
+        done = end
+
+
+# Start offsets of emails that may be a whole CSV field: only blanks stand between the email
+# and a delimiter, a quote or the line end on each side. Every email that is a field after
+# csv.reader and strip() passes; some that are not pass too, which only costs a read.
+def _field_emails(text: str) -> Iterator[int]:
+    at = text.find("@")
+    while at >= 0:
+        start = at
+        while start > 0 and at - start < 65 and _LOCAL_CHAR.match(text, start - 1):
+            start -= 1
+        dm = _CSV_DOMAIN.match(text, at + 1)
+        if (
+            0 < at - start <= 64
+            and dm is not None
+            and _field_edge(text, start, -1)
+            and _field_edge(text, dm.end(), 1)
+        ):
+            yield start
+        at = text.find("@", at + 1)
+
+
+def _field_edge(text: str, pos: int, step: int) -> bool:
+    i = pos - 1 if step < 0 else pos
+    while 0 <= i < len(text):
+        ch = text[i]
+        if ch in ',;\t"\n':
+            return True
+        if not ch.isspace():
+            return False
+        i += step
+    return True
+
+
+def _has_delimiter(text: str, start: int, end: int) -> bool:
+    return any(text.find(d, start, end) >= 0 for d in ",;\t")
+
+
+def _csv_run(seg: Segment, text: str, start: int, end: int, out: list[NameCandidate]) -> None:
+    lines: list[tuple[int, str]] = []
+    pos = start
+    for line in text[start:end].split("\n"):
+        lines.append((pos, line.rstrip("\r")))
+        pos += len(line) + 1
     i = 0
     while i < len(lines):
         delimiter = _csv_delimiter(lines[i][1])
@@ -2297,6 +2377,22 @@ _ID_PARENTS = _spellings(
 # Keys the text-level scan reads as a name of their own; user_name stays a parsed-JSON key.
 _TEXT_NAME_KEYS = (_ID_NAME_KEYS | NAME_KEYS) - {"user_name"} - _DISPLAY_KEYS
 _TEXT_PARENTS = _ID_PARENTS | NAME_PARENT_KEYS
+_TEXT_KEY_HINT = re.compile(
+    r"[\"'](?:"
+    + "|".join(
+        re.escape(k)
+        for k in sorted(
+            _TEXT_NAME_KEYS
+            | _DISPLAY_KEYS
+            | _HEADER_KEYS
+            | _HEADER_PLURALS
+            | _FIRST_KEYS
+            | {"name"},
+            key=lambda k: (-len(k), k),
+        )
+    )
+    + r")\\?[\"']"
+)
 
 
 def _json_pair(
@@ -2354,6 +2450,9 @@ class _Stretch:
 def _text_json(seg: Segment, out: list[NameCandidate]) -> None:
     text = seg.text
     if '":' not in text and "':" not in text:
+        return
+    # Every name here comes from a quoted key of these sets; without one there is nothing to do.
+    if _TEXT_KEY_HINT.search(text) is None:
         return
     found = list(TEXT_PAIR.finditer(text))
     if not found:
