@@ -1,0 +1,521 @@
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+import json
+import sys
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+import pytest
+from _timing import cpu_per_call
+
+from piigex.transcript import capture, formats
+from piigex.transcript.capture import SelfIdentity
+from piigex.transcript.redactor import TranscriptRedactor, TranscriptResult
+from piigex.transcript.registry import Registry
+from piigex.transcript.segments import Format
+
+# Identity anchors (docs/specs/identity-anchors.md). All names below are fictional and the
+# addresses use the example domains.
+
+ROOT = Path(__file__).resolve().parent.parent
+FIXTURES = ROOT / "tests" / "fixtures"
+NOISE = FIXTURES / "transcript_identity_noise.txt"
+
+
+@pytest.fixture(autouse=True)
+def no_real_identity(monkeypatch: pytest.MonkeyPatch) -> None:
+    def boom() -> SelfIdentity:
+        raise AssertionError("tests must never read the real identity")
+
+    monkeypatch.setattr(capture, "read_self_identity", boom)
+
+
+def red(text: str, fmt: Format = "text", **kwargs: Any) -> TranscriptResult:
+    return TranscriptRedactor(**kwargs).redact_text(text, format=fmt)
+
+
+def registered(text: str, fmt: Format = "text", **kwargs: Any) -> list[str]:
+    reg = Registry.build(formats.read_segments(text, fmt), **kwargs)
+    return sorted(p.name for p in reg.persons)
+
+
+def rules(text: str, fmt: Format = "text") -> set[str]:
+    return {c.rule for c in capture.capture(formats.read_segments(text, fmt)).names}
+
+
+def map_values(res: TranscriptResult) -> list[str]:
+    return sorted(e["value"] for e in res.token_map["tokens"].values() if e["kind"] == "person")
+
+
+def tool_result(text: str) -> str:
+    line = {
+        "type": "user",
+        "message": {
+            "role": "user",
+            "content": [{"type": "tool_result", "tool_use_id": "toolu_1", "content": text}],
+        },
+    }
+    return json.dumps(line, ensure_ascii=False)
+
+
+# --- identity names ---------------------------------------------------------------------------
+
+
+def test_identity_name_before_an_email() -> None:
+    res = red("Jo Park <jo@example.com>\nJo Park")
+    assert res.text == "{{PERSON_1}} <{{EMAIL_1}}>\n{{PERSON_1}}"
+    assert "identity" in rules("Jo Park <jo@example.com>")
+
+
+def test_identity_drops_leading_words_and_reads_tokens() -> None:
+    assert red("Please email Ana Ruiz <ar@example.com>").text == (
+        "Please email {{PERSON_1}} <{{EMAIL_1}}>"
+    )
+    assert registered("Contact Ana Ruiz <ar@example.com>") == ["Ana Ruiz"]
+    assert registered("Jo Park <{{EMAIL_1}}>") == ["Jo Park"]
+    assert registered("Jo Park <jo.park@example.org>") == ["Jo Park"]
+    assert registered('"Ruiz, Ana" <ar@example.com>') == ["Ana Ruiz"]
+
+
+@pytest.mark.parametrize(
+    "local", ["noreply", "no-reply", "donotreply", "mailer-daemon", "postmaster", "bounce"]
+)
+def test_identity_skips_robot_mailboxes(local: str) -> None:
+    assert registered(f"Ana Ruiz <{local}@example.com>") == []
+
+
+def test_reply_line_needs_an_email() -> None:
+    res = red("On Mon, 2 Nov 2026, Ana Ruiz <ar@example.com> wrote:")
+    assert res.text == "On Mon, 2 Nov 2026, {{PERSON_1}} <{{EMAIL_1}}> wrote:"
+    assert registered("On Mon, Nov 2, 2026 at 10:14 AM Ana Ruiz wrote:") == []
+
+
+# --- shortlog and blame ----------------------------------------------------------------------
+
+
+def test_shortlog_block() -> None:
+    assert red("42\tJo Park\n17\tAnna Kowalska").text == "42\t{{PERSON_1}}\n17\t{{PERSON_2}}"
+    assert registered("5\tAna Ruiz\n5\tIon Popescu") == ["Ana Ruiz", "Ion Popescu"]
+    assert registered("Ana Ruiz (3):\n      Fix rounding") == ["Ana Ruiz"]
+    assert "shortlog" in rules("42\tJo Park\n17\tAnna Kowalska")
+
+
+def test_shortlog_needs_a_non_increasing_block() -> None:
+    assert registered("42\tJo Park") == []
+    assert registered("     1\timport os\n     2\tAna Ruiz\n     3\tIon Popescu") == []
+    assert registered("Ana Ruiz (3):\nFix rounding") == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "3f1c2a9e (Anna Kowalska 2026-10-01 12:00:00 +0200  3) x = 1",
+        "3f1c2a9e (Ana Ruiz          2026-10-01 12:00:00 +0200  3) x = 1",
+        "^3f1c2a9 src/app.py (Deniz Yılmaz 2026-10-01 12:00:00 +0200 14) y = 2",
+    ],
+)
+def test_blame_line(text: str) -> None:
+    res = red(text)
+    name = map_values(res)
+    assert len(name) == 1
+    assert res.text == text.replace(name[0], "{{PERSON_1}}")
+    assert "blame" in rules(text)
+
+
+def test_blame_porcelain() -> None:
+    res = red("author Ana Ruiz\nauthor-mail <ana@example.com>")
+    assert res.text == "author {{PERSON_1}}\nauthor-mail <{{EMAIL_1}}>"
+    assert registered("author Ana Ruiz\nsummary Fix rounding") == []
+
+
+# --- mail headers ----------------------------------------------------------------------------
+
+
+def test_mail_headers() -> None:
+    assert red("From: Marta Núñez <mn@example.com>").text == "From: {{PERSON_1}} <{{EMAIL_1}}>"
+    assert red("From: Ruiz, Ana <ar@example.com>").text == "From: {{PERSON_1}} <{{EMAIL_1}}>"
+    assert registered("To: Ana Ruiz <ar@example.com>, Ion Popescu <ip@example.com>") == [
+        "Ana Ruiz",
+        "Ion Popescu",
+    ]
+    assert registered("To: Ruiz, Ana <ar@example.com>; Popescu, Ion <ip@example.com>") == [
+        "Ana Ruiz",
+        "Ion Popescu",
+    ]
+    assert red('Cc: "Ruiz, Ana" <ar@example.com>').text == 'Cc: "{{PERSON_1}}" <{{EMAIL_1}}>'
+    assert "mail_list" in rules("From: Ruiz, Ana <ar@example.com>")
+    assert registered("From: Ana Ruiz") == []
+
+
+# --- header keys -----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("owner: Ana Ruiz", "owner: {{PERSON_1}}"),
+        ("author: Ana Ruiz", "author: {{PERSON_1}}"),
+        ("**Owner:** Ana Ruiz", "**Owner:** {{PERSON_1}}"),
+        ("- maintainer: 'Ion Popescu'", "- maintainer: '{{PERSON_1}}'"),
+        ('"owner": "Ana Ruiz",', '"owner": "{{PERSON_1}}",'),
+        ("owner: Ana Ruiz  # team lead", "owner: {{PERSON_1}}  # team lead"),
+        (
+            "maintainers:\n  - Ana Ruiz\n  - name: Ion Popescu",
+            "maintainers:\n  - {{PERSON_1}}\n  - name: {{PERSON_2}}",
+        ),
+    ],
+)
+def test_header_keys(text: str, expected: str) -> None:
+    assert red(text).text == expected
+
+
+def test_header_key_values_are_split_and_never_reordered() -> None:
+    assert registered("Author: Ana Ruiz, Ion") == ["Ana Ruiz"]
+    assert registered("reviewers: Jo, Ana") == []
+    assert registered("owners: Ana Ruiz and Ion Popescu") == ["Ana Ruiz", "Ion Popescu"]
+    assert registered("attendees:\n  - Ana Ruiz <ar@example.com>\n  - Jan Nowak") == [
+        "Ana Ruiz",
+        "Jan Nowak",
+    ]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "authors:\n  - family-names: Ruiz\n    given-names: Ana",
+        "authors:\n  - given-names: Ana\n    family-names: Ruiz\n    orcid: x",
+    ],
+)
+def test_cff_author_pair(text: str) -> None:
+    assert registered(text) == ["Ana Ruiz"]
+
+
+# --- csv -------------------------------------------------------------------------------------
+
+
+def test_csv_with_header() -> None:
+    res = red("name,email\nAna Ruiz,ana@example.com")
+    assert res.text == "name,email\n{{PERSON_1}},{{EMAIL_1}}"
+    assert "csv" in rules("name,email\nAna Ruiz,ana@example.com")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Ana Ruiz,ana@example.com",
+        "Ana Ruiz; ana@example.com",
+        "Ana Ruiz\tana@example.com",
+        'email,name,city\nana@example.com,"Ruiz, Ana","Austin, Texas"',
+        "first name,last name,email\nAna,Ruiz,ana@example.com",
+        'name,email,city,state,title\nAna Ruiz,ana@example.com,San Francisco,"Austin, Texas",'
+        "Chief Executive",
+    ],
+)
+def test_csv_registers_the_name_column_only(text: str) -> None:
+    assert registered(text) == ["Ana Ruiz"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '"Ruiz, Ana",ana@example.com',
+        'Ana Ruiz,ana@example.com,San Francisco,"Austin, Texas",Chief Executive',
+    ],
+)
+def test_csv_without_header_reads_two_field_rows_only(text: str) -> None:
+    assert registered(text) == []
+
+
+# --- titles and initials ---------------------------------------------------------------------
+
+
+def test_title_stays_outside_the_token() -> None:
+    res = red("```\nDr Ana Ruiz <ar@example.com>\nDr\n```")
+    assert res.text == "```\nDr {{PERSON_1}} <{{EMAIL_1}}>\nDr\n```"
+    assert registered("Ana Ruiz, PhD <ar@example.com>") == ["Ana Ruiz"]
+
+
+INITIAL_FORMS = [
+    ("Ana M. Ruiz <ar@example.com>", "{{PERSON_1}} <{{EMAIL_1}}>"),
+    ("Ana M.Ruiz <ar@example.com>", "{{PERSON_1}} <{{EMAIL_1}}>"),
+    ("Ana M Ruiz <ar@example.com>", "{{PERSON_1}} <{{EMAIL_1}}>"),
+    ("From: Ruiz, Ana M. <ar@example.com>", "From: {{PERSON_1}} <{{EMAIL_1}}>"),
+]
+
+
+@pytest.mark.parametrize(("line", "expected"), INITIAL_FORMS)
+def test_initials_give_one_token_over_the_written_name(line: str, expected: str) -> None:
+    res = red(line + "\nAna Ruiz")
+    assert res.text == expected + "\n{{PERSON_1}}"
+    assert map_values(res) == ["Ana Ruiz"]
+    kept = red(line + "\nAna Ruiz", keep=["Ana Ruiz"])
+    assert "{{PERSON_" not in kept.text
+    assert registered(line + "\nAna Ruiz", keep=["Ana Ruiz"]) == []
+
+
+@pytest.mark.parametrize(("line", "expected"), INITIAL_FORMS)
+def test_initials_never_become_aliases(line: str, expected: str) -> None:
+    res = red(line + "\nSee M. Dupont and Fig. M. 3")
+    assert res.text == expected + "\nSee M. Dupont and Fig. M. 3"
+    reg = Registry.build(formats.read_segments(line, "text"))
+    for p in reg.persons:
+        assert "M." not in p.aliases and "M" not in p.aliases
+
+
+# --- intro_from ------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("This is Marta Núñez from accounting.", "This is {{PERSON_1}} from accounting."),
+        ("it’s Marta Núñez from accounting", "it’s {{PERSON_1}} from accounting"),
+        ("It's Marta Núñez from accounting", "It's {{PERSON_1}} from accounting"),
+    ],
+)
+def test_intro_from(text: str, expected: str) -> None:
+    assert red(text).text == expected
+
+
+def test_intro_from_is_conversation_only() -> None:
+    assert registered("```\nThis is Marta Núñez from accounting.\n```") == []
+    assert registered("This is Marta Núñez, from accounting.") == []
+
+
+# --- parsed JSON -----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "obj",
+    [
+        {"firstName": "Ana", "lastName": "Ruiz"},
+        {"first_name": "Ana", "last_name": "Ruiz"},
+        {"contact": {"name": "Ana Ruiz"}},
+        {"attendees": [{"name": "Ana Ruiz"}]},
+        {"name": "Ana Ruiz", "email": "ana@example.com"},
+        {"displayName": "Ana Ruiz", "mail": "ana@example.com"},
+        {"from": {"name": "Ana Ruiz", "email": "ana@example.com"}},
+        {"authors": ["Ana Ruiz"]},
+        {"fullName": "Ana Ruiz"},
+        {"emailAddress": {"name": "Ana Ruiz", "address": "ana@example.com"}},
+    ],
+)
+def test_parsed_json_names(obj: dict[str, Any]) -> None:
+    doc = {"record": obj, "messages": [{"role": "user", "content": "Ana Ruiz called"}]}
+    res = red(json.dumps(doc), "json")
+    out = json.loads(res.text)
+    assert out["messages"][0]["content"] == "{{PERSON_1}} called"
+    assert "Ana" not in res.text and "Ruiz" not in res.text
+    assert map_values(res) == ["Ana Ruiz"]
+
+
+@pytest.mark.parametrize(
+    "obj",
+    [
+        {"displayName": "Ana Ruiz"},
+        {"from": {"name": "Madrid Barajas"}, "to": {"name": "Penn Station"}},
+        {"username": "Ana Ruiz"},
+        {"userName": "Ana Ruiz"},
+        {"firstName": "Ana"},
+        {"type": "tool_use", "name": "Bash", "input": {"command": "ls"}},
+        {"displayName": "Material Theme", "publisher": "Equinusocio"},
+    ],
+)
+def test_parsed_json_non_names(obj: dict[str, Any]) -> None:
+    assert registered(json.dumps(obj), "json") == []
+
+
+def test_given_name_alone_behaves_as_before() -> None:
+    assert registered(json.dumps({"given_name": "Ana"}), "json") == ["Ana"]
+
+
+# --- JSON in text ----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ('{"firstName": "Ana", "lastName": "Ruiz"}', ["Ana Ruiz"]),
+        ('{\\"firstName\\": \\"Ana\\", \\"lastName\\": \\"Ruiz\\"}', ["Ana Ruiz"]),
+        ("{'first_name': 'Ana', 'last_name': 'Ruiz'}", ["Ana Ruiz"]),
+        ('"owner": "Ana Ruiz",', ["Ana Ruiz"]),
+        ("{'first_name': 'Ana', 'last_name': \"O'Brien\"}", ["Ana O'Brien"]),
+        ('{"customer": {"name": "Ana Ruiz", "tier": 2}}', ["Ana Ruiz"]),
+        ('{"name": "Ana Ruiz", "email": "ana@example.com"}', ["Ana Ruiz"]),
+        ('{"authors": ["Ana Ruiz", "Ion Popescu"]}', ["Ana Ruiz", "Ion Popescu"]),
+    ],
+)
+def test_json_in_tool_result(text: str, expected: list[str]) -> None:
+    assert registered(tool_result(text), "jsonl") == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '{"first_name": "Ana"}, {"last_name": "Ruiz"}',
+        '{"displayName": "Ana Ruiz"}',
+        '"from": {"name": "Madrid Barajas", "code": "MAD"}, "to": {"name": "Penn Station"}',
+    ],
+)
+def test_json_in_text_non_names(text: str) -> None:
+    assert registered(tool_result(text), "jsonl") == []
+
+
+def test_json_text_pairs_within_300_characters() -> None:
+    near = '{"first_name": "Ana",' + " " * 299 + '"last_name": "Ruiz"}'
+    far = '{"first_name": "Ana",' + " " * 300 + '"last_name": "Ruiz"}'
+    assert registered(tool_result(near), "jsonl") == ["Ana Ruiz"]
+    assert registered(tool_result(far), "jsonl") == []
+
+
+# --- keep ------------------------------------------------------------------------------------
+
+KEEP_CASES = [
+    ("identity", "text", "Ana Ruiz <ar@example.com>"),
+    ("mail_list", "text", "From: Ruiz, Ana <ar@example.com>"),
+    ("shortlog", "text", "42\tAna Ruiz\n17\tIon Popescu"),
+    ("blame", "text", "3f1c2a9e (Ana Ruiz 2026-10-01 12:00:00 +0200  3) x = 1"),
+    ("header_key", "text", "owner: Ana Ruiz"),
+    ("csv", "text", "name,email\nAna Ruiz,ana@example.com"),
+    ("intro_from", "text", "This is Ana Ruiz from accounting."),
+    ("json_pair", "json", json.dumps({"firstName": "Ana", "lastName": "Ruiz"})),
+    ("json_name", "json", json.dumps({"contact": {"name": "Ana Ruiz"}})),
+    ("json_list", "json", json.dumps({"authors": ["Ana Ruiz"]})),
+]
+
+
+@pytest.mark.parametrize(("rule", "fmt", "text"), KEEP_CASES, ids=[c[0] for c in KEEP_CASES])
+def test_keep_drops_every_identity_rule(rule: str, fmt: Format, text: str) -> None:
+    assert rule in rules(text, fmt)
+    assert "Ana Ruiz" in registered(text, fmt)
+    res = red(text, fmt, keep=["Ana Ruiz"])
+    assert "Ana Ruiz" not in map_values(res)
+    assert "Ruiz" in res.text
+    assert res.report["kept"] >= 1
+
+
+# --- noise -----------------------------------------------------------------------------------
+
+
+def _noise_cases() -> list[tuple[str, list[str]]]:
+    out: list[tuple[str, list[str]]] = []
+    for raw in NOISE.read_text(encoding="utf-8").splitlines():
+        if not raw or raw.startswith("#"):
+            continue
+        case, _, expected = raw.partition(" => ")
+        text = case.replace("\\n", "\n").replace("\\t", "\t")
+        out.append((text, sorted(e.strip() for e in expected.split(";") if e.strip())))
+    return out
+
+
+NOISE_CASES = _noise_cases()
+
+
+def test_noise_fixture_holds_the_spec_cases() -> None:
+    assert len(NOISE_CASES) == 92
+    assert sum(1 for _, e in NOISE_CASES if e == ["Ana Ruiz"]) == 3
+
+
+@pytest.mark.parametrize(("text", "expected"), NOISE_CASES)
+def test_noise(text: str, expected: list[str]) -> None:
+    assert registered(text) == expected
+
+
+# --- no change -------------------------------------------------------------------------------
+
+# sha256 of the output bytes and the map JSON of each fixture, taken on dev before identity
+# anchors were added.
+DIGESTS = {
+    "chat_log.md": (
+        "68820b45d8d1f5d0bda793cb85fcb72ba99176415521b034f8230444818e6645",
+        "7c34ed7f785938b5ef4a48be2c87574ea8c9ac4b2a9791fb6a1af8e76c37373b",
+    ),
+    "chatgpt_conversations.json": (
+        "83599d01e919a048e5e9164368eb3265a9c0c02cfb48ac322fb0143ca54464f8",
+        "4fc42350dd3f65edb6290b4fd426490cee84bc678128771ccbb58b622aec162c",
+    ),
+    "claude_ai_export.json": (
+        "5204454896d9709df31c76fbc2b2007ca453d4346bf7290cdba951dbe928cb0a",
+        "4fc42350dd3f65edb6290b4fd426490cee84bc678128771ccbb58b622aec162c",
+    ),
+    "claude_code_session.jsonl": (
+        "567d5e0ec84356d8c0c8fcef2045670dcb36751674b0c484dd3a6615ad101074",
+        "4fc42350dd3f65edb6290b4fd426490cee84bc678128771ccbb58b622aec162c",
+    ),
+    "codex_session.jsonl": (
+        "c31e0184b3cbc444e9f719bb9365a247fa4076f4c5e7873c478884df5ae316ed",
+        "4fc42350dd3f65edb6290b4fd426490cee84bc678128771ccbb58b622aec162c",
+    ),
+    "e2e_chat.md": (
+        "065e6599702cffd9e2fb0e73da50108b7a5ce6c6760b4166cd94c5d6b72a586a",
+        "1783d0e9ab63946f06483564a3259a02aa917a9058535e49c58e60c4aa19e3a8",
+    ),
+    "e2e_claude_code.jsonl": (
+        "9e02e84e9ae9d92fe728dc6743577aa3bbd586c509598474896ac3cecabb30fa",
+        "e7995dfabca8e3834f6b9fdca4870e58e662c520b10d247e02c98ba76067eef1",
+    ),
+    "generic_messages.json": (
+        "2f8c6bf3e6a27f1338c8cd1a87cdc4c6d0869ed44c77fe5c1ff00c3026a9f041",
+        "4fc42350dd3f65edb6290b4fd426490cee84bc678128771ccbb58b622aec162c",
+    ),
+}
+
+
+def test_fixture_digests_pin_every_transcript() -> None:
+    assert sorted(DIGESTS) == sorted(p.name for p in (FIXTURES / "transcripts").iterdir())
+
+
+@pytest.mark.parametrize("name", sorted(DIGESTS))
+def test_fixture_output_is_unchanged(name: str) -> None:
+    res = TranscriptRedactor().redact_file(FIXTURES / "transcripts" / name)
+    out = hashlib.sha256(res.to_bytes()).hexdigest()
+    mp = hashlib.sha256(res.map_json().encode("utf-8")).hexdigest()
+    assert (out, mp) == DIGESTS[name]
+
+
+def _bench() -> ModuleType:
+    module = sys.modules.get("_script_bench")
+    if module is None:
+        spec = importlib.util.spec_from_file_location(
+            "_script_bench", ROOT / "scripts" / "bench.py"
+        )
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = module
+        spec.loader.exec_module(module)
+    return module
+
+
+def test_bench_transcript_registers_no_person() -> None:
+    text = _bench().build_transcript(0.5)
+    assert registered(text) == []
+
+
+# --- adversarial input -----------------------------------------------------------------------
+
+ADVERSARIAL = [
+    "Ana Ruiz <ar@example.com> " * 8_000,
+    "Ana Ruiz,ana@example.com\n" * 8_000,
+    "x, " * 50_000 + "ana@example.com",
+    '"first_name": "Ana", ' * 8_000,
+    '"last_name": "Ruiz", ' * 8_000,
+    "owner: " + " " * 100_000 + "x",
+    "owner:\n" + "  - Ana Ruiz\n" * 20_000,
+    "maintainers:\n" * 20_000,
+    "42\tAna Ruiz\n" * 20_000,
+    "From: " + "Ana Ruiz <ar@example.com>; " * 8_000,
+    "3f1c2a9e (" + "Ana " * 30_000,
+    "author Ana Ruiz\n" * 20_000,
+    "Ana Ruiz (3):\n" * 20_000,
+    "This is " * 20_000,
+    "[" * 50_000 + '"name": "Ana Ruiz"',
+]
+
+
+@pytest.mark.parametrize("text", ADVERSARIAL, ids=lambda t: repr(t[:20]))
+def test_identity_anchors_are_fast_on_adversarial_input(text: str) -> None:
+    segs = formats.read_segments(text, "text")
+    assert cpu_per_call(capture.capture, segs) < 1.0

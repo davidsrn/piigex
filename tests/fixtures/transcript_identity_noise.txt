@@ -1,0 +1,95 @@
+# Identity anchor noise cases (docs/specs/identity-anchors.md, Appendix A).
+# One case per line; \n and \t are two-character escapes. A case may end with
+# " => " and the persons it must register, separated by ";". All names are fictional.
+GitHub <noreply@github.com>
+Support Team <support@example.com>
+The Example Team <team@example.com>
+GitHub Actions <actions@example.com>
+dependabot[bot] <bot@example.com>
+Mail Delivery Subsystem <mailer-daemon@example.com>
+Google Calendar <calendar@example.com>
+Engineering Calendar <calendar@example.com>
+Spain Holidays <holidays@example.com>
+Docker Hub <hub@example.com>
+Microsoft Teams <teams@example.com>
+Billing Department <billing@example.com>
+Customer Service <service@example.com>
+Example Corp <info@example.com>
+Acme Holdings <info@example.com>
+Globex Consulting <hello@example.com>
+Initech Partners <office@example.com>
+Welcome Aboard <onboarding@example.com>
+Platform Engineering <pe@example.com>
+Site Reliability <sre@example.com>
+Python Packaging Authority <pypa@example.com>
+Release Bot <release@example.com>
+Ana Ruiz Bot <noreply@example.com>
+Foo Bar <foo@bar.com>
+John Doe <john.doe@example.com>
+Jane Doe <jane@example.com>
+Max Mustermann <max@example.com>
+Lorem Ipsum <lorem@example.com>
+Test User <test@example.com>
+Hello World <hello@example.com>
+From: Notifications <notifications@example.com>
+From: Jira <jira@example.com>
+To: All Staff <all@example.com>
+Contact us: Sales <sales@example.com>
+Visual Studio Code <vscode@example.com>
+Dr <dr@example.com>
+42\tGitHub\n17\tdependabot[bot]
+3\tPull Request\n2\tCode Review
+200\tOK\n404\tNot Found
+1\tTODO\n2\tFIXME
+42\tJo Park
+12\tSan Francisco
+     3\tSan Francisco\n     4\tLorem Ipsum
+     1\timport os\n     2\tAna Ruiz\n     3\tIon Popescu\n     4\tMarta Núñez
+GitHub (12):\n      Bump version
+3f1c2a9e (Not Committed Yet 2026-10-01 12:00:00 +0200  3) x = 1
+author Not Committed Yet\nauthor-mail <not.committed.yet>
+owner: platform-team
+owner: Platform Team
+owner: Platform Engineering
+author: GitHub Actions
+maintainer: Docker Inc
+contact: Security Team
+reviewer: Code Owners
+reviewers: Jo, Ana
+assignee: Unassigned
+reporter: Jenkins
+author: str
+owner: Optional[str] = None
+author: Author
+creator: Person = field()
+owner: Owner
+author: Foo Bar
+maintainers:\n  - Platform Team\n  - name: Site Reliability
+"owner": "Platform Team",
+"author": "GitHub Actions",
+{"firstName": "Test", "lastName": "User"}
+{"first_name": "Foo", "last_name": "Bar"}
+{'first_name': 'John', 'last_name': 'Doe'}
+{"displayName": "Engineering Calendar"}
+{"fullName": "Acme Holdings"}
+{"contact": {"name": "Support Desk"}}
+{"first_name": "Ana"}, {"last_name": "Ruiz"}
+Support,support@example.com
+Sales Team,sales@example.com,+1
+id,team,email\n1,Site Reliability,sre@example.com
+"Support, EMEA",support@example.com
+Max Mustermann,max@example.com
+This is Python from the venv.
+This is Visual Studio from Microsoft
+This is Docker Desktop from the installer
+This is Main Street from the map
+It's Monday from now on
+it’s Platform Engineering from day one
+Ana Ruiz,ana@example.com,San Francisco,"Austin, Texas",Chief Executive
+name,email,city,state,title\nAna Ruiz,ana@example.com,San Francisco,"Austin, Texas",Chief Executive => Ana Ruiz
+email,name,city\nana@example.com,"Ruiz, Ana","Austin, Texas" => Ana Ruiz
+first name,last name,email,city\nAna,Ruiz,ana@example.com,San Francisco => Ana Ruiz
+{"displayName": "Material Theme", "publisher": "Equinusocio"}
+{"displayName": "Rainbow Brackets", "version": "1.2.0"}
+{"from": {"name": "Madrid Barajas"}, "to": {"name": "Penn Station"}}
+"from": {"name": "Madrid Barajas", "code": "MAD"}, "to": {"name": "Penn Station"}
