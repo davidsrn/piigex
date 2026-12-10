@@ -4,9 +4,9 @@ import getpass
 import re
 import socket
 import subprocess
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
-from functools import lru_cache
+from functools import lru_cache, partial
 from typing import Literal
 
 from piigex.transcript import _packs
@@ -45,6 +45,10 @@ class NameCandidate:
     # Words as written before a TR case suffix was cut ("Yılmaz'dır"); each one is also
     # registered as a variant of the person.
     uncut: tuple[str, ...] = ()
+    # For an existing cue whose name had a suffix cut: the tokens and words the cue gave
+    # before the cut. The registry keeps every variant of that name too.
+    raw_tokens: tuple[str, ...] = ()
+    raw_words: tuple[str, ...] = ()
 
     @property
     def name(self) -> str:
@@ -1205,13 +1209,55 @@ def cut_suffix(word: str) -> str:
 # TR names take case suffixes after an apostrophe (Yılmaz'dır, Ayşe'nin); the suffix is cut
 # from each word before the checks and before registration. A one-letter stem is not cut, so
 # "D'arvenne" stays whole, and each cut word is kept in uncut.
-def _pack_parsed(parsed: ParsedName | None, scope: _Scope) -> ParsedName | None:
-    if parsed is None or not scope.suffixes:
-        return parsed
-    tokens = tuple(cut_suffix(t) for t in parsed.tokens)
+def _cut_parsed(parsed: ParsedName | None) -> ParsedName | None:
+    if parsed is None:
+        return None
     words = tuple(cut_suffix(w) for w in parsed.words)
     uncut = tuple(w for w, c in zip(parsed.words, words, strict=True) if w != c)
+    if not uncut:
+        return parsed
+    tokens = tuple(cut_suffix(t) for t in parsed.tokens)
     return ParsedName(tokens, words, parsed.end, parsed.cuts, parsed.ends, uncut)
+
+
+def _pack_parsed(parsed: ParsedName | None, scope: _Scope) -> ParsedName | None:
+    return _cut_parsed(parsed) if scope.suffixes else parsed
+
+
+# Existing cues cut the suffix too ("my name is Ayşe Yılmaz'dır"), but they may only add
+# redaction. The cut name is kept when it passes the checks with the same shape as the uncut
+# name (or the uncut name gave nothing); it then carries the uncut name, whose variants the
+# registry keeps. Otherwise the uncut candidate is kept as before. A test patches this off.
+_CUT_EXISTING = True
+
+_Adder = Callable[[list[NameCandidate], ParsedName | None], None]
+
+
+def _same_shape(a: NameCandidate, b: NameCandidate) -> bool:
+    return (len(a.words), a.strength, a.rule, a.cap_common) == (
+        len(b.words),
+        b.strength,
+        b.rule,
+        b.cap_common,
+    )
+
+
+def _add_cut(out: list[NameCandidate], parsed: ParsedName | None, add: _Adder) -> None:
+    cut = _cut_parsed(parsed) if _CUT_EXISTING else parsed
+    if cut is parsed:
+        add(out, parsed)
+        return
+    plain: list[NameCandidate] = []
+    add(plain, parsed)
+    found: list[NameCandidate] = []
+    add(found, cut)
+    if not found or (plain and not _same_shape(found[0], plain[0])):
+        out.extend(plain)
+        return
+    c = found[0]
+    if plain and plain[0].tokens != c.tokens:
+        c = replace(c, raw_tokens=plain[0].tokens, raw_words=plain[0].words)
+    out.append(c)
 
 
 def _after_break(text: str, start: int) -> bool:
@@ -1338,34 +1384,45 @@ def _cue_names(seg: Segment, out: list[NameCandidate]) -> None:
             particles=_INTRO_PARTICLES,
         )
         order = _order(seg, m.end())
-        _add_longest(
+        _add_cut(
             out,
             parsed,
-            "strong",
-            order,
-            "intro",
-            lexicon=False,
-            min_words=1,
-            max_words=6,
-            hard_first=True,
+            partial(
+                _add_longest,
+                strength="strong",
+                order=order,
+                rule="intro",
+                lexicon=False,
+                min_words=1,
+                max_words=6,
+                hard_first=True,
+            ),
         )
     for m in WEAK_INTRO.finditer(text):
         parsed = parse_name(read_tokens(text, m.end()), strict=True, stop_starters=True)
         order = _order(seg, m.end())
-        _add_longest(
+        _add_cut(
             out,
             parsed,
-            "weak",
-            order,
-            "weak_intro",
-            lexicon=True,
-            min_words=2,
-            max_words=4,
-            hard_middle=True,
+            partial(
+                _add_longest,
+                strength="weak",
+                order=order,
+                rule="weak_intro",
+                lexicon=True,
+                min_words=2,
+                max_words=4,
+                hard_middle=True,
+            ),
         )
     for m in HONORIFIC.finditer(text):
         parsed = parse_name(read_tokens(text, m.end()), strict=True)
-        _add_weak(out, parsed, _order(seg, m.end()), "honorific", max_words=3)
+        order = _order(seg, m.end())
+        _add_cut(
+            out,
+            parsed,
+            partial(_add_weak, order=order, rule="honorific", max_words=3),
+        )
     for m in SALUTATION.finditer(text):
         parsed = parse_name(read_tokens(text, m.end()), strict=True)
         if parsed is None:
@@ -1375,7 +1432,12 @@ def _cue_names(seg: Segment, out: list[NameCandidate]) -> None:
             q += 1
         if q < len(text) and text[q] not in ",!.\r\n":
             continue
-        _add_weak(out, parsed, _order(seg, m.end()), "salutation", max_words=3)
+        order = _order(seg, m.end())
+        _add_cut(
+            out,
+            parsed,
+            partial(_add_weak, order=order, rule="salutation", max_words=3),
+        )
     _pack_cue_names(seg, out)
 
 
@@ -1409,8 +1471,12 @@ def _signatures(seg: Segment, out: list[NameCandidate]) -> None:
             )
         off2, name_line = lines[following[i]]
         if closing:
-            parsed = full_name(name_line, strict=True)
-            _add_weak(out, parsed, _order(seg, off2), "signature", max_words=4)
+            order = _order(seg, off2)
+            _add_cut(
+                out,
+                full_name(name_line, strict=True),
+                partial(_add_weak, order=order, rule="signature", max_words=4),
+            )
             continue
         found = pack_seen.get((stripped, name_line))
         if found is None:

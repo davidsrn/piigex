@@ -5,6 +5,11 @@ a few lines with pack cues, and prose from scripts/bench.py. All names are ficti
 
     python scripts/gen_cue_corpus.py              # print the corpus
     python scripts/gen_cue_corpus.py --expected   # print the candidates the packs add
+    python scripts/gen_cue_corpus.py --suffixes   # print the corpus with apostrophe suffixes
+
+With --suffixes some name words after a cue get a TR case suffix ("Yılmaz'dır"), an English
+possessive or an apostrophe surname ("O'Brien"), and lines that mention a surname alone are
+added. The suffix test compares redaction with the suffix cut for existing cues on and off.
 
 The test compares capture and redaction with the packs on and off. Regenerate the expected
 file after a deliberate change to the packs:
@@ -65,6 +70,9 @@ HONORIFICS = [
     "Mevr.",
 ]
 ENDINGS = ["", ".", "!", ",", " and I need help.", " Thanks!", "?"]
+SUFFIXES = ["'dır", "'ın", "'a", "’nin", "'den", "'ım", "'s", "'cim"]
+APOSTROPHE_NAMES = ["O'Brien", "D'Angelo", "D'arvenne"]
+MENTIONS = ["{w} geldi.", "{w} came back.", "ask {w} later", "{w}'ın dosyası", "{lw} said"]
 PACK_LINES = [
     "Nazywam się {f} {l}.",
     "Jestem {f} {l}.",
@@ -120,9 +128,28 @@ def _cased(rng: random.Random, phrase: str) -> str:
     return phrase[:1].upper() + phrase[1:] if rng.random() < 0.5 else phrase
 
 
-def _cue_line(rng: random.Random) -> str:
+def _suffixed(rng: random.Random, name: str) -> str:
+    out = []
+    for word in name.split():
+        r = rng.random()
+        if r < 0.3:
+            word += rng.choice(SUFFIXES)
+        elif r < 0.38:
+            word = rng.choice(APOSTROPHE_NAMES)
+        out.append(word)
+    return " ".join(out)
+
+
+def _mention(rng: random.Random) -> str:
+    word = rng.choice(LAST + FIRST + APOSTROPHE_NAMES)
+    return rng.choice(MENTIONS).format(w=word, lw=word.lower())
+
+
+def _cue_line(rng: random.Random, srng: random.Random | None = None) -> str:
     kind = rng.randrange(5)
     name = _name(rng)
+    if srng is not None:
+        name = _suffixed(srng, name)
     end = rng.choice(ENDINGS)
     if kind == 0:
         return f"{_cased(rng, rng.choice(capture.STRONG_PHRASES))} {name}{end}"
@@ -141,12 +168,16 @@ def _pack_line(rng: random.Random) -> str:
     return rng.choice(PACK_LINES).format(f=first, l=rng.choice(LAST))
 
 
-def build(seed: int = SEED) -> str:
+def build(seed: int = SEED, *, suffixes: bool = False) -> str:
     rng = random.Random(seed)
-    lines = [_cue_line(rng) for _ in range(1500)]
+    # The suffixes come from their own generator, so the plain corpus stays the same.
+    srng = random.Random(seed + 1) if suffixes else None
+    lines = [_cue_line(rng, srng) for _ in range(1500)]
     lines += [_pack_line(rng) for _ in range(150)]
     prose = _bench().build_transcript(0.05, seed=seed).split("\n")
     lines += prose[: max(LINES - len(lines), 400)]
+    if srng is not None:
+        lines += [_mention(srng) for _ in range(300)]
     rng.shuffle(lines)
     return "\n".join(lines) + "\n"
 
@@ -173,8 +204,9 @@ def expected(text: str) -> list[str]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="cue-pack invariance corpus")
     parser.add_argument("--expected", action="store_true", help="print the extra candidates")
+    parser.add_argument("--suffixes", action="store_true", help="add apostrophe suffixes")
     args = parser.parse_args(argv)
-    text = build()
+    text = build(suffixes=args.suffixes)
     out = "\n".join(expected(text)) + "\n" if args.expected else text
     sys.stdout.buffer.write(out.encode("utf-8"))
     return 0

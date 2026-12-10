@@ -41,6 +41,8 @@ _LEFT = (
 )
 _DOMAIN_SUFFIX = re.compile(r"(?P<base>[^.]{1,64})\.(?P<dom>[A-Z0-9][A-Z0-9-]{1,14})")
 _STRENGTH_RANK: dict[str, int] = {"seed": 0, "strong": 1, "weak": 1, "confirm": 2}
+Twin = tuple[tuple[str, ...], tuple[str, ...], bool]
+_SUFFIX = re.compile(r"['’][^\W\d_]{1,9}(?![^\W_])")
 
 
 def _norm(text: str) -> str:
@@ -104,6 +106,9 @@ class Person:
     merged: tuple[tuple[str, bool, bool], ...] = ()
     # Words a TR pack cue saw with a case suffix that was cut ("Yılmaz'dır").
     uncut: tuple[str, ...] = ()
+    # Names an existing cue gave before a suffix was cut: (tokens, words, cap_common). Each
+    # keeps every variant it had, so the cut never redacts less.
+    twins: tuple[Twin, ...] = ()
 
     @property
     def key(self) -> str:
@@ -353,6 +358,7 @@ class Registry:
                     cap_common=cap_common,
                     packs=_group_packs(group),
                     uncut=_group_uncut(group),
+                    twins=_group_twins(group),
                 )
             )
         for group in single:
@@ -368,8 +374,14 @@ class Registry:
             if len(matches) == 1:
                 matches[0].seed = matches[0].seed or seed
                 matches[0].uncut += _group_uncut(group)
+                matches[0].twins += _group_twins(group)
                 continue
             if len(matches) > 1:
+                # The word is already an alias of each match. A form it was seen in before a
+                # suffix cut ("Deniz'ım") is kept for each of them in the same way.
+                for p in matches:
+                    p.uncut += _group_uncut(group)
+                    p.twins += _group_twins(group)
                 continue
             found = [
                 p
@@ -384,6 +396,7 @@ class Registry:
                 existing = any(not c.packs for c in group)
                 target.merged += ((group[0].words[0], seed, existing),)
                 target.uncut += _group_uncut(group)
+                target.twins += _group_twins(group)
                 continue
             basis = [c for c in group if not c.packs] or group
             best = min(basis, key=lambda c: (_STRENGTH_RANK[c.strength], c.order))
@@ -396,6 +409,7 @@ class Registry:
                     seed,
                     packs=_group_packs(group),
                     uncut=_group_uncut(group),
+                    twins=_group_twins(group),
                 )
             )
 
@@ -555,6 +569,10 @@ class Registry:
                 self._word_variants(word, True, variants, lambda _w: True)
             else:
                 self._word_variants(word, p.seed, variants, weak)
+        for toks, words, cap_common in dict.fromkeys(p.twins):
+            twin = Person(p.index, " ".join(toks), toks, words, p.seed, cap_common=cap_common)
+            for v, insensitive in self._person_aliases(twin)[0].items():
+                _put(variants, (v,), insensitive)
         return variants, base
 
     def _compile(self) -> None:
@@ -652,11 +670,29 @@ class Registry:
     def _alias_hits(self, sub: str, base: int) -> list[_Hit]:
         hits: list[_Hit] = []
         if self._alias_re is not None:
+            last = 0
             for m in self._alias_re.finditer(sub):
+                if m.start() < last:
+                    continue
                 pids = self._alias_index.get(_norm(m.group()))
                 if pids:
-                    hits.append(_Hit(base + m.start(), base + m.end(), "person", pids))
+                    last = self._suffix_end(self._alias_re, sub, m)
+                    hits.append(_Hit(base + m.start(), base + last, "person", pids))
         return hits
+
+    # A match whose last word goes on with a case suffix that is itself a variant
+    # ("Sol Nielsen" before "'dır" when "Nielsen'dır" is known) takes the suffix too, so a
+    # shorter match never leaves part of a longer variant in clear.
+    @staticmethod
+    def _suffix_end(pattern: re.Pattern[str], sub: str, m: re.Match[str]) -> int:
+        sm = _SUFFIX.match(sub, m.end())
+        if sm is None or not sm.group()[1:].islower():
+            return m.end()
+        start = m.end()
+        while start > m.start() and sub[start - 1].isalpha():
+            start -= 1
+        word = pattern.match(sub, start)
+        return sm.end() if word is not None and word.end() == sm.end() else m.end()
 
     def _spread_hits(self, sub: str, base: int) -> list[_Hit]:
         hits: list[_Hit] = []
@@ -873,6 +909,12 @@ def _weak_core(word: str) -> bool:
 
 def _group_uncut(group: Sequence[NameCandidate]) -> tuple[str, ...]:
     return tuple(dict.fromkeys(u for c in group for u in c.uncut))
+
+
+def _group_twins(group: Sequence[NameCandidate]) -> tuple[Twin, ...]:
+    return tuple(
+        dict.fromkeys((c.raw_tokens, c.raw_words, c.cap_common) for c in group if c.raw_tokens)
+    )
 
 
 def _group_packs(group: Sequence[NameCandidate]) -> frozenset[str]:

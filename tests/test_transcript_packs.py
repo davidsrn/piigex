@@ -475,12 +475,12 @@ def test_tr_suffix_is_cut() -> None:
     assert names("Merhaba Ayşe’cim!") == ["Ayşe"]
     out = red("Adım Ayşe Yılmaz'dır. Sonra Yılmaz geldi.")
     assert "Yılmaz" not in out
-    assert out.startswith("Adım {{PERSON_1}}'dır.")
+    assert out.startswith("Adım {{PERSON_1}}.")
 
 
 def test_tr_suffix_word_is_also_redacted_whole() -> None:
     out = red("Adım Ayşe Yılmaz'dır. Sonra Yılmaz'dır geldi.")
-    assert out == "Adım {{PERSON_1}}'dır. Sonra {{PERSON_1}} geldi."
+    assert out == "Adım {{PERSON_1}}. Sonra {{PERSON_1}} geldi."
 
 
 def test_tr_suffix_word_with_weak_stem_is_capitalized_only() -> None:
@@ -494,8 +494,42 @@ def test_tr_suffix_needs_a_two_letter_stem() -> None:
     assert out == "Benim adım {{PERSON_1}}. {{PERSON_1}} geldi."
 
 
-def test_tr_suffix_only_for_tr_cues() -> None:
-    assert names("my name is Ayşe Yılmaz'dır") == ["Ayşe Yılmaz'dır"]
+def test_tr_suffix_after_existing_cue() -> None:
+    assert names("my name is Ayşe Yılmaz'dır") == ["Ayşe Yılmaz"]
+    out = red("my name is Ayşe Yılmaz'dır. Yılmaz geldi.")
+    assert out == "my name is {{PERSON_1}}. {{PERSON_1}} geldi."
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Hi Ayşe Yılmaz'ın,", "Hi {{PERSON_1}},"),
+        ("I'm Ayşe Yılmaz’nin. Yılmaz geldi.", "I'm {{PERSON_1}}. {{PERSON_1}} geldi."),
+        ("Mrs Anna Kowalska'nın. Kowalska gitti.", "Mrs {{PERSON_1}}. {{PERSON_1}} gitti."),
+        ("Regards,\nAyşe Yılmaz'dan\n\nYılmaz", "Regards,\n{{PERSON_1}}\n\n{{PERSON_1}}"),
+    ],
+)
+def test_tr_suffix_after_each_existing_cue_kind(text: str, expected: str) -> None:
+    assert red(text) == expected
+
+
+def test_tr_suffix_after_existing_cue_keeps_the_whole_word() -> None:
+    out = red("my name is Ayşe Yılmaz'dır. Ayşe Yılmaz'dır geldi. yılmaz'dır gitti.")
+    assert out == "my name is {{PERSON_1}}. {{PERSON_1}} geldi. {{PERSON_1}} gitti."
+
+
+def test_existing_cue_keeps_possessive_and_apostrophe_names() -> None:
+    assert names("my name is Ana Ruiz's") == ["Ana Ruiz"]
+    assert red("my name is Ana Ruiz's. Ruiz came.") == (
+        "my name is {{PERSON_1}}'s. {{PERSON_1}} came."
+    )
+    assert names("my name is Jo O'Brien") == ["Jo O'Brien"]
+    assert red("my name is Jo O'Brien. O'Brien came.") == (
+        "my name is {{PERSON_1}}. {{PERSON_1}} came."
+    )
+    assert names("Hi Marta D'Angelo,") == ["Marta D'Angelo"]
+    assert red("Hi Marta D'Angelo,\nD'Angelo came.") == "Hi {{PERSON_1}},\n{{PERSON_1}} came."
+    assert names("Dear Ana D'arvenne,") == ["Ana D'arvenne"]
 
 
 # --- scoping in the registry -----------------------------------------------------------------
@@ -736,6 +770,24 @@ def test_corpus_redaction_with_packs_on_and_off(monkeypatch: pytest.MonkeyPatch)
             folded = lx.key(src)
             assert _pack_cue_in(src) or any(w in folded for w in pack_words), src
     assert changed > 0
+
+
+@pytest.mark.parametrize("suffixes", [False, True], ids=["plain", "suffixes"])
+def test_corpus_suffix_cut_only_adds_redaction(
+    monkeypatch: pytest.MonkeyPatch, suffixes: bool
+) -> None:
+    corpus = _script("gen_cue_corpus").build(suffixes=suffixes)
+    on = red(corpus)
+    monkeypatch.setattr(capture, "_CUT_EXISTING", False)
+    off = red(corpus)
+    src_lines, on_lines, off_lines = corpus.split("\n"), on.split("\n"), off.split("\n")
+    assert len(src_lines) == len(on_lines) == len(off_lines)
+    grown = 0
+    for src, a, b in zip(src_lines, on_lines, off_lines, strict=True):
+        before, after = _mask(src, b), _mask(src, a)
+        assert before <= after, src
+        grown += before != after
+    assert (grown > 0) == suffixes
 
 
 _WATCH_HEAD = r"(?<![^\W_])(?:"

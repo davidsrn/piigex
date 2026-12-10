@@ -276,6 +276,13 @@ class _Watch:
             for w, seed, existing in p.merged
             if (seed or existing) and not lx.is_common_like(w)
         ]
+        # The name an existing cue gave before a suffix was cut keeps its needle too.
+        persons += [
+            _name_needle(" ".join(toks))
+            for p in reg.persons
+            for toks, words, _cap in p.twins
+            if len(words) >= 2 or not lx.is_common_like(words[0])
+        ]
         accounts = [
             re.escape(lx.fold(v))
             for a in reg.accounts
