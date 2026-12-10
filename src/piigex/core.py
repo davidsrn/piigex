@@ -11,6 +11,7 @@ from typing import Any, NamedTuple
 from piigex._prefilter import CATEGORIES, plan_lanes, searchable, shape, stands_alone
 from piigex.detectors import get_detectors
 from piigex.detectors.base import Detector
+from piigex.strategies import Hash, Mask
 from piigex.tokens import TokenMap
 from piigex.types import Match
 
@@ -20,6 +21,43 @@ _SAFE_FLAGS = re.ASCII
 _WINDOW = 48
 _MAX_KEYWORD = 40
 _NO_HIT = 1 << 30
+
+
+Strategy = str | Mask | Hash | Callable[[Match], str]
+
+_TOKEN = "token"
+_MASK = "mask"
+_HASH = "hash"
+_CALL = "callable"
+
+
+def _strategy(strategy: object) -> tuple[str, Mask | Hash | Callable[[Match], str] | None]:
+    if isinstance(strategy, Mask):
+        return _MASK, strategy
+    if isinstance(strategy, Hash):
+        return _HASH, strategy
+    if isinstance(strategy, str):
+        if strategy == "token":
+            return _TOKEN, None
+        if strategy == "mask":
+            return _MASK, Mask()
+        if strategy == "hash":
+            raise ValueError('strategy="hash" needs a key: use strategy=Hash(key=...)')
+        raise ValueError(
+            f"unknown strategy {strategy!r}: use 'token', 'mask', Mask(...), Hash(...) "
+            "or a callable"
+        )
+    if isinstance(strategy, type) and issubclass(strategy, (Mask, Hash)):
+        raise TypeError(
+            f"strategy={strategy.__name__} is the class; pass an instance such as "
+            f"{strategy.__name__}(...)"
+        )
+    if callable(strategy):
+        return _CALL, strategy
+    raise TypeError(
+        "strategy must be 'token', 'mask', a Mask or Hash instance, or a callable, "
+        f"not {type(strategy).__name__}"
+    )
 
 
 def _format_key(k: object) -> str:
@@ -123,7 +161,15 @@ class Scrubber:
         token_format: str = "{{{name}}}",
         token_map: TokenMap | None = None,
         prefer: list[str] | None = None,
+        strategy: Strategy = "token",
     ) -> None:
+        kind, impl = _strategy(strategy)
+        self._kind = kind
+        self._mask: Mask | None = impl if isinstance(impl, Mask) else None
+        self._hash: Hash | None = impl if isinstance(impl, Hash) else None
+        self._fn: Callable[[Match], str] | None = None if isinstance(impl, (Mask, Hash)) else impl
+        if token_map is not None:
+            _check_token_map(kind, stable_tokens)
         self._validate = validate
         self._stable_tokens = stable_tokens
         self._token_format = token_format
@@ -136,6 +182,13 @@ class Scrubber:
             exclude=exclude,
         )
         self._det_by_name: dict[str, Detector] = {d.name: d for d in self._detectors}
+        # A mask hides these as a fixed run: a secret's tail or length, or a
+        # fragment of a longer value, must not show.
+        self._fixed_mask: frozenset[str] = frozenset(
+            d.name
+            for d in self._detectors
+            if d.region == "secrets" or d.value_group is not None or d.key_aware
+        )
         self._prefer_rank: dict[str, int] = {}
         if prefer:
             for d in self._detectors:
@@ -478,16 +531,27 @@ class Scrubber:
         return w
 
     def clean(self, text: str, *, token_map: TokenMap | None = None) -> str:
-        # Explicit if/else (not a ternary) because operator precedence makes the
-        # ternary form misread; this version was a deliberate fix for that.
-        if self._stable_tokens:  # noqa: SIM108
-            tm = token_map or self._persistent_token_map or TokenMap()
-        else:
-            tm = None
+        return self._clean_text(text, self._token_map(token_map))
 
+    def _token_map(self, token_map: TokenMap | None) -> TokenMap | None:
+        # The map a clean() or clean_json() call records into, or None.
+        kind = self._kind
+        if token_map is not None:
+            _check_token_map(kind, self._stable_tokens)
+            return token_map
+        persistent = self._persistent_token_map
+        if kind == _HASH:
+            return persistent
+        if kind == _TOKEN and self._stable_tokens:
+            return persistent if persistent is not None else TokenMap()
+        return None
+
+    def _clean_text(self, text: str, tm: TokenMap | None) -> str:
         matches = self.scan(text)
         if self._validate:
             matches = [m for m in matches if m.valid]
+        if self._kind == _MASK:
+            return self._mask_text(text, matches)
 
         parts: list[str] = []
         pos = 0
@@ -498,18 +562,72 @@ class Scrubber:
         parts.append(text[pos:])
         return "".join(parts)
 
+    def _mask_text(self, text: str, matches: list[Match]) -> str:
+        mask = self._mask
+        assert mask is not None
+        fixed = self._fixed_mask
+        # A main-scan match that kept its label over part of a value-group value
+        # (a credential) carries that part, so it is hidden as a fixed run too.
+        values = (
+            [(c.start, c.end) for c in self._grouped_candidates(text) if self._strong(c)]
+            if self._grouped and matches
+            else []
+        )
+        starts = [s for s, _ in values]
+        reach: list[int] = []
+        for _, e in values:
+            reach.append(max(reach[-1], e) if reach else e)
+        parts: list[str] = []
+        pos = 0
+        for m in matches:
+            parts.append(text[pos : m.start])
+            i = bisect_left(starts, m.end) - 1
+            if m.name in fixed or (i >= 0 and reach[i] > m.start):
+                parts.append(mask._fixed())
+            else:
+                parts.append(mask._apply(m.value))
+            pos = m.end
+        parts.append(text[pos:])
+        return "".join(parts)
+
     def _render(self, m: Match, tm: TokenMap | None) -> str:
-        if tm is not None:
-            det = self._det_by_name[m.name]
-            try:
-                normalized = det.normalize(m.value)
-            except Exception:
-                normalized = m.value
-            idx = tm.get(m.name, normalized)
-            effective = f"{m.token}_{idx}"
-        else:
-            effective = m.token
-        return self._token_format.replace("{name}", effective)
+        kind = self._kind
+        if kind != _TOKEN:
+            return self._render_other(kind, m, tm)
+        if tm is None:
+            return self._token_format.replace("{name}", m.token)
+        normalized = self._normalized(m)
+        idx = tm.get(m.name, normalized)
+        token = self._token_format.replace("{name}", f"{m.token}_{idx}")
+        tm._record(token, m.name, normalized, m.value)
+        return token
+
+    def _normalized(self, m: Match) -> str:
+        det = self._det_by_name[m.name]
+        try:
+            return det.normalize(m.value)
+        except Exception:
+            return m.value
+
+    def _render_other(self, kind: str, m: Match, tm: TokenMap | None) -> str:
+        if kind == _MASK:
+            mask = self._mask
+            assert mask is not None
+            return mask._fixed() if m.name in self._fixed_mask else mask._apply(m.value)
+        if kind == _HASH:
+            h = self._hash
+            assert h is not None
+            normalized = self._normalized(m)
+            token = self._token_format.replace("{name}", f"{m.token}_{h._digest(normalized)}")
+            if tm is not None:
+                tm._record(token, m.name, normalized, m.value)
+            return token
+        fn = self._fn
+        assert fn is not None
+        out = fn(m)
+        if not isinstance(out, str):
+            raise TypeError(f"strategy callable must return str, not {type(out).__name__}")
+        return out
 
     def _keyed_list(self, key: object, value: object) -> bool:
         det = self._keyed
@@ -541,28 +659,29 @@ class Scrubber:
         m = Match(det.name, det.token, 0, len(raw), raw, valid)
         return m if self._strong(m) else None
 
-    def clean_json(self, obj: Any) -> Any:
+    def clean_json(self, obj: Any, *, token_map: TokenMap | None = None) -> Any:
+        # One map for the whole object, so two fields never share a token for
+        # different values.
+        return self._clean_json(obj, self._token_map(token_map))
+
+    def _clean_json(self, obj: Any, tm: TokenMap | None) -> Any:
         if isinstance(obj, str):
-            return self.clean(obj)
+            return self._clean_text(obj, tm)
         if isinstance(obj, dict):
-            return {k: self._clean_json_item(k, v) for k, v in obj.items()}
+            return {k: self._clean_json_item(k, v, tm) for k, v in obj.items()}
         if isinstance(obj, list):
-            return [self.clean_json(v) for v in obj]
+            return [self._clean_json(v, tm) for v in obj]
         if isinstance(obj, tuple):
-            return tuple(self.clean_json(v) for v in obj)
+            return tuple(self._clean_json(v, tm) for v in obj)
         return obj
 
-    def _clean_json_item(self, key: object, value: Any) -> Any:
+    def _clean_json_item(self, key: object, value: Any, tm: TokenMap | None) -> Any:
         if self._keyed_list(key, value):
-            items = [self._clean_json_item(key, v) for v in value]
+            items = [self._clean_json_item(key, v, tm) for v in value]
             return items if isinstance(value, list) else tuple(items)
         m = self._json_secret(key, value)
         if m is None:
-            return self.clean_json(value)
-        if self._stable_tokens:  # noqa: SIM108
-            tm = self._persistent_token_map or TokenMap()
-        else:
-            tm = None
+            return self._clean_json(value, tm)
         return self._render(m, tm)
 
     def scan_json(self, obj: Any) -> list[Match]:
@@ -597,6 +716,13 @@ class Scrubber:
             results.append(dataclasses.replace(secret, path=path))
             return
         self._scan_json_walk(value, path, results)
+
+
+def _check_token_map(kind: str, stable_tokens: bool) -> None:
+    if kind in (_MASK, _CALL):
+        raise ValueError(f"token_map does not apply to the {kind} strategy")
+    if kind == _TOKEN and not stable_tokens:
+        raise ValueError("token_map needs stable_tokens=True")
 
 
 class _Bucket(NamedTuple):
