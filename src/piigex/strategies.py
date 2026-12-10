@@ -1,10 +1,21 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from piigex.detectors.base import Detector
 
 __all__ = ["Hash", "Mask"]
 
 _FIXED = 8
+# Digest forms. "exact": secrets are case-sensitive, so the text is hashed as is.
+# "text": emails and IP addresses, where a separator is part of the value.
+# "compact": structured identifiers, whose separators and case are formatting.
+_EXACT = "exact"
+_TEXT = "text"
+_COMPACT = "compact"
+_TEXT_FORM_DETECTORS = frozenset({"intl_email", "intl_ipv4", "intl_ipv6"})
 
 
 def _hidden(c: str) -> bool:
@@ -61,20 +72,33 @@ class Hash:
         ):
             raise ValueError("Hash length must be an integer from 12 to 64")
 
-    def _digest(self, value: str) -> str:
+    def _digest(self, value: str, form: str = _COMPACT) -> str:
         # Loaded on first use, so `import piigex` does not pay for OpenSSL.
         import hashlib
         import hmac
 
-        data = _canonical(value).encode("utf-8", errors="surrogatepass")
+        data = _canonical(value, form).encode("utf-8", errors="surrogatepass")
         return hmac.new(self.key, data, hashlib.sha256).hexdigest()[: self.length]
 
 
-def _canonical(value: str) -> str:
-    # Depends on the matched text only, never on the detector, so a value keeps
-    # its digest when it changes label. Case and separators do not count.
+def _digest_form(det: Detector) -> str:
+    # The form follows the detector's class, not its own normalize(), so the
+    # detectors that can share a value (docs/collisions.md) share a form and a
+    # relabel keeps the digest.
+    if det.region == "secrets" or det.value_group is not None or det.key_aware:
+        return _EXACT
+    if det.name in _TEXT_FORM_DETECTORS:
+        return _TEXT
+    return _COMPACT
+
+
+def _canonical(value: str, form: str = _COMPACT) -> str:
+    if form == _EXACT:
+        return value
     import unicodedata
 
     folded = unicodedata.normalize("NFKC", value).casefold()
+    if form == _TEXT:
+        return folded
     kept = "".join(c for c in folded if c.isalnum())
     return kept or folded

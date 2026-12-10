@@ -11,7 +11,7 @@ from typing import Any, NamedTuple
 from piigex._prefilter import CATEGORIES, plan_lanes, searchable, shape, stands_alone
 from piigex.detectors import get_detectors
 from piigex.detectors.base import Detector
-from piigex.strategies import Hash, Mask, _canonical
+from piigex.strategies import Hash, Mask, _canonical, _digest_form
 from piigex.tokens import TokenMap
 from piigex.types import Match
 
@@ -184,6 +184,7 @@ class Scrubber:
         self._det_by_name: dict[str, Detector] = {d.name: d for d in self._detectors}
         # A mask hides these as a fixed run: a secret's tail or length, or a
         # fragment of a longer value, must not show.
+        self._digest_forms: dict[str, str] = {d.name: _digest_form(d) for d in self._detectors}
         self._fixed_mask: frozenset[str] = frozenset(
             d.name
             for d in self._detectors
@@ -617,9 +618,11 @@ class Scrubber:
         if kind == _HASH:
             h = self._hash
             assert h is not None
-            token = self._token_format.replace("{name}", f"{m.token}_{h._digest(m.value)}")
+            form = self._digest_forms[m.name]
+            digest = h._digest(m.value, form)
+            token = self._token_format.replace("{name}", f"{m.token}_{digest}")
             if tm is not None:
-                tm._record(token, m.name, _canonical(m.value), m.value)
+                tm._record(token, m.name, _canonical(m.value, form), m.value)
             return token
         fn = self._fn
         assert fn is not None

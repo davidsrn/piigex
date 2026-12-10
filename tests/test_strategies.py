@@ -10,6 +10,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable, Iterator
+from pathlib import Path
 from typing import Any, ClassVar
 
 import pytest
@@ -20,7 +21,7 @@ from piigex._valuemap import MAP_WARNING, TOKEN_RE
 from piigex.detectors import _REGISTRY, get_registry, register
 from piigex.detectors.base import Detector
 from piigex.presets import SECRET_DETECTORS
-from piigex.strategies import Hash, Mask, _canonical
+from piigex.strategies import Hash, Mask, _canonical, _digest_form
 
 # All identifiers are published test samples; names and keys are fictional.
 
@@ -303,7 +304,7 @@ def test_hash_is_hmac_sha256_of_canonical_text() -> None:
     ],
 )
 def test_hash_canonical_form(value: str, canonical: str) -> None:
-    assert _canonical(value) == canonical
+    assert _canonical(value) == canonical == _canonical(value, "compact")
     assert Hash(key=KEY)._digest(value) == _hex(canonical)
 
 
@@ -404,9 +405,90 @@ def test_every_documented_collision_keeps_its_digest() -> None:
             label, d = _hash_label(sample, sample, prefer=[name])
             assert label == name, (sample, name)
             digests.add(d)
-        assert digests == {_hex(_canonical(sample))}, sample
+        form = _digest_form(reg[accepting[0]])
+        assert digests == {_hex(_canonical(sample, form))}, sample
         covered.update((x, y) for i, x in enumerate(accepting) for y in accepting[i + 1 :])
     assert set(pairs) <= covered
+
+
+def test_documented_collision_pairs_share_a_digest_form() -> None:
+    # A relabel keeps the digest only when both labels hash the same form.
+    reg = get_registry()
+    rows = re.findall(
+        r"^\| `(\w+)` \| `(\w+)` \| \d+ \|$",
+        (Path(__file__).resolve().parent.parent / "docs" / "collisions.md").read_text(
+            encoding="utf-8"
+        ),
+        re.MULTILINE,
+    )
+    assert len(rows) > 40
+    assert set(rows) == set(_collisions_script().collisions())
+    for a, b in rows:
+        assert _digest_form(reg[a]) == _digest_form(reg[b]), (a, b)
+
+
+def test_digest_forms_by_detector_class() -> None:
+    reg = get_registry()
+    forms = {name: _digest_form(d) for name, d in reg.items()}
+    assert {n for n, f in forms.items() if f == "text"} == {"intl_email", "intl_ipv4", "intl_ipv6"}
+    assert {n for n, f in forms.items() if f == "exact"} == {
+        n for n, d in reg.items() if d.region == "secrets"
+    }
+    assert forms["es_dni"] == forms["intl_iban"] == forms["us_phone"] == "compact"
+
+
+@pytest.mark.parametrize(
+    "first,second",
+    [
+        ("ab@cd.example.com", "abc@d.example.com"),
+        ("ana.ruiz@example.com", "anaruiz@example.com"),
+        ("1.11.1.1", "11.1.1.1"),
+        ("2001:db8::12:3", "2001:db8:1::23"),
+        ("https://bob:pw1@host/x", "https://bo:bpw1@host/x"),
+        ("DB_PASSWORD=Hunter22x", "DB_PASSWORD=hunter22x"),
+    ],
+)
+def test_distinct_values_get_distinct_pseudonyms(first: str, second: str) -> None:
+    dets = ["intl_email", "intl_ipv4", "intl_ipv6", *SECRET_DETECTORS]
+    tm = TokenMap()
+    text = f"one {first} two {second} end"
+    out = Scrubber(detectors=dets, strategy=Hash(key=KEY), token_map=tm).clean(text)
+    tokens = re.findall(r"\{\{[A-Za-z0-9_]+\}\}", out)
+    assert len(tokens) == 2 and tokens[0] != tokens[1]
+    assert restore(out, tm.to_map()) == text
+
+
+def test_email_case_variants_share_a_digest() -> None:
+    s = Scrubber(detectors=["intl_email"], strategy=Hash(key=KEY))
+    a, b = s.clean("Ana.Ruiz@Example.com ana.ruiz@example.com").split()
+    assert a == b == "{{EMAIL_" + _hex("ana.ruiz@example.com") + "}}"
+
+
+def test_secrets_differing_in_case_get_different_digests() -> None:
+    h = Hash(key=KEY)
+    assert h._digest("Hunter22x", "exact") != h._digest("hunter22x", "exact")
+    assert h._digest("Hunter22x", "exact") == _hex("Hunter22x")
+    token = "ghp_" + ALNUM36
+    s = Scrubber(detectors=list(SECRET_DETECTORS), strategy=Hash(key=KEY))
+    upper = s.clean(f"x {token}")
+    lower = s.clean(f"x {token[:4] + token[4:].lower()}")
+    assert upper.startswith("x {{SECRETS_GITHUB_TOKEN_") and lower.startswith(
+        "x {{SECRETS_GITHUB_TOKEN_"
+    )
+    assert upper != lower
+    assert upper == "x {{SECRETS_GITHUB_TOKEN_" + _hex(token) + "}}"
+
+
+def test_keyed_json_secret_is_hashed_exactly() -> None:
+    s = Scrubber(detectors=["secrets_assignment"], strategy=Hash(key=KEY))
+    out = s.clean_json({"password": "Hunter22x", "api_key": "hunter22x"})
+    assert out["password"] == "{{SECRETS_ASSIGNMENT_" + _hex("Hunter22x") + "}}"
+    assert out["password"] != out["api_key"]
+
+
+def test_value_group_fragments_are_hashed_exactly(fragments: list[str]) -> None:
+    s = Scrubber(detectors=fragments, strategy=Hash(key=KEY))
+    assert s.clean("SECRET=ab1234;x").startswith("SECRET={{TEST_STRATEGY_KV_" + _hex("ab") + "}}")
 
 
 def _collisions_script() -> Any:
@@ -477,7 +559,7 @@ def test_hash_is_frozen_and_comparable() -> None:
 
 
 def test_forced_digest_collision_names_detector_only(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(Hash, "_digest", lambda self, value: "0" * 12)
+    monkeypatch.setattr(Hash, "_digest", lambda self, value, form="compact": "0" * 12)
     tm = TokenMap()
     s = Scrubber(strategy=Hash(key=KEY), token_map=tm)
     with pytest.raises(ValueError) as info:
@@ -494,7 +576,7 @@ def test_forced_digest_collision_names_detector_only(monkeypatch: pytest.MonkeyP
 
 
 def test_forced_collision_across_detectors_names_both(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(Hash, "_digest", lambda self, value: "0" * 12)
+    monkeypatch.setattr(Hash, "_digest", lambda self, value, form="compact": "0" * 12)
     tm = TokenMap()
     s = Scrubber(strategy=Hash(key=KEY), token_map=tm, token_format="[{name}]")
     tm._record("[ES_DNI_000000000000]", "other_det", "x", "x")
