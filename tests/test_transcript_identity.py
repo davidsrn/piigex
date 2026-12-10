@@ -535,33 +535,51 @@ def test_bench_transcript_registers_no_person() -> None:
 
 # --- adversarial input -----------------------------------------------------------------------
 
+# (prefix, repeated unit, suffix, n): the text holds the unit n times, then 4n times. The
+# time for 4n must stay under 7 times the time for n (a quadratic scan takes 16 times), so
+# the check holds whatever the size.
 ADVERSARIAL = [
-    "Ana Ruiz <ar@example.com> " * 8_000,
-    "Ana Ruiz,ana@example.com\n" * 8_000,
-    "x, " * 50_000 + "ana@example.com",
-    '"first_name": "Ana", ' * 8_000,
-    '"last_name": "Ruiz", ' * 8_000,
-    "owner: " + " " * 100_000 + "x",
-    "owner:\n" + "  - Ana Ruiz\n" * 5_000,
-    "maintainers:\n" * 5_000,
-    "42\tAna Ruiz\n" * 5_000,
-    "From: " + "Ana Ruiz <ar@example.com>; " * 8_000,
-    "3f1c2a9e (" + "Ana " * 30_000,
-    "author Ana Ruiz\n" * 5_000,
-    "Ana Ruiz (3):\n" * 5_000,
-    "This is " * 5_000,
-    "[" * 50_000 + '"name": "Ana Ruiz"',
-    "maintainers:\n" + "  - name: Ana Ruiz\n" * 5_000,
-    "- maintainers:\n" * 5_000,
-    "maintainers:\n" + "- Ana Ruiz\n" * 5_000,
-    "     1→" + "x" * 10 + "\n" + "     2→owner: Ana Ruiz\n" * 5_000,
+    ("", "Ana Ruiz <ar@example.com> ", "", 5_000),
+    ("", "Ana Ruiz,ana@example.com\n", "", 5_000),
+    ("", "x, ", "ana@example.com", 25_000),
+    ("", '"first_name": "Ana", ', "", 5_000),
+    ("", '"last_name": "Ruiz", ', "", 5_000),
+    ("owner: ", " ", "x", 50_000),
+    ("owner:\n", "  - Ana Ruiz\n", "", 5_000),
+    ("", "maintainers:\n", "", 5_000),
+    ("", "42\tAna Ruiz\n", "", 5_000),
+    ("From: ", "Ana Ruiz <ar@example.com>; ", "", 5_000),
+    ("3f1c2a9e (", "Ana ", "", 15_000),
+    ("", "author Ana Ruiz\n", "", 5_000),
+    ("", "Ana Ruiz (3):\n", "", 5_000),
+    ("", "This is ", "", 5_000),
+    ("", "[", '"name": "Ana Ruiz"', 25_000),
+    ("maintainers:\n", "  - name: Ana Ruiz\n", "", 5_000),
+    ("", "- maintainers:\n", "", 5_000),
+    ("maintainers:\n", "- Ana Ruiz\n", "", 5_000),
+    ("     1→xxxxxxxxxx\n", "     2→owner: Ana Ruiz\n", "", 5_000),
 ]
 
 
-@pytest.mark.parametrize("text", ADVERSARIAL, ids=lambda t: repr(t[:20]))
-def test_identity_anchors_are_fast_on_adversarial_input(text: str) -> None:
-    segs = formats.read_segments(text, "text")
-    assert cpu_per_call(capture.capture, segs) < 1.0
+@pytest.mark.parametrize(("prefix", "unit", "suffix", "n"), ADVERSARIAL, ids=lambda v: repr(v)[:20])
+def test_identity_anchors_are_linear_on_adversarial_input(
+    prefix: str, unit: str, suffix: str, n: int
+) -> None:
+    small = formats.read_segments(prefix + unit * n + suffix, "text")
+    large = formats.read_segments(prefix + unit * (4 * n) + suffix, "text")
+    # The fastest of three alternating runs keeps a busy machine from skewing the ratio, and
+    # a ratio spoiled by a burst of load is measured again: a quadratic scan fails every time.
+    ratios: list[float] = []
+    for _attempt in range(3):
+        t_small = t_large = float("inf")
+        for _ in range(3):
+            t_small = min(t_small, cpu_per_call(capture.capture, small, at_least=0.2))
+            t_large = min(t_large, cpu_per_call(capture.capture, large, at_least=0.2))
+        assert t_large < 5.0
+        ratios.append(t_large / t_small)
+        if ratios[-1] < 7:
+            return
+    pytest.fail(f"4n/n time ratios {ratios} are all 7 or more")
 
 
 # --- review round 1 --------------------------------------------------------------------------
@@ -672,3 +690,48 @@ def test_identity_cache_is_cleared_after_capture() -> None:
     capture.capture(formats.read_segments("Ana Ruiz <ar@example.com>", "text"))
     assert capture._identity_shape.cache_info().currsize == 0
     assert capture.identity_name("Ana Ruiz " * 30) is None
+
+
+# --- review round 2 --------------------------------------------------------------------------
+
+
+def test_single_word_keep_is_kept_when_an_identity_person_absorbs_it() -> None:
+    # dev: "My name is Will.\nWill Nowak <{{EMAIL_1}}>\nWill left." with kept=1.
+    res = red("My name is Will.\nWill Nowak <wn@example.com>\nWill left.", keep=["Will"])
+    lines = res.text.split("\n")
+    assert lines[0] == "My name is Will."
+    assert lines[2] == "Will left."
+    assert res.report["kept"] >= 1
+
+
+@pytest.mark.parametrize("word", ["Ping", "Ask", "Via", "Maintainer"])
+def test_contact_word_before_a_name_is_not_part_of_it(word: str) -> None:
+    text = f"{word} Ana Ruiz <ar@example.com>\nAna Ruiz called."
+    assert registered(text) == ["Ana Ruiz"]
+    assert red(text).text == f"{word} {{{{PERSON_1}}}} <{{{{EMAIL_1}}}}>\n{{{{PERSON_1}}}} called."
+    kept = red(text, keep=["Ana Ruiz"])
+    assert kept.text == f"{word} Ana Ruiz <{{{{EMAIL_1}}}}>\nAna Ruiz called."
+    assert kept.report["kept"] == 1
+
+
+def test_greeting_before_a_name_is_dropped() -> None:
+    assert registered("Hello Ana Ruiz <ar@example.com>") == ["Ana Ruiz"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Sent by Ana Ruiz <ar@example.com>",
+        "Approved by Ana Ruiz <ar@example.com>",
+        "Forwarded from Ana Ruiz <ar@example.com>",
+        "Reach out to Ana Ruiz <ar@example.com>",
+        "Talk to Ana Ruiz <ar@example.com>",
+        "Ana Ruiz <ar\uff20example.com>",
+    ],
+)
+def test_known_limits_register_nothing_as_on_dev(text: str) -> None:
+    assert registered(text) == []
+
+
+def test_header_value_after_a_no_break_space() -> None:
+    assert red("owner:\u00a0Ana Ruiz").text == "owner:\u00a0{{PERSON_1}}"
