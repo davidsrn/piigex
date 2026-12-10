@@ -212,6 +212,12 @@ they produce more false positives. Turn them on by name with `detectors=[...]`.
 
 Countries with VAT coverage only (via `intl_eu_vat`): CY, LU, MT.
 
+The compact 9-digit form of `us_ssn` has no separator or keyword to anchor it, and the
+check only rules out a few area, group and serial values. About 89% of random 9-digit
+strings pass it (200,000 samples, seed 20261210), so a bare 9-digit number is usually
+redacted as an SSN. It is redacted even when the label should be another detector's;
+see [docs/collisions.md](docs/collisions.md) for label ties.
+
 Opt-in detectors (default disabled, `feasibility="medium"`):
 - Phone: `intl_phone_e164`, `es_phone`, `it_phone`, `fr_phone`, `de_phone`, `pt_phone`, `nl_phone`, `be_phone`, `us_phone`
 - Shape-only IDs: `es_passport`, `es_matricula`, `fr_cni`, `pt_passport`, `nl_passport`, `be_ogm_vcs_delimited`, `us_passport`
@@ -235,7 +241,7 @@ Opt-in detectors (default disabled, `feasibility="medium"`):
 Enable them by name: `Scrubber(detectors=["us_phone", "us_passport", ...])`. They
 stay off by default because phone numbers and shape-only IDs are noisier, and a
 bare 8- or 9-digit number with a mod-10 or mod-11 check passes by chance far too
-often: about 45% of valid TFNs and ACNs also pass `us_ssn`, and every valid
+often: about 89% of valid 9-digit TFNs and ACNs also pass `us_ssn`, and every valid
 compact Israeli ID number is also a valid `fr_siren`. The
 `regions` and `min_feasibility` parameters only narrow the default set, so they
 cannot enable a `default_enabled=False` detector on their own.
@@ -253,20 +259,20 @@ adds a further 560 MB.
 
 | Library | Approach | Net install size | Structured IDs | Requires ML |
 |---------|----------|------------------|----------------|-------------|
-| **piigex** | regex + checksum | **~6 MB** | 127 (93 default + 34 opt-in) | No |
+| **piigex** | regex + checksum | **~7.7 MB** | 127 (93 default + 34 opt-in) | No |
 | commonregex | regex only | ~6 KB | None | No |
 | piiregex | regex only | ~4 KB | None | No |
 | scrubadub | regex + optional NLP | ~335 MB | Limited (IBAN only) | Optional |
 | Microsoft Presidio | NLP + ML | ~200 MB + model | Via custom recognizers | Yes (default) |
 
-Size breakdown for piigex: a fresh wheel install measured piigex at 1.13 MB including
-bytecode, plus 4.21 MB for `python-stdnum`, about 5.3 MB in total. scrubadub 2.x
+Size breakdown for piigex: in a fresh venv, the 0.9.0 wheel installs 2.2 MB for piigex
+including bytecode, plus 5.5 MB for `python-stdnum` 2.2, about 7.7 MB in total. scrubadub 2.x
 pulls in scipy, numpy, scikit-learn, phonenumbers, faker, nltk, regex, and dateparser
 as transitive dependencies. Most of its install weight is
 that ML/data stack, not the detection code.
 
-Throughput: the default `Scrubber().clean` ran at a median of 3.7 MB/s on a 10 MB mixed
-corpus, and 1.9 MB/s with all 127 detectors on. These are the medians of three runs
+Throughput: the default `Scrubber().clean` ran at a median of 3.7 MB/s <!-- BENCH_TODO: default figure --> on a 10 MB mixed
+corpus, and 1.9 MB/s <!-- BENCH_TODO: all-detectors figure --> with all 127 detectors on. These are the medians of three runs
 of the benchmark, measured on a slow Windows 11 virtual machine. Run
 `python scripts/bench.py` to get a figure for your machine;
 [docs/benchmarks.md](docs/benchmarks.md) has the details. The other libraries were not
@@ -312,7 +318,7 @@ replaced by `clean()`.
 `validate=False`: shape-match only. This is useful for catching likely PII even when
 the value is truncated or encoded.
 
-Matching ignores how a value is typed. No-break and other Unicode spaces count as
+Matching tolerates common ways of typing a value. No-break and other Unicode spaces count as
 spaces, full-width and Arabic-Indic digits as ASCII digits, and zero-width characters
 are skipped, while offsets and `Match.value` stay those of the original text. IBANs
 also match in lowercase or with `-` and `.` groups, DNIs as `12.345.678-Z` or
