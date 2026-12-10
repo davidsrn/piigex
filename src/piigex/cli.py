@@ -293,6 +293,49 @@ def _emit(path: str | None, text: str, data: bytes) -> None:
     buf.flush()
 
 
+class _ListFileError(Exception):
+    pass
+
+
+def _read_list_file(path: str, what: str) -> list[str]:
+    # One entry per line; blank lines and # comments are skipped. The message names the
+    # path only, never the content or the exception text.
+    try:
+        data = Path(path).read_bytes()
+    except OSError as exc:
+        raise _ListFileError(
+            f"cannot read {what} {path}: {exc.strerror or 'cannot open the file'}"
+        ) from None
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise _ListFileError(f"cannot read {what} {path}: not UTF-8") from None
+    lines = (line.strip() for line in text.split("\n"))
+    return [line for line in lines if line and not line.startswith("#")]
+
+
+def _list_file_refusal(args: argparse.Namespace) -> str | None:
+    for option, paths, what in (
+        ("--names-file", args.names_files, "names file"),
+        ("--keep-file", args.keep_files, "keep file"),
+    ):
+        for path in paths:
+            if path == "-":
+                return f"{option} needs a file path, not '-'"
+            if _same_file(path, args.output):
+                return f"the {what} {path} is also the output"
+            if _same_file(path, args.map_path):
+                return f"the {what} {path} is also the map"
+    return None
+
+
+def _overlap(names: list[str], keep: list[str]) -> int:
+    from piigex.transcript.registry import name_key
+
+    kept = {k for k in map(name_key, keep) if k}
+    return len({k for k in map(name_key, names) if k} & kept)
+
+
 def _cmd_transcript(args: argparse.Namespace) -> int:
     from piigex.transcript.redactor import (
         TranscriptRedactor,
@@ -314,8 +357,26 @@ def _cmd_transcript(args: argparse.Namespace) -> int:
     if _same_file(args.map_path, args.output):
         _err("the map and the output must be different files")
         return 2
+    refusal = _list_file_refusal(args)
+    if refusal:
+        _err(f"{refusal}; nothing written")
+        return 2
+    names = list(args.names)
+    keep = list(args.keep)
+    try:
+        for path in args.names_files:
+            names += _read_list_file(path, "names file")
+        for path in args.keep_files:
+            keep += _read_list_file(path, "keep file")
+    except _ListFileError as exc:
+        _err(f"{exc}; nothing written")
+        return 2
+    both = _overlap(names, keep)
+    if both:
+        _err(f"warning: {both} name(s) are in both --name and --keep; they are redacted")
     redactor = TranscriptRedactor(
-        names=args.names,
+        names=names,
+        keep=keep,
         self_identity=args.self_identity,
         redact_remotes=args.redact_remotes,
         detectors=_csv(args.detectors),
@@ -498,6 +559,31 @@ def _add_transcript_parser(sub: Any) -> None:
         dest="names",
         metavar="FULL NAME",
         help="A person to redact in every form. Repeat for more people.",
+    )
+    p.add_argument(
+        "--names-file",
+        action="append",
+        default=[],
+        dest="names_files",
+        metavar="FILE",
+        help="A UTF-8 file of people to redact, one full name per line (# starts a comment).",
+    )
+    p.add_argument(
+        "--keep",
+        action="append",
+        default=[],
+        dest="keep",
+        metavar="FULL NAME",
+        help="A name automatic finding must not take for a person (a place, product or "
+        "team). Matches the whole name. Repeat for more.",
+    )
+    p.add_argument(
+        "--keep-file",
+        action="append",
+        default=[],
+        dest="keep_files",
+        metavar="FILE",
+        help="A UTF-8 file of --keep names, one per line.",
     )
     p.add_argument(
         "--self",
