@@ -16,6 +16,7 @@ class EidDetector(Detector):
     region = "be"
     feasibility = "high"
     default_enabled = True
+    context = ("eid", "eid card", "identiteitskaart", "carte d'identité", "kaartnummer")
 
     pattern = re.compile(r"(?<!\d)\d{12}(?!\d)", re.ASCII)
 

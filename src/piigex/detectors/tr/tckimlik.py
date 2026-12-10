@@ -14,6 +14,7 @@ class TckimlikDetector(Detector):
     region = "tr"
     feasibility = "high"
     default_enabled = True
+    context = ("tc kimlik", "t c kimlik", "tckn", "kimlik")
 
     pattern = re.compile(
         r"(?<![A-Za-z0-9+])[1-9]\d{10}(?![A-Za-z0-9])",

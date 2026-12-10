@@ -18,6 +18,7 @@ class HrOibDetector(Detector):
     region = "hr"
     feasibility = "high"
     default_enabled = True
+    context = ("oib", "osobni identifikacijski broj")
 
     pattern = re.compile(r"(?<!\d)\d{11}(?!\d)", re.ASCII)
 

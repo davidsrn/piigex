@@ -16,6 +16,7 @@ class VatDetector(Detector):
     region = "de"
     feasibility = "high"
     default_enabled = True
+    context = ("vat", "ust id", "ust idnr", "ustid", "ustidnr", "umsatzsteuer id")
 
     pattern = re.compile(r"(?<![A-Za-z0-9])DE\d{9}(?![A-Za-z0-9])", re.ASCII)
 

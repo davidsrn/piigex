@@ -17,6 +17,7 @@ class SsnDetector(Detector):
     region = "us"
     feasibility = "high"
     default_enabled = True
+    context = ("ssn", "social security")
 
     pattern = re.compile(
         r"(?<![A-Za-z0-9])(?:\d{3}-\d{2}-\d{4}|\d{9})(?![A-Za-z0-9])",

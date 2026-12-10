@@ -17,6 +17,7 @@ class PartitaIvaDetector(Detector):
     region = "it"
     feasibility = "high"
     default_enabled = True
+    context = ("partita iva", "p iva", "piva", "vat")
 
     pattern = re.compile(r"(?<!\d)\d{11}(?!\d)", re.ASCII)
 

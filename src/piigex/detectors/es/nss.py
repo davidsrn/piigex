@@ -19,6 +19,7 @@ class NssDetector(Detector):
     region = "es"
     feasibility = "high"
     default_enabled = True
+    context = ("nss", "naf", "seguridad social")
 
     pattern = re.compile(r"(?<!\d)\d{2}[/ ]?\d{7,8}[/ ]?\d{2}(?!\d)", re.ASCII)
 

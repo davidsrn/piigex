@@ -18,6 +18,7 @@ class CzDicDetector(Detector):
     region = "cz"
     feasibility = "high"
     default_enabled = True
+    context = ("dič", "dic", "vat")
 
     pattern = re.compile(r"(?<![A-Za-z0-9])CZ\d{8,10}(?![A-Za-z0-9])", re.ASCII)
 

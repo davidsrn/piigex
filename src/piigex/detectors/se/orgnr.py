@@ -18,6 +18,7 @@ class SeOrgnrDetector(Detector):
     region = "se"
     feasibility = "high"
     default_enabled = True
+    context = ("orgnr", "org nr", "organisationsnummer")
 
     pattern = re.compile(r"(?<!\d)\d{6}-\d{4}(?!\d)", re.ASCII)
 
