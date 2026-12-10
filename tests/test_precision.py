@@ -382,3 +382,22 @@ def test_probe_rows_have_no_redactions() -> None:
     s = Scrubber()
     for row in ("lat", "backup", "bic"):
         assert probe.redacted(s, row, 2000)[0] == 0, row
+
+
+def test_utf8_audit_sees_key_hint(monkeypatch: pytest.MonkeyPatch) -> None:
+    from piigex.transcript import redactor
+
+    seen: list[str | None] = []
+    count = redactor._StrayCheck.count_utf8
+
+    def spy(self: redactor._StrayCheck, text: str) -> int:
+        seen.append(getattr(self.scrubber, "hint", None))
+        return count(self, text)
+
+    monkeypatch.setattr(redactor._StrayCheck, "count_utf8", spy)
+    # More Windows-1252 bytes than UTF-8 sequences: read as cp1252, audited as UTF-8 too.
+    data = '{"bic": "DEUTDEDB", "note": "café ñandú '.encode("cp1252") + b'\xc3\xa9"}'
+    result = TranscriptRedactor().redact_bytes(data, format="json")
+    assert result.report["encoding"] == "cp1252"
+    assert "{{BIC_1}}" in result.text
+    assert "bic" in seen

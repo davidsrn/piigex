@@ -211,6 +211,12 @@ class _MemoScrubber(Scrubber):
     def scan(self, text: str) -> list[Match]:
         return self._scan(text, self.hint)
 
+    def _clean_text(self, text: str, tm: TokenMap | None, hint: str | None = None) -> str:
+        # clean() and clean_json() take their hint from the argument, not from
+        # self.hint, so they must not run while a segment's hint is set.
+        assert self.hint is None, "clean() would drop the segment's key hint"
+        return super()._clean_text(text, tm, hint)
+
     def _scan(self, text: str, hint: str | None) -> list[Match]:
         key = (text, hint)
         hit = self._memo.get(key)
@@ -423,7 +429,7 @@ class TranscriptRedactor:
     # --- pipeline -------------------------------------------------------------------------
 
     def _utf8_hits(
-        self, alt: str, output: str, fmt: Format, reg: Registry, scrubber: Scrubber
+        self, alt: str, output: str, fmt: Format, reg: Registry, scrubber: _MemoScrubber
     ) -> int:
         # Read the redacted Windows-1252 output back as UTF-8 and count what the
         # registries, watchers and detectors find there that touches a character
@@ -439,9 +445,12 @@ class TranscriptRedactor:
             alt_segments, names=self.names, keep=self.keep, redact_remotes=self.redact_remotes
         )
         check = _StrayCheck([reg, alt_reg], scrubber)
-        return sum(check.count_utf8(s.text) for s in out_segments) + sum(
-            check.count_utf8(k) for k in keys
-        )
+        hits = 0
+        for seg in out_segments:
+            scrubber.hint = _key_hint(seg)
+            hits += check.count_utf8(seg.text)
+        scrubber.hint = None
+        return hits + sum(check.count_utf8(k) for k in keys)
 
     def _detectors(self) -> list[Detector]:
         if self.detectors is not None:
