@@ -149,6 +149,12 @@ def _merge_invalid(valid: list[Match], invalid: list[Match]) -> list[Match]:
 
 
 class Scrubber:
+    """Find PII with a chosen set of detectors and replace it.
+
+    With no arguments it uses the default-on detectors; ``detectors=`` names an exact
+    set, opt-in ones included. ``strategy=`` picks what replaces a match.
+    """
+
     def __init__(
         self,
         detectors: list[str] | None = None,
@@ -890,16 +896,20 @@ def _get_default() -> Scrubber:
 
 
 def scan(text: str) -> list[Match]:
+    """Return the matches the default Scrubber finds in ``text``, in order."""
     return _get_default().scan(text)
 
 
 def clean(text: str) -> str:
+    """Return ``text`` with each valid match replaced by its token (default Scrubber)."""
     return _get_default().clean(text)
 
 
 def clean_json(obj: Any) -> Any:
+    """Return a copy of ``obj`` with its string values cleaned (default Scrubber)."""
     return _get_default().clean_json(obj)
 
 
 def scan_json(obj: Any) -> list[Match]:
+    """Return the matches in the string values of ``obj``, each with its dotted path."""
     return _get_default().scan_json(obj)

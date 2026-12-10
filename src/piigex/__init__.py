@@ -1,3 +1,5 @@
+"""Detect and redact structured PII with regex and checksum validation."""
+
 from importlib.metadata import PackageNotFoundError, version
 from typing import TYPE_CHECKING, Any
 

@@ -1,3 +1,5 @@
+"""Replacement strategies for ``Scrubber(strategy=...)``: ``Mask`` and ``Hash``."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -25,6 +27,11 @@ def _hidden(c: str) -> bool:
 
 @dataclass(frozen=True)
 class Mask:
+    """Hide each letter and digit behind ``char``, keeping the last ``keep`` visible.
+
+    Secrets and partial values become a fixed run of ``char`` instead.
+    """
+
     keep: int = 4
     char: str = "*"
 
@@ -57,6 +64,11 @@ class Mask:
 
 @dataclass(frozen=True)
 class Hash:
+    """Replace a match with a keyed HMAC-SHA256 pseudonym of ``length`` hex digits.
+
+    The same value and key always give the same token, so keep the key secret.
+    """
+
     key: bytes = field(repr=False)
     length: int = 12
 

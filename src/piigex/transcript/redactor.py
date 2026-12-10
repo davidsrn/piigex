@@ -175,6 +175,8 @@ def dump_map(token_map: dict[str, Any]) -> str:
 
 @dataclass(frozen=True)
 class TranscriptResult:
+    """The redacted text, the token map for ``restore`` and the audit report."""
+
     text: str
     token_map: dict[str, Any]
     report: dict[str, Any]
@@ -324,6 +326,11 @@ class _Watch:
 
 
 class TranscriptRedactor:
+    """Redact names, accounts, hosts, identifiers and secrets in a chat transcript.
+
+    Roles and structure stay as they are. Tokens are stable across one transcript.
+    """
+
     def __init__(
         self,
         names: Sequence[str] = (),

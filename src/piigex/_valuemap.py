@@ -79,6 +79,11 @@ def _pattern(values: dict[str, str]) -> re.Pattern[str]:
 
 
 def restore(text: str, token_map: dict[str, Any]) -> RestoredText:
+    """Put the original values from ``token_map`` back into ``text``.
+
+    Returns a ``str`` whose ``restored`` and ``unknown`` attributes count the tokens
+    put back and the token-shaped strings that are not in the map.
+    """
     values = map_values(token_map)
     restored = 0
     unknown = 0

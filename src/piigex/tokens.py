@@ -6,10 +6,10 @@ from piigex._valuemap import MAP_WARNING
 
 
 class TokenMap:
-    """Per-call counter that maps (detector_name, normalized_value) → stable index.
+    """Cross-call map from (detector name, normalized value) to a stable token index.
 
-    It also records, for each token string handed out, the detector and the first
-    raw value seen, so ``to_map()`` can give a map for ``restore``.
+    Pass the same TokenMap to several ``clean()`` calls to share the numbering, and
+    call ``to_map()`` for the map that ``restore`` reads.
     """
 
     def __init__(self) -> None:
