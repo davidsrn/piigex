@@ -1485,8 +1485,23 @@ def test_profile_does_not_join_capitalized_prose() -> None:
 
 
 def test_single_no_alias_surname_salutation_registers_nothing() -> None:
-    reg = build(["Hallo Winter,", "Thanks Bravo!"])
+    reg = build(["Hi Field,", "Thanks Long!"])
     assert reg.persons == []
+
+
+@pytest.mark.parametrize("text", ["Hi Fischer,", "Thanks Weber!", "Hallo Winter,"])
+def test_single_uncommon_surname_salutation_still_registers(text: str) -> None:
+    # Only common words on the no-alias list are refused as a one-word name.
+    word = text.split()[1].strip(",!")
+    out = Run(build([text]))(f"{word} said")
+    assert out == "{{PERSON_1}} said"
+
+
+def test_merged_person_keeps_uncommon_surname_alias() -> None:
+    # "Rosa" sends the signature through the common-surname exception; "Fischer"
+    # is not a common word, so the merged person keeps that alias.
+    run = Run(build(["my name is Ana Rosa Fischer", "Regards,\nAna Rosa Fischer"]))
+    assert run("Fischer said") == "{{PERSON_1}} said"
 
 
 @pytest.mark.parametrize(

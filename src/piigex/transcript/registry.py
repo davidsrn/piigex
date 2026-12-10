@@ -466,7 +466,12 @@ class Registry:
             for w in dict.fromkeys((first, last, core)):
                 # Only a person found through the common-surname exception loses the
                 # single-word alias; anyone else keeps the alias they had before it.
-                if not p.seed and p.cap_common and lx.is_noalias_surname(w):
+                if (
+                    not p.seed
+                    and p.cap_common
+                    and lx.is_noalias_surname(w)
+                    and lx.is_common_like(w)
+                ):
                     continue
                 seedish = p.seed or (p.cap_common and lx.is_common_surname(w))
                 if w not in base and w != full and self._word_variants(w, seedish, variants):

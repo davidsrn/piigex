@@ -805,7 +805,13 @@ def _add_name(
 ) -> bool:
     if parsed is None or not min_words <= len(parsed.words) <= max_words:
         return False
-    if strength == "weak" and len(parsed.words) == 1 and lx.is_noalias_surname(parsed.words[0]):
+    word = parsed.words[0]
+    if (
+        strength == "weak"
+        and len(parsed.words) == 1
+        and lx.is_noalias_surname(word)
+        and lx.is_common_like(word)
+    ):
         return False
     if not acceptable(
         parsed.words,
