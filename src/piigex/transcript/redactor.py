@@ -12,7 +12,7 @@ from typing import Any, Literal, cast
 
 from piigex._valuemap import RestoredText, restore
 from piigex.core import Scrubber
-from piigex.detectors import check_selection, get_detectors
+from piigex.detectors import check_not_empty, check_selection, get_detectors
 from piigex.detectors.base import Detector
 from piigex.presets import SECRET_DETECTORS, is_secret_key
 from piigex.tokens import TokenMap
@@ -365,6 +365,7 @@ class TranscriptRedactor:
         self.regions = list(regions) if regions is not None else None
         self.prefer = list(prefer) if prefer is not None else None
         self.secrets = secrets
+        check_not_empty(self._detectors(), detectors=self.detectors, regions=self.regions)
 
     # --- public ---------------------------------------------------------------------------
 

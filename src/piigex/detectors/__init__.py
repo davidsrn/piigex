@@ -62,6 +62,29 @@ def check_selection(
         raise ValueError(message)
 
 
+def check_not_empty(
+    active: list[Detector],
+    *,
+    detectors: list[str] | str | None = None,
+    regions: list[str] | str | None = None,
+) -> None:
+    """Raise ValueError when an explicit region or detector selection leaves nothing active.
+
+    ``detectors=[]`` is an explicit empty set and stays valid.
+    """
+    if active:
+        return
+    if detectors is not None:
+        if not detectors:
+            return
+    elif regions is None:
+        return
+    message = "no detectors selected"
+    if detectors is None and "secrets" in (_entries(regions) or []):
+        message += "; the secrets detectors are opt-in, name them with detectors=[...]"
+    raise ValueError(message)
+
+
 def get_detectors(
     *,
     names: list[str] | None = None,

@@ -53,7 +53,7 @@ def test_scrub_with_regions() -> None:
 
 def test_scrub_with_exclude() -> None:
     result = _run(
-        ["scrub", "--detectors", "intl_iban", "--exclude", "intl_iban"],
+        ["scrub", "--detectors", "intl_iban,es_dni", "--exclude", "intl_iban"],
         "Pay to GB29NWBK60161331926819 now",
     )
     assert result.returncode == 0
@@ -209,7 +209,7 @@ def test_direct_scrub_with_regions() -> None:
 
 def test_direct_scrub_with_exclude() -> None:
     out = _run_direct(
-        ["scrub", "--detectors", "intl_iban", "--exclude", "intl_iban"],
+        ["scrub", "--detectors", "intl_iban,es_dni", "--exclude", "intl_iban"],
         "GB29NWBK60161331926819",
     )
     assert "GB29NWBK60161331926819" in out

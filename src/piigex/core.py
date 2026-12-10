@@ -9,7 +9,7 @@ from functools import lru_cache
 from typing import Any, NamedTuple
 
 from piigex._prefilter import CATEGORIES, plan_lanes, searchable, shape, stands_alone
-from piigex.detectors import check_selection, get_detectors
+from piigex.detectors import check_not_empty, check_selection, get_detectors
 from piigex.detectors.base import Detector
 from piigex.strategies import Hash, Mask, _canonical, _digest_form
 from piigex.tokens import TokenMap
@@ -188,6 +188,7 @@ class Scrubber:
             min_feasibility=min_feasibility,
             exclude=exclude,
         )
+        check_not_empty(self._detectors, detectors=detectors, regions=regions)
         self._det_by_name: dict[str, Detector] = {d.name: d for d in self._detectors}
         # A mask hides these as a fixed run: a secret's tail or length, or a
         # fragment of a longer value, must not show.
