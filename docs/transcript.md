@@ -324,7 +324,9 @@ piigex restore IN --map MAP [-o OUT]
 - `--regions`, `--detectors`, `--exclude` and `--prefer` choose detectors as for
   `piigex scrub`. The `secrets` detectors are still added on top of `--regions` or
   `--detectors` unless you pass `--no-secrets`; use `--exclude` to drop single ones.
-  An unknown name or code in any of them exits with status 2 before anything is read.
+  An unknown name or code in any of them exits with status 2 before anything is read,
+  and so does a selection that leaves no detector, such as
+  `--regions secrets --no-secrets`.
 
 Exit status: `0` on success, `1` when the strict audit fails, `2` for bad arguments,
 unreadable input, malformed JSON in forced `--format json` mode, or a refused path.

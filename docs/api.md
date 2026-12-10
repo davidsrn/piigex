@@ -63,6 +63,13 @@ Entries are case-insensitive. `exclude` may name a detector that is not active.
 A single string counts as one entry: `regions="es,intl"` is the unknown code
 `es,intl`, so pass a list.
 
+When `regions` or `detectors` is given and the result has no detector at all, the
+constructor raises `ValueError("no detectors selected")`. That happens with
+`regions=[]`, with `detectors=["es_dni"], exclude=["es_dni"]`, or with
+`regions=["secrets"]`: the `secrets` detectors are opt-in, so the message adds
+that they must be named with `detectors=[...]`. An explicit `detectors=[]` stays
+valid and finds nothing. With neither option given, an empty set is allowed.
+
 ### Label collisions
 
 Some identifiers share a shape and a checksum. A 10-digit US NPI such as
@@ -431,7 +438,8 @@ text.restored, text.unknown  # how many tokens were replaced and left alone
 ```
 
 `detectors`, `exclude`, `regions` and `prefer` are checked as for `Scrubber`: an
-unknown entry raises `ValueError` when the redactor is created.
+unknown entry, or a selection that leaves no detector once the `secrets` detectors
+are added (unless `secrets=False`), raises `ValueError` when the redactor is created.
 
 `restore` returns a `str` subclass with two counters. The API never raises on audit
 failures; check `result.report["audit"]["failures"]`. See [transcript.md](transcript.md)

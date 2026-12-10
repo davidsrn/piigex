@@ -38,7 +38,10 @@ echo "DNI 12345678Z and IBAN GB29NWBK60161331926819" | piigex scrub
 Each name or code given to `--detectors`, `--exclude`, `--regions` or `--prefer`
 must exist. An unknown one stops the command with exit status 2 and a message such
 as `piigex: unknown detector name(s): es_dnii` before any input is read or any file
-written.
+written. The same happens with `piigex: no detectors selected` when `--regions` or
+`--detectors` leaves no detector, for example `--regions secrets`, whose detectors
+are opt-in. Empty entries in these lists are skipped, so `--detectors es_dni,` is
+the same as `--detectors es_dni`.
 
 Input is read as UTF-8 whatever the locale is (a UTF-8 byte order mark is dropped).
 Bytes that are not valid UTF-8 are kept as they are and written back unchanged, so a
@@ -153,9 +156,9 @@ The other options, refusal rules and exit codes are in [transcript.md](transcrip
 - `0`: success.
 - `1`: `piigex transcript` strict audit failure.
 - `2`: an argparse argument error, an unknown detector name or region code, a
-  refused path, a failed write, `scrub --json` or `scan --json` input that is not
-  UTF-8 (`piigex: JSON input must be UTF-8`), or invalid JSON input to either
-  (`piigex: invalid JSON input ...`).
+  selection with no detector, a refused path, a failed write, `scrub --json` or
+  `scan --json` input that is not UTF-8 (`piigex: JSON input must be UTF-8`), or
+  invalid JSON input to either (`piigex: invalid JSON input ...`).
 
 Validation failures inside a payload do not affect the exit code. They just produce
 matches with `valid: false`.
