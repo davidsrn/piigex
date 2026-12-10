@@ -1,7 +1,8 @@
 # piigex
 
 A small PII detection and redaction library for structured identifiers. It uses regex
-plus checksum validation. There is no ML model, no NLP pipeline, and no large dependency tree.
+plus checksum validation. It needs no ML model or NLP pipeline, and its only runtime
+dependency is `python-stdnum`.
 
 Use it to redact AI transcripts, sanitize chatbot input before it hits an LLM, or scrub
 logs and customer support text. It has 127 detectors for identifiers from 42 countries,
@@ -263,9 +264,9 @@ that ML/data stack, not the detection code.
 
 Throughput: the default `Scrubber().clean` ran at a median of 3.7 MB/s on a 10 MB mixed
 corpus, and 1.9 MB/s with all 127 detectors on. These are the medians of three runs of the
-benchmark, measured on a slow Windows VM, so expect more on a normal machine. Reproduce
-with `python scripts/bench.py`. See [docs/benchmarks.md](docs/benchmarks.md). No
-numbers are given for the other libraries.
+benchmark, measured on a slow Windows VM. Run `python scripts/bench.py` to get a figure
+for your machine; [docs/benchmarks.md](docs/benchmarks.md) has the details. The other
+libraries were not benchmarked here.
 
 ---
 
