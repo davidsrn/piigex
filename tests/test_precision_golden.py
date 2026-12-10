@@ -179,13 +179,15 @@ def _r4a(text: str, n: Row, base: list[Row]) -> bool:
     )
 
 
+_AFTER_STOP = re.compile(r"[A-Za-z0-9_\-.]", re.ASCII)
+
+
 def _before_stop(text: str, n: Row) -> bool:
-    # An IPv4 or MAC address right before a full stop that no digit follows
-    # (ip 10.0.0.5.), matched since the M6.6 lookahead fix.
+    # An IPv4 or MAC address right before a full stop that ends it (ip 10.0.0.5.):
+    # no letter, digit, "_", "-" or "." follows the stop.
     if n[0] not in ("intl_ipv4", "intl_mac") or text[n[2] : n[2] + 1] != ".":
         return False
-    after = text[n[2] + 1 : n[2] + 2]
-    return not (after.isascii() and after.isalnum() and after.lower() in "0123456789abcdef")
+    return _AFTER_STOP.match(text, n[2] + 1) is None
 
 
 def _overlaps(a: Row, b: Row) -> bool:
@@ -213,7 +215,7 @@ def explain(text: str, base: list[Row], new: list[Row]) -> list[str]:
             n[0] == SA and n[1] <= s and e <= n[2] and _r4c(text, n) for n in added
         ):
             continue
-        if any(_before_stop(text, n) and _overlaps(n, b) for n in added):
+        if any(_before_stop(text, n) and n[1] <= b[1] and b[2] <= n[2] for n in added):
             continue
         removed.append(b)
     problems: list[str] = []
@@ -353,3 +355,17 @@ def test_explain_accepts_each_rule() -> None:
     assert explain("BIC DATABASE", [("intl_bic", 4, 12, True)], []) != []
     assert explain("ip 10.0.0.5.", [], [("intl_ipv4", 3, 11, True)]) == []
     assert explain("ip 10.0.0.5", [], [("intl_ipv4", 3, 11, True)]) != []
+
+
+def test_explain_rejects_an_ip_before_a_file_suffix() -> None:
+    assert explain("pkg-1.2.3.4.whl", [], [("intl_ipv4", 4, 11, True)]) != []
+    assert explain("pkg-1.2.3.4.", [], [("intl_ipv4", 4, 11, True)]) == []
+
+
+def test_explain_excuses_only_contained_base_matches() -> None:
+    text = "ip 10.0.0.5. x"
+    inside = ("zz", 6, 8, True)
+    across = ("zz", 9, 13, True)
+    assert explain(text, [inside], [("intl_ipv4", 3, 11, True)]) == []
+    assert explain(text, [across], [("intl_ipv4", 3, 11, True), across]) == []
+    assert explain(text, [across], [("intl_ipv4", 3, 11, True)]) != []
