@@ -23,7 +23,7 @@ class DniDetector(Detector):
         return bool(_stdnum.is_valid(candidate))
 
     def normalize(self, candidate: str) -> str:
-        return str(_stdnum.compact(candidate))
+        return str(_stdnum.compact(candidate)).replace(".", "")
 
 
 register(DniDetector())
