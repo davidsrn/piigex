@@ -14,15 +14,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `--name`. `--keep "FULL NAME"`, `--keep-file FILE` and `TranscriptRedactor(keep=...)`
   stop automatic finding from taking a place, product or team name ("Hello Costa
   Rica!") for a person.
-  - The keep filter sits in the registry merge, so it covers every automatic source,
-    and it matches whole names after case and accent folding.
-  - A one-word entry is dropped only where it would be a person of its own. A longer
-    person keeps every variant, alias and audit needle.
-  - Names given with `--name`, a names file or `--self` always win. The CLI warns once
-    with a count when a name is in both lists.
-  - The shadow registries for stray bytes and mixed encodings get the keep list too, so
-    a kept accented name does not fail the audit.
-  - `result.report["kept"]` counts the dropped names.
+  - The keep list applies to every way a name can be found (cues, greetings, sign-offs,
+    speaker labels, JSON fields, git identities, mailboxes, host names) and matches
+    whole names, ignoring case and accents. `--keep "Costa Rica"` does not stop "Ana
+    Costa" from being redacted.
+  - A one-word entry never takes a word away from a longer name that was found, so a
+    real person's first name or surname is still redacted.
+  - Names given with `--name`, a names file or `--self` always win over the keep list.
+    The CLI warns once, with a count, when a name is in both.
+  - Files with mixed or Windows-1252 encodings honour the keep list too.
+  - `result.report["kept"]` counts the names the keep list dropped.
   - A names or keep file that is `-`, the output or the map is refused. An unreadable
     or non-UTF-8 file exits 2 with a message that names the path only.
 
