@@ -215,8 +215,8 @@ Countries with VAT coverage only (via `intl_eu_vat`): CY, LU, MT.
 The compact 9-digit form of `us_ssn` has no separator or keyword to anchor it, and the
 check only rules out a few area, group and serial values. About 89% of random 9-digit
 strings pass it (200,000 samples, seed 20261210), so a bare 9-digit number is usually
-redacted as an SSN. The value is scrubbed either way; see
-[docs/collisions.md](docs/collisions.md) for label ties.
+redacted as an SSN. It is redacted even when the label should be another detector's;
+see [docs/collisions.md](docs/collisions.md) for label ties.
 
 Opt-in detectors (default disabled, `feasibility="medium"`):
 - Phone: `intl_phone_e164`, `es_phone`, `it_phone`, `fr_phone`, `de_phone`, `pt_phone`, `nl_phone`, `be_phone`, `us_phone`
@@ -265,7 +265,7 @@ adds a further 560 MB.
 | scrubadub | regex + optional NLP | ~335 MB | Limited (IBAN only) | Optional |
 | Microsoft Presidio | NLP + ML | ~200 MB + model | Via custom recognizers | Yes (default) |
 
-Size breakdown for piigex: a fresh install of the 0.9.0 wheel measured piigex at 2.2 MB
+Size breakdown for piigex: in a fresh venv, the 0.9.0 wheel installs 2.2 MB for piigex
 including bytecode, plus 5.5 MB for `python-stdnum` 2.2, about 7.7 MB in total. scrubadub 2.x
 pulls in scipy, numpy, scikit-learn, phonenumbers, faker, nltk, regex, and dateparser
 as transitive dependencies. Most of its install weight is
