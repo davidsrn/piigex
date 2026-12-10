@@ -212,6 +212,12 @@ they produce more false positives. Turn them on by name with `detectors=[...]`.
 
 Countries with VAT coverage only (via `intl_eu_vat`): CY, LU, MT.
 
+The compact 9-digit form of `us_ssn` has no separator or keyword to anchor it, and the
+check only rules out a few area, group and serial values. About 89% of random 9-digit
+strings pass it (200,000 samples, seed 20261210), so a bare 9-digit number is usually
+redacted as an SSN. The value is scrubbed either way; see
+[docs/collisions.md](docs/collisions.md) for label ties.
+
 Opt-in detectors (default disabled, `feasibility="medium"`):
 - Phone: `intl_phone_e164`, `es_phone`, `it_phone`, `fr_phone`, `de_phone`, `pt_phone`, `nl_phone`, `be_phone`, `us_phone`
 - Shape-only IDs: `es_passport`, `es_matricula`, `fr_cni`, `pt_passport`, `nl_passport`, `be_ogm_vcs_delimited`, `us_passport`
@@ -235,7 +241,7 @@ Opt-in detectors (default disabled, `feasibility="medium"`):
 Enable them by name: `Scrubber(detectors=["us_phone", "us_passport", ...])`. They
 stay off by default because phone numbers and shape-only IDs are noisier, and a
 bare 8- or 9-digit number with a mod-10 or mod-11 check passes by chance far too
-often: about 45% of valid TFNs and ACNs also pass `us_ssn`, and every valid
+often: about 89% of valid 9-digit TFNs and ACNs also pass `us_ssn`, and every valid
 compact Israeli ID number is also a valid `fr_siren`. The
 `regions` and `min_feasibility` parameters only narrow the default set, so they
 cannot enable a `default_enabled=False` detector on their own.
