@@ -18,6 +18,7 @@ class EeIkDetector(Detector):
     region = "ee"
     feasibility = "high"
     default_enabled = True
+    context = ("isikukood",)
 
     pattern = re.compile(r"(?<!\d)[1-6]\d{10}(?!\d)", re.ASCII)
 

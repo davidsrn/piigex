@@ -18,8 +18,9 @@ class PlRegonDetector(Detector):
     region = "pl"
     feasibility = "high"
     default_enabled = True
+    context = ("regon",)
 
-    pattern = re.compile(r"(?<!\d)\d{9}(?!\d)|\d{14}(?!\d)", re.ASCII)
+    pattern = re.compile(r"(?<!\d)(?:\d{9}|\d{14})(?!\d)", re.ASCII)
 
     def validate(self, candidate: str) -> bool:
         return bool(_stdnum.is_valid(candidate))

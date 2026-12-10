@@ -18,6 +18,7 @@ class BgPnfDetector(Detector):
     region = "bg"
     feasibility = "high"
     default_enabled = True
+    context = ("pnf", "лнч", "личен номер", "личен номер на чужденец")
 
     pattern = re.compile(r"(?<!\d)\d{10}(?!\d)", re.ASCII)
 

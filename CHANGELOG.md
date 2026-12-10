@@ -7,6 +7,602 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-10
+
+### Added
+
+- **Transcript redaction.** `TranscriptRedactor`, `TranscriptResult` and `restore`
+  in the top-level package, and the `piigex transcript` and `piigex restore` CLI
+  subcommands. They redact Claude Code and Codex JSONL sessions, ChatGPT and
+  Claude.ai exports, generic message lists and plain-text or markdown chat logs on
+  the local machine, and keep roles and file structure unchanged. A person keeps one
+  `{{PERSON_n}}` token across the whole file in every written form. OS accounts and
+  host names in paths, prompts and Claude Code folder names become `{{USER_n}}` and
+  `{{HOST_n}}`. The default detectors and the `secrets` detectors (on by default
+  here) use numbered tokens from one shared map. Names come from anchors
+  (self-introductions in fifteen languages, greetings, sign-offs, honorifics, speaker
+  labels, git author lines, name fields, `--name`, `--self`), not from a model.
+  - JSON is spliced in place: only changed string values are rewritten, and the
+    output is parsed and compared with the input before it is written. UUIDs,
+    timestamps and base64 blobs are left byte-identical. A value under a
+    credential key (`password`, `api_key`) is replaced as a whole, and 6+ digit
+    JSON integers are scanned like strings.
+  - Token-shaped strings already in the input reserve their numbers, so new tokens
+    never collide with them and `restore` leaves them alone.
+  - The map file (`--map`) records the first raw form of each value and the
+    canonical name and aliases of each person. `restore` works on any text, such as
+    an AI reply, and counts tokens it does not know.
+  - A leak audit re-runs every matcher on the output. The CLI is strict by default:
+    an audit failure exits 1 and writes nothing. Warnings (names in JSON keys or in
+    blobs, common-word names left in place) are counted in the report, which holds
+    counts and kinds but never values.
+  - `--self` reads the git user name, OS account and host name. It never reads the
+    git email address.
+  - Output and map files are written atomically, and only when both could be
+    written. If the second rename fails, the first file is put back as it was. CRLF line endings and the byte order mark are kept. UTF-16 and
+    UTF-32 are read when they start with a byte order mark. A file that is mostly
+    invalid UTF-8 and valid Windows-1252 is read and written back as Windows-1252.
+    In a mixed file the stray bytes are kept unchanged, and the audit fails closed
+    (`stray_bytes`) when a name or identifier touches them. A Windows-1252 file
+    that also holds valid UTF-8 characters fails the same way when a name or
+    identifier touches one of them in a UTF-8 reading. Input with NUL
+    characters is refused. For any input that is not plain UTF-8 the map records
+    `source_encoding`, and `piigex restore` writes the reply back in that encoding.
+    A reply that is clearly in another encoding is detected instead, with a note,
+    and a restored value that Windows-1252 cannot hold makes the output UTF-8.
+    The transcript code loads on first use, so `import piigex` is not slower.
+  - Cue packs for Polish, Czech, Swedish, Danish, Norwegian, Finnish, Romanian and
+    Turkish add self-introductions, "I am" forms (not for Turkish), greetings,
+    sign-offs and, for Polish, Czech, Romanian and Turkish, honorifics. Each pack
+    has its own weekdays, months, nationalities, addressees, polite pronouns and
+    about 300 common words. These apply only to the pack's own cues and to people
+    found only through them, so the first seven languages give the same candidates
+    as before; a committed corpus test checks this. Spellings without diacritics
+    and the Romanian cedilla letters are matched, and a Turkish case ending after
+    an apostrophe is cut ("Yılmaz'dır"). Inflected later mentions ("Kowalskiej")
+    are not found; `docs/transcript.md` lists the known limits.
+  - The Turkish suffix cut also applies after the first seven languages' cues, so
+    "my name is Ayşe Yılmaz'dır" registers "Ayşe Yılmaz" and a later "Yılmaz" is
+    redacted. The cut name is kept only when it passes the same checks as the
+    uncut one, and every form of the uncut name stays redacted, so the change only
+    adds redaction; a corpus test with suffixed names checks this. Possessives and
+    names such as "O'Brien" stay as before.
+  - The words for "user" and "assistant" in the fifteen languages ("Użytkownik:",
+    "Kullanıcı:", "Asistent:") count as role labels in plain-text logs and never
+    register as people.
+  - After a greeting, sign-off or honorific, a known given name that is also a common
+    word (Ali, Can, Dag, Mark) registers when a surname that is not a common word
+    follows ("Mr Ali Demir", "Sayın Ali Demir"). The first name gets no alias of its
+    own. Other common first words do not count, so "Hello Docker Desktop!" and
+    "Hallo Ihr Lieben!" register nothing.
+  - The name after a Polish, Czech, Romanian or Turkish title ends at a title of any
+    language that starts a new name ("Pan Jan Nowak Domnul Ion Popescu"). A title
+    with no name after it is read as a surname ("Pan Jan Pan przyszedł"). Titles
+    such as "Sr." and "Dl." count only with their dot. The name read up to the same
+    language's next title is kept as well, so the split never redacts less.
+  - See `docs/transcript.md` and `examples/transcript_redact.py`.
+- `Scrubber(prefer=[...])` and `--prefer` on the CLI. Each entry is a region
+  code or a detector name, in priority order. It only breaks ties between
+  candidates of the same length, so `Scrubber(prefer=["us"])` labels
+  `1234567893` as `us_npi` instead of `bg_pnf`. It never enables a detector
+  and never lets a shorter match win. Entries are case-insensitive, a single
+  string counts as one entry, unknown entries are ignored, and the default
+  `None` keeps the alphabetical tie-break.
+- **Secrets region** (`secrets`) with twelve opt-in detectors, all hand-rolled,
+  `feasibility="high"` and `default_enabled=False`. The default `Scrubber()` is
+  unchanged. They target credentials pasted into AI chat transcripts, logs and
+  env dumps:
+  - Prefix-shaped keys: `secrets_aws_access_key`, `secrets_github_token`,
+    `secrets_gitlab_token`, `secrets_slack_token` (including Slack webhook
+    URLs), `secrets_stripe_key` (secret and restricted keys only; publishable
+    `pk_` keys are public), `secrets_anthropic_key`, `secrets_openai_key` and
+    `secrets_google_api_key`. OpenAI keys exclude `sk-ant-` and must contain a
+    digit, which keeps kebab-case words like `sk-some-long-name` out.
+  - `secrets_jwt`: three base64url segments. The header must decode to a JSON
+    object with an `alg` key.
+  - `secrets_private_key`: a PEM `PRIVATE KEY` block or a PGP `PRIVATE KEY
+    BLOCK` whose BEGIN and END labels match. Literal `\n` escapes from undecoded
+    JSON are accepted. The body stops at a nested BEGIN line so a truncated
+    block cannot swallow the next one. A block cut off before its END line
+    still matches: the BEGIN line plus the base64 lines after it, when they hold
+    at least 64 base64 characters.
+  - `secrets_url_credentials`: replaces only `user:password` in
+    `scheme://user:password@host`, so the scheme and host stay readable. The
+    user may be empty (`redis://:pw@host`), and the password runs to the last
+    `@` before the path, so an unencoded `@` in it is still covered.
+  - `secrets_assignment`: `KEY=value`, `KEY: value`, `"key": "value"`,
+    `'key' => 'value'` and `key := "value"` where a word of the key is
+    password, passwd, pwd, pass, secret, token, api key, access key, private
+    key, auth, authorization, credential or pin. Words are split on `_`, `-`,
+    `.` and camelCase, so `DB_PASS`, `redisPass` and `card_pin` match while
+    `passport`, `secretary`, `spinner` and `max_tokens` do not. A key whose
+    last word is a qualifier (count, limit, length, size, max, min, type,
+    kind, usage, used, expiry, expires, ttl, url) is skipped, so
+    `token_count: 4096` stays. Only the value is replaced, so
+    `DB_PASSWORD=hunter22` becomes `DB_PASSWORD={{SECRETS_ASSIGNMENT}}`. A
+    quoted value runs to its closing quote, spaces included, or to the end of
+    the line when the quote is never closed. Values need 4 to 4096
+    characters; keys may be up to about 256 characters.
+  - URL credentials and assignments reject placeholders (`***`, `xxxx`,
+    `<password>`, `${VAR}`, `$VAR`, `%VAR%`, `null`, `changeme`, an existing
+    `{{TOKEN}}`, a single repeated character). Assignments in text also skip
+    values that are plainly code: a call such as `get_password()` or
+    `os.getenv("X")`, an index such as `os.environ["X"]` or
+    `request.json[key]`, or a config path such as `process.env.X` or
+    `config.password`. Anything else is redacted, so `Summer(2024)!` and
+    `Ab3[k2]Lm9q` count as passwords.
+  - With `secrets_assignment` on, `clean_json` and `scan_json` treat a value
+    under a credential-named dict key as a secret as a whole. Every string is
+    redacted except pure placeholders (`${...}`, `{{...}}`, `<...>`,
+    `%(...)s`, `$VAR`, empty strings, `***` or `xxx` masks and words such as
+    `changeme`); the code rule above does not apply there. Lists and tuples
+    under such a key are redacted element by element, and an integer with 4
+    or more digits becomes the token string, so `{"pin": 1234}` turns into
+    `{"pin": "{{SECRETS_ASSIGNMENT}}"}`.
+  - `piigex.presets.SECRET_DETECTORS` lists every secrets detector:
+    `Scrubber(detectors=list(SECRET_DETECTORS))`. `piigex.presets.is_secret_key()`
+    is the key rule used for JSON, for callers that need the same test.
+- `Detector.value_group`: an optional named group in the detector pattern. When
+  set, the match span, value and validator input come from that group, so a
+  detector can redact part of what it matches. These detectors run in a second
+  pass after the main scan, so PII inside the key text or inside a rejected
+  value is still found, and a rejected value is searched again for a nested
+  assignment. The main-scan match keeps its label on an overlap unless the
+  value covers it with room to spare or `prefer` breaks an identical-span tie.
+  When the main match keeps its label, the rest of the value is still replaced,
+  so no character of it stays visible. `Scrubber` raises `ValueError` if the
+  group is missing.
+- `Detector.key_aware`, `Detector.match_key()` and `Detector.validate_keyed()`:
+  hooks that let a detector claim JSON values by their dict key. The engine
+  finds the key-aware detector through the class variable, not by name.
+- **UK region** with four Tier-1 detectors, all default-on with `feasibility="high"`:
+  - `gb_nhs`: NHS Number. Uses `stdnum.gb.nhs`. Weighted mod-11 checksum:
+    weights (10, 9, 8, 7, 6, 5, 4, 3, 2) over the first 9 digits; check digit
+    is `11 - (sum % 11)`, with 11 invalid and 10 mapping to 0. The 10-digit
+    pattern is shared with `gb_utr`, `bg_pnf`, and `us_npi`; on a tie the
+    alphabetical winner is `bg_pnf`, but the value is always scrubbed.
+  - `gb_nino`: National Insurance Number. Hand-rolled; `stdnum.gb.nino` does not
+    exist. No checksum; validation is structural. Letter exclusions are encoded
+    in the character classes: the first letter excludes D, F, I, Q, U, V; the
+    second also excludes O. Reserved prefixes BG, GB, KN, NK, NT, TN, and ZZ
+    are rejected by the validator after the pattern matches. Accepts compact
+    (`AB123456A`) and spaced (`AB 12 34 56 A`) forms; `normalize` returns the
+    compact 9-character form.
+  - `gb_utr`: HMRC Unique Taxpayer Reference. Uses `stdnum.gb.utr`. Mod-11 check
+    digit at position 0 with weights (6, 7, 8, 9, 10, 5, 4, 3, 2) over digits
+    1-9; the result maps via `'21987654321'[sum % 11]`. Shares the 10-digit
+    pattern with `gb_nhs`, `bg_pnf`, and `us_npi`; alphabetical tie-break
+    applies.
+  - `gb_vat`: VAT Registration Number. Uses `stdnum.gb.vat`. Four forms: standard
+    `GB` + 9 digits with mod-97 checksum, branch `GB` + 12 digits, government
+    department `GBGD000`-`GBGD499`, and health authority `GBHA500`-`GBHA999`.
+    The `GB` prefix is required in the pattern to prevent the 9-digit compact
+    form colliding with `fr_siren` and `us_rtn`.
+- `scripts/gen_coverage.py` now recognizes `gb` as United Kingdom.
+- **Canada region** (`ca`) with three detectors:
+  - `ca_sin`: Social Insurance Number. Uses `stdnum.ca.sin`. Nine digits with Luhn
+    check; first digit `[1-7]` or 9 (temporary residents). Only the formatted
+    `NNN-NNN-NNN` form is matched; the compact 9-digit form shares the Luhn
+    shape with `fr_siren` and is omitted to avoid cross-region collisions.
+    Default-on, `feasibility="high"`.
+  - `ca_bn`: Business Number. Uses `stdnum.ca.bn`. BN15 form only: 9-digit root
+    plus 2-letter program code plus 4-digit reference (`\d{9}[A-Z]{2}\d{4}`).
+    The bare 9-digit root is not matched as it overlaps with the SIN shape.
+    Opt-in, `feasibility="medium"`.
+  - `ca_bc_phn`: British Columbia Personal Health Number. Uses `stdnum.ca.bc_phn`.
+    10 digits, first digit always 9, MOD-11 check. Compact and formatted
+    (`NNNN NNN NNN`) forms accepted. Province-specific; opt-in,
+    `feasibility="medium"`.
+- `scripts/gen_coverage.py` now recognizes `ca` as Canada.
+- **Latvia region** (`lv`) with one default-on detector:
+  - `lv_pk`: personal code (personas kods). Uses `stdnum.lv.pvn`. Matches the
+    hyphenated `DDMMYY-CNNNN` form and the `32NNNN-NNNNN` form issued since July
+    2017. Both carry a mod-11 check digit, and the validator also rejects an
+    impossible birth date in the old form. The bare 11-digit form overlaps
+    `ee_ik`, `lt_asmens`, and `pl_pesel`; matching it would let the alphabetical
+    tie-break relabel Polish PESELs as `lv_pk`, so it is left out. Numbers that
+    start above 3 belong to legal entities and stay with `intl_eu_vat`.
+- `scripts/gen_coverage.py` now recognizes `lv` as Latvia.
+- **Switzerland region** (`ch`) with three default-on detectors, all
+  `feasibility="high"`:
+  - `ch_ahv`: AHV/AVS social security number. Uses `stdnum.ch.ssn`. Thirteen
+    digits starting with `756` and an EAN-13 check digit, in the dotted
+    `756.NNNN.NNNN.NN` or compact form. The fixed prefix keeps the compact form
+    apart from `ro_cnp` and `si_emso`.
+  - `ch_uid`: business identifier (UID). Uses `stdnum.ch.uid`. Requires the `CHE`
+    prefix, as in `CHE-123.456.789`, with a mod-11 check digit. The bare 9-digit
+    form is not matched because it would compete with `fr_siren` and `us_ssn`.
+  - `ch_vat`: VAT number. Uses `stdnum.ch.vat`. The UID followed by `MWST`, `TVA`,
+    `IVA` or `TPV`. It is a separate detector so the suffixed form gets its own
+    label; being longer, it wins over `ch_uid` on the same text.
+- **Norway region** (`no`) with three detectors:
+  - `no_fodselsnummer`: national identity number. Uses `stdnum.no.fodselsnummer`.
+    Eleven digits with two mod-11 check digits and a birth date, including D- and
+    H-numbers. Matches compact, `DDMMYY NNNNN` and `DDMMYY-NNNNN` forms.
+    Default-on, `feasibility="high"`. About 13% of random valid numbers also
+    pass an older 11-digit detector, and about 10% get the `lv_pk`, `gr_amka`
+    or `hr_oib` label instead because those sort first. The value is still
+    redacted, and `prefer=["no"]` gives the Norwegian label. In the other
+    direction, `no` sorts before `pl` and `pt`, so the rare PESEL or NISS that
+    also passes both checks is now labelled `no_fodselsnummer`. That was about
+    0.1% of random valid samples of each.
+  - `no_mva`: VAT number. Uses `stdnum.no.mva`. An organisation number starting
+    with 8 or 9 plus the mandatory `MVA` suffix, with an optional `NO` prefix.
+    Default-on, `feasibility="high"`.
+  - `no_orgnr`: organisation number. Uses `stdnum.no.orgnr`. Nine digits starting
+    with 8 or 9, compact or spaced as `NNN NNN NNN`. A mod-11 check on a bare
+    9-digit number is too weak to share the default set with `us_ssn`,
+    `fr_siren` and `nl_bsn`, so it is opt-in with `feasibility="medium"`.
+- **Iceland region** (`is`) with one default-on detector:
+  - `is_kennitala`: personal and organisation identity code. Uses
+    `stdnum.is_.kennitala`. Only the hyphenated `DDMMYY-NNNN` form is matched;
+    the validator checks the date (day plus 40 for organisations), the mod-11
+    check digit and the century digit (9 or 0). The bare 10-digit form would
+    compete with `pl_nip` and `us_npi`. About 89% of personal kennitalas are
+    also valid CPR numbers and get the `dk_cpr` label, since `dk` wins the
+    tie-break; pass `prefer=["is"]` for the Icelandic label. Organisation
+    kennitalas are not valid CPR dates and keep their own label. In the other
+    direction, about 0.1% of random valid `se_orgnr` values and about 0.65% of
+    random valid `se_personnummer` values now get the `is_kennitala` label. The package directory is `is_` because
+    `is` is a Python keyword; the region code stays `is`. `feasibility="high"`.
+- **Australia region** (`au`) with three detectors:
+  - `au_abn`: Australian Business Number. Uses `stdnum.au.abn`. Matches only the
+    spaced `NN NNN NNN NNN` form, with a mod-89 check. The compact 11-digit form
+    is left out: `au` sorts first, so matching it would relabel Belgian, Croatian
+    and Polish numbers that happen to pass. Default-on, `feasibility="high"`.
+  - `au_tfn`: Tax File Number. Uses `stdnum.au.tfn`. Eight or nine digits with a
+    weighted mod-11 check. Opt-in, `feasibility="medium"`: about half of all
+    valid TFNs also pass an existing default detector such as `us_ssn`.
+  - `au_acn`: Australian Company Number. Uses `stdnum.au.acn`. Nine digits with a
+    mod-10 check. Opt-in, `feasibility="medium"`, for the same reason as
+    `au_tfn`.
+- **New Zealand region** (`nz`) with one default-on detector:
+  - `nz_ird`: IRD number. Uses `stdnum.nz.ird`. Eight or nine digits with a
+    two-pass mod-11 check, in the range 10,000,001 to 149,999,999. Only the
+    hyphenated `NN-NNN-NNN` and `NNN-NNN-NNN` forms are matched. The bare form
+    would compete with `dk_cvr`, `fr_siren` and `us_ssn`. `feasibility="high"`.
+- Liechtenstein (`li`) is not covered. `stdnum.li.peid` accepts any 4 to 12
+  digits with no check digit, which cannot be told apart from other numbers.
+  Iceland's VAT number (`stdnum.is_.vsk`) is skipped for the same reason.
+- `scripts/gen_coverage.py` now recognizes `au`, `ch`, `is`, `no` and `nz`.
+- Ten regions from Latin America, Asia, Africa and the Middle East. Collision
+  figures below come from 20,000 random valid values per new detector checked
+  against the existing default detectors, and from random valid values of each
+  existing digit detector checked against the new ones. Unless a detector says
+  otherwise, no value in either direction was accepted by the other side and no
+  existing label changed.
+- **Brazil region** (`br`) with two default-on detectors, both
+  `feasibility="high"`:
+  - `br_cpf`: individual taxpayer number (CPF). Uses `stdnum.br.cpf`. Matches
+    `NNN.NNN.NNN-NN` and `NNNNNNNNN-NN`, with two mod-11 check digits. The bare
+    11-digit form is left out because it is shared with `pl_pesel`, `hr_oib`,
+    `tr_tckimlik` and others. A CPF right after a digit and a dash, as in
+    `99-123.456.789-09`, is not matched.
+  - `br_cnpj`: company number (CNPJ). Uses `stdnum.br.cnpj`. Matches
+    `NN.NNN.NNN/NNNN-NN` only, including the alphanumeric form with uppercase
+    letters in the first twelve positions. The bare 14-digit form would compete
+    with `fr_siret`.
+  - A CPF or CNPJ followed directly by `-digits` is redacted in full and the
+    trailing digits stay. Before, a `us_ssn`, `us_itin` or `us_ein` match
+    straddling the end of the ID could cover those digits and leave the start
+    of the ID visible. In a fuzz of 40,000 texts built around these shapes, 13
+    kept a few trailing digits that the previous default redacted.
+- **Mexico region** (`mx`) with two default-on detectors, both
+  `feasibility="high"`:
+  - `mx_curp`: population registry code (CURP). Uses `stdnum.mx.curp`. Eighteen
+    characters: four letters, birth date, sex (`H` or `M`), state code, three
+    consonants, a homonym character and a check digit. Blocked name prefixes
+    are rejected.
+  - `mx_rfc`: taxpayer registry code (RFC). Uses `stdnum.mx.rfc` with
+    `validate_check_digits=True`, so the homoclave and the mod-11 check
+    character are verified. Matches the 13-character personal and the
+    12-character company form, compact or split as `ABCD-YYMMDD-XXX` or
+    `ABCD YYMMDD XXX`. The 10-character form without a homoclave has no check
+    and is not matched. A CURP starts with an RFC-shaped prefix, but the
+    longer CURP wins. One of 20,000 random valid RFCs also passed `fr_tva` and
+    kept that label.
+  - Both detectors match uppercase letters only, like `es_dni` and `gb_nino`.
+- **Chile region** (`cl`) with one default-on detector:
+  - `cl_rut`: RUT/RUN. Uses `stdnum.cl.rut`. Matches the dotted
+    `NN.NNN.NNN-K` form, with one or two leading digits, and the undotted
+    `NNNNNNNN-K` form with an eight-digit body, neither starting with 0. The
+    mod-11 check character is a digit or `K` in either case. An undotted
+    seven-digit body has the `fi_ytunnus` shape and `cl` sorts first, so that
+    form is not matched. `feasibility="high"`. The check accepts about 9% of
+    random `NNNNNNNN-N` strings. That includes Israeli numbers written that way
+    when `il_idnr` is on; pass `prefer=["il"]` for the Israeli label. It stays
+    default-on because `fi_ytunnus` already accepts the similar `NNNNNNN-N`
+    shape. A RUT right after a digit and a dash, as in `ref 20-12345678-5` or
+    `2024-12345678-5`, is not matched. In a list joined only by dashes,
+    `12.345.678-5-12.345.678-5`, the second RUT is left as is; `br_cpf` behaves
+    the same way.
+- **Argentina region** (`ar`) with one default-on detector:
+  - `ar_cuit`: tax identification number (CUIT/CUIL). Uses `stdnum.ar.cuit`.
+    Matches only the hyphenated `NN-NNNNNNNN-N` form with a known type prefix
+    (20, 23, 24, 27, 30, 33, 34, 50, 51 or 55) and a mod-11 check digit. The
+    bare 11-digit form would compete with `pl_pesel` and `hr_oib`.
+    `feasibility="high"`. The DNI is not covered: it is seven or eight bare
+    digits with no check digit.
+- **India region** (`in`) with two default-on detectors, both
+  `feasibility="high"`. The package directory is `in_` because `in` is a
+  Python keyword; the region code stays `in`.
+  - `in_aadhaar`: Aadhaar number. Uses `stdnum.in_.aadhaar`. Twelve digits
+    starting with 2 to 9, a Verhoeff check digit, and no palindromes. Only the
+    grouped `NNNN NNNN NNNN` and `NNNN-NNNN-NNNN` forms are matched. The bare
+    form has the `be_eid` and `es_nss` shape, and a single check digit passes by
+    chance one time in ten. The number is not matched when another digit group
+    sits right next to it, joined by a space or a dash, so a 16-digit card
+    number written `2345-6789-0124-4567` or `2345 6789 0124 4567` is not
+    matched in part. Two Aadhaar numbers separated by a single space are not
+    matched either. A group right after `+` is a phone shape and is skipped.
+  - `in_pan`: Permanent Account Number. Uses `stdnum.in_.pan`. `AAAAA9999A` in
+    uppercase only, like `es_dni` and `gb_nino`. The fourth letter is a holder
+    type and the serial is not `0000`. There is no check digit, but the letter
+    and digit layout is distinctive, and no existing detector accepted any of
+    the 20,000 samples.
+- **South Africa region** (`za`) with one default-on detector:
+  - `za_idnr`: identity number. Uses `stdnum.za.idnr`. Thirteen digits with a
+    `YYMMDD` birth date, a citizenship digit of 0 or 1 and a Luhn check digit,
+    compact or spaced as `YYMMDD NNNN NNN` or `YYMMDD NNNN NN N`.
+    `feasibility="high"`. About 1.1% of random valid numbers also pass
+    `si_emso`, `ro_cnp` or `fr_nif` and keep that label because those sort
+    first; pass `prefer=["za"]` for `ZA_IDNR`. In the other direction, about
+    0.1% to 0.3% of random valid `ro_cnp` and `si_emso` values also pass
+    `za_idnr`, and their labels do not change.
+- **Israel region** (`il`) with one opt-in detector:
+  - `il_idnr`: identity number (Teudat Zehut). Uses `stdnum.il.idnr`. Nine
+    digits, or `NNNNNNNN-N`, with a Luhn check digit. Opt-in,
+    `feasibility="medium"`. The compact form uses the same Luhn check as
+    `fr_siren`, so every valid compact number is also a valid SIREN and gets
+    the `fr_siren` label unless `prefer=["il"]` is passed. About one in ten
+    valid `nl_bsn`, `pl_regon`, `pt_nif`, `us_ssn` and `us_rtn` values also
+    passes `il_idnr`. A number right after a digit and a dash is not matched.
+- **Turkey region** (`tr`) with one default-on detector:
+  - `tr_tckimlik`: T.C. Kimlik number. Uses `stdnum.tr.tckimlik`. Eleven bare
+    digits, the first not zero, with two check digits that pass by chance one
+    time in a hundred. Default-on, `feasibility="high"`. About 21% of random
+    valid numbers also pass an older 11-digit detector, mostly `hr_oib` (9.6%),
+    `pt_niss` (6.5%) and `pl_pesel` (3.5%), which win the tie-break. The value
+    is still redacted, and `prefer=["tr"]` gives the Turkish label. In the other
+    direction, about 1% of random valid `be_bis`, `de_idnr`, `hr_oib`,
+    `pl_pesel`, `pt_niss` and other 11-digit values also pass, and their labels
+    do not change because `tr` sorts after them. A number right after `+` is
+    not matched, so E.164 phone numbers such as `+31612345678` are left to the
+    phone detectors. Just under 1% of random 11-digit strings that start with
+    1 to 9 pass the check (0.94% to 0.97% across runs). That is lower than
+    detectors already on by default, which accept this share of random strings:
+    `hr_oib` 9.9%, `pt_niss` 6.9% and `pl_pesel` 1.9%. `tr_tckimlik` stays
+    default-on.
+- **South Korea region** (`kr`) with one default-on detector:
+  - `kr_rrn`: resident registration number. Uses `stdnum.kr.rrn` with
+    `allow_future=False`. Only the hyphenated `YYMMDD-NNNNNNN` form is matched;
+    the validator checks the date, the century and sex digit, a place-of-birth
+    code up to 96 and the mod-11 check digit. The bare 13-digit form would
+    compete with `ro_cnp`, `si_emso` and `za_idnr`. `feasibility="high"`. As
+    with the Brazilian IDs, an RRN followed directly by `-digits` is redacted in
+    full and the trailing digits stay; 3 of 20,000 fuzzed texts kept trailing
+    digits that an `fi_ytunnus` match used to cover.
+  - Numbers issued since October 2020 have random back digits, so most of
+    them fail the stdnum place-of-birth and check-digit rules. Without the
+    rule below, `RRN 201015-3123456` came out as `RRN 201015-{{SI_MATICNA}}` and the
+    birth date stayed visible. A hyphenated RRN is now also accepted when the
+    sex digit is 3, 4, 7 or 8 and the `YYMMDD` birth date is a real date from
+    2020-10-01 up to today. The place code and check digit are not checked on
+    that path. The bare 13-digit form is not matched by the pattern and still
+    needs the full stdnum check when the detector is called directly.
+- **China region** (`cn`) with one default-on detector:
+  - `cn_ric`: resident identity card number. Uses `stdnum.cn.ric`. Eighteen
+    characters: a county code checked against the stdnum location table, a
+    `YYYYMMDD` birth date, a sequence number and an ISO 7064 mod 11-2 check
+    character (a digit or `X` in either case). `feasibility="high"`. The stdnum
+    validator raises `KeyError` for a province code with no county entry; the
+    detector reports such a value as invalid instead of crashing. The older
+    15-digit cards are not covered.
+- `scripts/gen_coverage.py` now recognizes `ar`, `br`, `cl`, `cn`, `il`, `in`,
+  `kr`, `mx`, `tr` and `za`.
+- `TokenMap` is now exported from the top-level `piigex` package.
+- `scripts/bench.py` has new options. `--corpus transcript` switches to a corpus
+  of chat turns, code and JSON lines with generated identifiers. `--configs` times
+  `clean()` for named Scrubber configs such as `all`, `regions_us` or `secrets`, and
+  `--adversarial-kb` adds a run on repeated `AB12 ` groups. Every case now gets an
+  untimed warm-up call first.
+- **Context keywords for label ties.** Detectors can list keywords in a new
+  `context` ClassVar, and the engine uses them when two or more candidates match
+  the same span. The detector whose keyword ends nearest before the value, within
+  48 characters on the same line, gets the label. `NPI: 1234567893` is now labelled
+  `US_NPI` instead of `BG_PNF`, `routing 011000015` is `US_RTN` instead of
+  `FR_SIREN`, and `T.C. Kimlik No 57490335624` is `TR_TCKIMLIK`. Matching ignores
+  case, a space in a keyword also matches `-`, `_` or `.`, and a digit may follow a
+  keyword directly (`PNF1234567893`). Keywords change the label only. Spans,
+  validity and what `clean()` redacts stay the same, and with no keyword in range
+  the label is the one chosen before.
+  - 41 default detectors have keywords: every detector in a colliding pair, plus
+    `pl_pesel`, `pt_niss` and `tr_tckimlik`. The keywords are the identifier's
+    official name and common abbreviations in English and the local language.
+    Abbreviations that are also everyday words ("btw", "nip", "cpr", "aba") are
+    used only inside phrases such as "btw nummer" or "numer nip", so chat like
+    "btw, here is the number" keeps the usual label.
+  - `scripts/collisions.py` lists the default detectors that accept the same
+    `VALID_*` test sample and writes `docs/collisions.md`. A test fails when a
+    detector listed there has no `context`.
+  - `Scrubber` raises `ValueError` when `context` is not a tuple, or for a keyword
+    that is empty, not lowercase, longer than 40 characters, or has whitespace
+    other than single spaces between words. `context` on `value_group` and
+    `key_aware` detectors is ignored.
+  - With no keyword in range, the scan runs no extra validator calls. A tie only
+    costs a keyword search over at most 49 characters.
+
+- **Redaction strategies.** `Scrubber(strategy=...)` picks what replaces a match in
+  `clean()` and `clean_json()`: `"token"` (the default, unchanged), `"mask"` or
+  `Mask(keep=4, char="*")`, `Hash(key=..., length=12)`, or any callable that takes a
+  `Match` and returns a string. `Mask` and `Hash` live in the new `piigex.strategies`
+  module. A wrong strategy raises in `Scrubber(...)`, not at clean time.
+  - A mask replaces letters and digits except the last `keep` and leaves spaces and
+    punctuation in place (`**** **** **** 1111`). A value with `keep` or fewer letters
+    and digits is masked whole. Secrets, `value_group` values and their fragments,
+    keyed JSON secrets and any match that overlaps a credential value always become 8
+    mask characters, so their tail and length stay hidden. The tail of other values is
+    real data, so a mask is not anonymisation.
+  - A hash renders `{{ES_DNI_<digest>}}`, where the digest is HMAC-SHA256 of the
+    matched text under a key of at least 16 bytes, cut to 12 to 64 hex characters, and
+    a value keeps its digest when it changes label, except a secret assignment value
+    that `prefer` moves to `secrets_assignment` from a structured ID on the same
+    span. Separator and case variants share a
+    pseudonym for structured IDs; emails and IPs keep their separators, and secrets are
+    hashed exactly. The key is not shown in `repr()`, in error messages or in maps, but
+    a pickled `Hash` holds it. Anyone with the key can recover values by trying
+    candidates.
+- **Reversible `clean`.** `TokenMap` now records each token it hands out with the
+  detector and the first raw value, and `TokenMap.to_map()` returns the map format of
+  the transcript redactor. `restore` reads it, so `restore(clean(text), tm.to_map())`
+  gives back the text. `restore` also handles hash tokens and custom `token_format`
+  keys, which it matches literally, longest first. If one token would stand for two
+  values (a hash collision, or two custom detectors with the same `token`), `TokenMap`
+  raises `ValueError` naming the detector only.
+- `piigex scrub -o OUT` writes the output to a file, and `piigex scrub --map MAP` writes
+  the map for `piigex restore` (it implies `--stable-tokens`). The map is written
+  atomically, before the output. `--map` is refused when it is `-`, the `-o` file, or the
+  file that standard input or standard output is redirected to, and `-o` is refused when
+  it is the standard input file; nothing is written then.
+- `Scrubber.clean_json(obj, token_map=...)` takes a `TokenMap` like `clean()` does.
+- **Names file and keep list for transcripts.** `piigex transcript --names-file FILE`
+  reads people to redact from a UTF-8 file, one full name per line, and joins them to
+  `--name`. `--keep "FULL NAME"`, `--keep-file FILE` and `TranscriptRedactor(keep=...)`
+  stop automatic finding from taking a place, product or team name ("Hello Costa
+  Rica!") for a person.
+  - The keep list applies to every way a name can be found (cues, greetings, sign-offs,
+    speaker labels, JSON fields, git identities, mailboxes, host names) and matches
+    whole names, ignoring case and accents. `--keep "Costa Rica"` does not stop "Ana
+    Costa" from being redacted.
+  - A one-word entry never takes the first or last word away from a longer name that
+    was found, so a real person's first name or surname is still redacted. A middle
+    name has no such protection.
+  - Names given with `--name`, a names file or `--self` always win over the keep list.
+    The CLI warns once, with a count, when a name is in both.
+  - `result.report["kept"]` counts the names the keep list dropped.
+  - A names or keep file that is `-`, the output or the map is refused. An unreadable
+    or non-UTF-8 file exits 2 with a message that names the path only.
+
+### Changed
+
+- `restore` moved to the private module `piigex._valuemap`, and `import piigex` now
+  loads it directly instead of through the transcript package. `piigex.restore` and
+  `piigex.transcript.redactor.restore` are the same function, and `import piigex` still
+  does not load the transcript word lists.
+- `piigex scrub` reads its input as UTF-8 and writes UTF-8, whatever the locale
+  encoding (often Windows-1252 on Windows) is. A UTF-8 byte order mark on the input is
+  dropped. Bytes that are not valid UTF-8 are kept with `surrogateescape` and come out
+  unchanged; with `--map` the map then records `source_encoding`, so `piigex restore`
+  gives back the input byte for byte.
+- Passing `token_map` to `clean()` or `Scrubber(...)` without `stable_tokens=True` now
+  raises `ValueError`. It used to be ignored, which would give an empty map and a
+  restore that does nothing. With the mask and callable strategies it raises too.
+- With a `TokenMap` (or `scrub --map`), `token_format` must put a character that is
+  not a letter, digit or `_` right before and right after `{name}`, so `restore` cannot
+  replace the start of a longer token. Without a map any format works as before.
+- `piigex scrub` keeps the input's line endings: LF stays LF and CRLF stays CRLF, also
+  on Windows, where text mode used to turn LF into CRLF.
+- `piigex scrub --json` input must be UTF-8, as RFC 8259 asks; other bytes exit 2 with
+  nothing written. A value that cannot be written as UTF-8 (a lone surrogate from a
+  JSON `\ud800` escape) also exits 2 with nothing written. When writing to standard
+  output fails after the map was written, the map is put back as it was.
+- A context keyword now outranks `prefer` when it picks a label.
+  `Scrubber(prefer=["hr"])` still labels `PESEL 96481834803` as `pl_pesel`, while the
+  bare `96481834803` is `hr_oib`. This
+  only happens when a keyword of one of the tied detectors is in range; otherwise
+  `prefer` works as before.
+- The scan engine is much faster. Measured with `scripts/bench.py` on a busy machine
+  (medians, see `docs/benchmarks.md`), `Scrubber().clean()` on the 2 MB mixed corpus
+  went from 0.13 to 4.2 MB/s, and with every detector enabled from 0.08 to 1.8 MB/s.
+  On the 2 MB transcript corpus, which holds many more distinct identifiers, the
+  default config went from about 0.1 to 1.5 MB/s and `regions=["us"]` from 1.4 to 9
+  MB/s. Repeated `AB12 ` groups went from 0.02 to 0.23 MB/s. The old engine ran one
+  alternation of all detector patterns. Most patterns start with a lookbehind, which
+  turns off the regex engine's first-character skip, so every pattern was tried at
+  almost every character. The engine now reads each pattern's parse tree to find a
+  cheap condition that every match must meet: its first character, the character
+  before it, or a rare character at a fixed offset. Short lane regexes that begin
+  with a plain character class find the candidate starts, and the full patterns only
+  run there. Validators run lazily in resolution order, and each distinct value is
+  checked at most once per scan. Results for the built-in detectors are the same as
+  before. A test compares them with a frozen copy of the old engine over a corpus
+  built from every detector's test samples. The first `Scrubber` built in a process
+  takes 0.1 to 0.2 s to compile its lanes, and later ones with the same detectors
+  reuse them. Patterns with a backreference, a conditional or a global inline flag
+  such as `(?a)` still work, but are searched on their own because joining them with
+  other patterns would change what they match.
+
+### Fixed
+
+- On Windows, `piigex transcript` and `piigex scrub` retry a rename for about 0.3 s
+  when it fails with "Access is denied": a virus scanner or the search indexer can hold
+  a just-written map open for a moment. A lasting failure still exits 2 as before.
+- `clean_json` with `stable_tokens=True` and no persistent `TokenMap` used a new map
+  for every string, so two fields could both become `{{ES_DNI_1}}` for different
+  values. It now uses one map per call, numbering `{{ES_DNI_1}}` and `{{ES_DNI_2}}`.
+  This changes the output for callers who relied on per-string numbering.
+- A validator that raised an exception crashed `scan()` and `clean()`.
+  `stdnum.cn.ric` raises `KeyError` on some province codes, and fuzzing found
+  `ValueError` and `IndexError` in two secrets validators on input they do not
+  expect. Such a value now counts as valid in the main scan, the value-group pass
+  and the key-aware JSON path, so it is redacted: a crashed check must not leave
+  the value in the output. If `normalize` raises, stable tokens use the raw value.
+  `KeyboardInterrupt` and `SystemExit` still propagate.
+- `pl_regon` matched the last 14 digits of a longer digit run, because its
+  14-digit branch had no left guard. `ref 919259818400008` became
+  `ref 9{{PL_REGON}}`. Both forms now need a non-digit, or the start or end of
+  the text, on each side, like `pl_nip` and `pl_pesel`. Letters may touch the
+  number, so `REGON192598184` and `REGON19259818400008` are still redacted.
+- A value right after a lookalike that failed its checksum was not redacted. With
+  `validate=True`, the scanner jumped to the end of the invalid candidate, so
+  `1234 5678 9012 3456 4111111111111111` kept the real card number and
+  `DE00 0000 0000 192.168.1.20` kept the IP address. The scanner now tries again from the
+  next character. `scan()` no longer reports an invalid candidate that overlaps a valid
+  match. Text full of IBAN-like groups that fail the checksum scans slower than before.
+- `piigex.__version__` reported 0.1.0 after the 0.2.0 release. It is now read from the
+  installed package metadata, and a test checks it against `pyproject.toml`.
+- The README said `regions=[...]` could turn on opt-in detectors. It cannot; only
+  `detectors=[...]` does, and the README now says so.
+- Transcript redaction missed some names, accounts and hosts. It now registers
+  strong introductions whose first name is a weekday, month or nationality
+  (`me llamo Domingo Gil`), weak introductions with a weekday or month as a
+  middle name (`I'm Ana Abril Gil`), and greetings, signatures and titles whose
+  surname is on a curated list of surnames that are also common words. On one
+  list the surname also matches alone, capitalized only (`Hi Jo Park,` then
+  `Park`). On the other, for words such as `Read`, `Long` or `Field`, only the
+  full name is redacted. It ends an introduction at `Can` or
+  `Will` after two name words. It captures accounts and hosts from `ssh` and
+  `mosh` targets anywhere on a line, and from `scp`, `sftp` and `rsync` targets
+  where a command starts: at a line start, after a prompt, a backtick, `sudo`,
+  `&&`, `||`, `;`, `|` or `(`, or after a list marker. The arguments before the
+  target must be options or paths. It also reads indented prompts, octal escapes such as
+  `\033` and `\007`, and more window title forms. A Windows profile now ends at
+  `<DIR>`, `(`, a folder name such as `Desktop`, or a capitalized common word
+  such as `Then`.
+- Region codes are case-insensitive in `Scrubber(regions=...)`, `TranscriptRedactor`
+  and `--regions`. Before, `piigex scrub --regions ES,IT,intl`, the form its own help
+  suggested, matched no Spanish or Italian detector and left a DNI in the output. The
+  help now shows `es,it,intl`. A single string such as `regions="es"` counts as one
+  region.
+- `piigex scrub --json` and `piigex scan --json` exit 2 with
+  `piigex: invalid JSON input ...` on malformed or too deeply nested JSON, instead of
+  a traceback and exit 1.
+- `piigex scan` reads stdin as UTF-8 and drops a byte order mark, as `scrub` does.
+  It used the locale encoding and kept the mark, so `scan --json` failed on a file
+  that `scrub --json` accepted, and offsets could differ from `scrub`'s text.
+  `scan --json` input that is not UTF-8 exits 2. Offsets now count code points of
+  the text after the mark. They also count each `\r` of a CRLF line ending, so on CRLF
+  input a match starts one character later for each line before it than in 0.2.0.
+- `piigex scrub --json` and `piigex scan --json` exit 2 with
+  `piigex: invalid JSON input: number too long` on an integer of more than 4,300 digits,
+  Python's limit for converting a string to an int, instead of a traceback.
+- `piigex --help` and the subcommand help describe `scan --json`, `scrub -o` and
+  `restore` correctly, and `--regions`, `--detectors`, `--exclude`, `--no-secrets` and
+  `restore --map` have help text.
+- `piigex transcript` missed a `mosh user@host` target unless the text also held
+  `ssh`, `scp`, `sftp` or `rsync`. It now gives `{{USER_n}}@{{HOST_n}}` like the
+  others.
+
 ## [0.2.0] - 2026-05-18
 
 ### Added
@@ -119,7 +715,8 @@ Full per-detector list with feasibility and default-on/opt-in status in
 
 #### Command-line interface
 
-- `piigex scrub`: read stdin, write redacted output to stdout.
+- `piigex scrub`: read stdin, write redacted output to stdout. With standard output
+  closed and no `-o`, it exits 2 before reading input, and leaves any map alone.
 - `piigex scan`: read stdin, write a JSON array of matches to stdout.
 - Common flags: `--regions`, `--detectors`, `--exclude`, `--min-feasibility`,
   `--no-validate`, `--json`.

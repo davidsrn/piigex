@@ -18,6 +18,7 @@ class AtVnrDetector(Detector):
     region = "at"
     feasibility = "high"
     default_enabled = True
+    context = ("vnr", "svnr", "vsnr", "versicherungsnummer", "sozialversicherungsnummer")
 
     pattern = re.compile(r"(?<!\d)\d{4}[ ]?\d{6}(?!\d)", re.ASCII)
 

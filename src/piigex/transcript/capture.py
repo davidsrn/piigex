@@ -1,0 +1,1770 @@
+from __future__ import annotations
+
+import getpass
+import re
+import socket
+import subprocess
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from dataclasses import dataclass, field, replace
+from functools import lru_cache, partial
+from typing import Literal
+
+from piigex.transcript import _packs
+from piigex.transcript import lexicon as lx
+from piigex.transcript.segments import Segment
+
+Strength = Literal["seed", "strong", "weak", "confirm"]
+Order = tuple[int, int, int]
+ContextKind = Literal["user", "host", "remote"]
+
+NAME_KEYS = frozenset(
+    {
+        "full_name",
+        "display_name",
+        "author_name",
+        "user_name",
+        "sender_name",
+        "given_name",
+        "family_name",
+    }
+)
+NAME_PARENT_KEYS = frozenset({"author", "user", "sender", "account", "owner", "creator"})
+
+_CAMEL_PREFIXES = frozenset({"mc", "mac", "de", "di", "da", "du", "la", "le", "van", "von"})
+
+
+@dataclass(frozen=True)
+class NameCandidate:
+    tokens: tuple[str, ...]
+    words: tuple[str, ...]
+    strength: Strength
+    order: Order
+    rule: str
+    cap_common: bool = False
+    packs: frozenset[str] = frozenset()
+    # Words as written before a TR case suffix was cut ("Yılmaz'dır"); each one is also
+    # registered as a variant of the person.
+    uncut: tuple[str, ...] = ()
+    # For an existing cue whose name had a suffix cut: the tokens and words the cue gave
+    # before the cut. The registry keeps every variant of that name too.
+    raw_tokens: tuple[str, ...] = ()
+    raw_words: tuple[str, ...] = ()
+
+    @property
+    def name(self) -> str:
+        return " ".join(self.tokens)
+
+
+@dataclass(frozen=True)
+class AccountCandidate:
+    value: str
+    order: Order
+    rule: str
+    tail: str = ""
+
+
+@dataclass(frozen=True)
+class HostCandidate:
+    value: str
+    order: Order
+    always_spread: bool
+    rule: str
+
+
+@dataclass(frozen=True)
+class MailboxCandidate:
+    first: str
+    last: str
+    order: Order
+
+
+@dataclass(frozen=True)
+class ContextHit:
+    kind: ContextKind
+    value: str
+    start: int
+    end: int
+    register: bool = True
+    tail: str = ""
+    encoded: bool = False
+    soft: bool = False
+
+
+@dataclass
+class Captures:
+    names: list[NameCandidate] = field(default_factory=list)
+    accounts: list[AccountCandidate] = field(default_factory=list)
+    hosts: list[HostCandidate] = field(default_factory=list)
+    remotes: list[AccountCandidate] = field(default_factory=list)
+    mailboxes: list[MailboxCandidate] = field(default_factory=list)
+    capitalized: frozenset[str] = frozenset()
+
+
+@dataclass(frozen=True)
+class SelfIdentity:
+    git_name: str | None
+    account: str | None
+    host: str | None
+    notes: tuple[str, ...] = ()
+
+
+def read_self_identity() -> SelfIdentity:
+    notes: list[str] = []
+    git_name: str | None = None
+    try:
+        proc = subprocess.run(
+            ["git", "config", "user.name"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        notes.append("self: git is not available, git user name skipped")
+    else:
+        value = (proc.stdout or "").strip()
+        if proc.returncode == 0 and value:
+            git_name = value
+        else:
+            notes.append("self: git user name is not set")
+    account: str | None = None
+    try:
+        account = getpass.getuser() or None
+    except Exception:
+        notes.append("self: OS account name could not be read")
+    host: str | None = None
+    try:
+        host = socket.gethostname() or None
+    except OSError:
+        notes.append("self: host name could not be read")
+    return SelfIdentity(git_name, account, host, tuple(notes))
+
+
+# --- cue packs -------------------------------------------------------------------------------
+# Pack word sets apply only to candidates from a pack cue (see _Scope) and to persons found
+# only through pack cues (registry.Person.common_like). The global lexicon never sees them.
+
+
+def _keys(words: Iterable[str]) -> frozenset[str]:
+    return frozenset(lx.key(w) for w in words)
+
+
+@dataclass(frozen=True, eq=False)
+class PackWords:
+    code: str
+    hard: frozenset[str]
+    dates: frozenset[str]
+    calendar: frozenset[str]
+    common: frozenset[str]
+    ambiguous: frozenset[str]
+    starters: frozenset[str]
+
+
+def _cue_words(pack: _packs.Pack) -> list[str]:
+    phrases = pack.strong + pack.weak + pack.salutations + pack.signoffs + pack.honorifics
+    return [w.rstrip(".") for p in phrases for w in p.split()]
+
+
+def pack_words(pack: _packs.Pack) -> PackWords:
+    dates = _keys(pack.weekdays + pack.months)
+    calendar = dates | _keys(pack.nationalities)
+    return PackWords(
+        pack.code,
+        calendar | _keys(pack.hard),
+        dates,
+        calendar,
+        _keys(pack.common) | _keys(_cue_words(pack)),
+        _keys(pack.ambiguous),
+        _keys(pack.starters),
+    )
+
+
+_PACKS: tuple[PackWords, ...] = tuple(pack_words(p) for p in _packs.PACKS)
+
+
+def _cue_key(phrase: str) -> str:
+    return lx.key(" ".join(phrase.split()))
+
+
+def _cue_table() -> dict[tuple[str, str], frozenset[str]]:
+    table: dict[tuple[str, str], set[str]] = {}
+    for p in _packs.PACKS:
+        for kind in ("strong", "weak", "salutations", "signoffs", "honorifics"):
+            for phrase in getattr(p, kind):
+                table.setdefault((kind, _cue_key(phrase)), set()).add(p.code)
+    return {k: frozenset(v) for k, v in table.items()}
+
+
+_PACK_CUES = _cue_table()
+_ANCHORED = _keys(a for p in _packs.PACKS for a in p.anchored)
+_MULTI = _keys(m for p in _packs.PACKS for m in p.multi)
+
+
+def _honorific_tokens() -> dict[str, frozenset[str]]:
+    table: dict[str, set[str]] = {}
+    for p in _packs.PACKS:
+        for h in p.honorifics:
+            table.setdefault(h.rstrip("."), set()).add(p.code)
+    return {k: frozenset(v) for k, v in table.items()}
+
+
+_HONORIFIC_TOKENS = _honorific_tokens()
+
+
+@dataclass(frozen=True, eq=False)
+class _Scope:
+    codes: frozenset[str]
+    hard: frozenset[str]
+    dates: frozenset[str]
+    calendar: frozenset[str]
+    common: frozenset[str]
+    starters: frozenset[str]
+    suffixes: bool
+
+    def is_hard(self, word: str) -> bool:
+        return lx.key(word) in self.hard
+
+    def is_common(self, word: str) -> bool:
+        return lx.key(word) in self.common
+
+
+def _union(sets: Iterable[frozenset[str]]) -> frozenset[str]:
+    out: set[str] = set()
+    for s in sets:
+        out |= s
+    return frozenset(out)
+
+
+@lru_cache(maxsize=512)
+def _scope_for(packs: tuple[PackWords, ...], codes: frozenset[str], cue: str) -> _Scope | None:
+    own = [p for p in packs if p.code in codes]
+    if not own:
+        return None
+    # A cue that is also an ordinary word of another pack's language (DA "tak" is PL "yes")
+    # adds that pack's hard and common words to the checks.
+    extra = [p for p in packs if p.code not in codes and (cue in p.common or cue in p.hard)]
+    both = own + extra
+    ambiguous = _union(p.ambiguous for p in both)
+    return _Scope(
+        frozenset(p.code for p in own),
+        _union(p.hard for p in both),
+        _union(p.dates for p in both),
+        _union(p.calendar for p in both),
+        _union(p.common for p in both) - ambiguous,
+        _union(p.starters for p in own),
+        any(p.code == "tr" for p in own),
+    )
+
+
+def _scope(kind: str, phrase: str) -> _Scope | None:
+    packs = _PACKS
+    if not packs:
+        return None
+    cue = _cue_key(phrase)
+    codes = _PACK_CUES.get((kind, cue))
+    return None if codes is None else _scope_for(packs, codes, cue)
+
+
+def pack_keys(codes: frozenset[str]) -> frozenset[str]:
+    return _pack_keys(_PACKS, codes)
+
+
+@lru_cache(maxsize=256)
+def _pack_keys(packs: tuple[PackWords, ...], codes: frozenset[str]) -> frozenset[str]:
+    return _union(p.hard | p.common | p.ambiguous for p in packs if p.code in codes)
+
+
+# --- name shape -----------------------------------------------------------------------------
+
+_WORD = re.compile(r"[^\W\d_](?:[^\W\d_]|['’-](?=[^\W\d_])){0,63}")
+
+
+def _is_camel(word: str) -> bool:
+    for i in range(len(word) - 1):
+        if word[i].islower() and word[i + 1].isupper():
+            return word[: i + 1].casefold() not in _CAMEL_PREFIXES
+    return False
+
+
+_CONTRACTION = re.compile(r"['’](?:m|d|s|t|ll|ve|re)\Z")
+
+
+def is_name_word(word: str, *, strict: bool) -> bool:
+    if len(word) < 2 or not word[0].isupper() or _CONTRACTION.search(word):
+        return False
+    return not (strict and (word.isupper() or _is_camel(word)))
+
+
+def read_tokens(text: str, pos: int, limit: int = 8) -> list[tuple[str, int, int]]:
+    out: list[tuple[str, int, int]] = []
+    n = len(text)
+    while len(out) < limit:
+        m = _WORD.match(text, pos)
+        if m is None:
+            break
+        end = m.end()
+        if end < n and text[end].isalnum():
+            break
+        word = m.group()
+        possessive = len(word) > 3 and word[-2] in "'’" and word[-1] in "sS"
+        if possessive:
+            word = word[:-2]
+            end -= 2
+        out.append((word, m.start(), end))
+        if possessive:
+            break
+        q = end
+        while q < n and q - end < 3 and text[q] in " \t":
+            q += 1
+        if q == end or q >= n or text[q] in " \t":
+            break
+        pos = q
+    return out
+
+
+@dataclass(frozen=True)
+class ParsedName:
+    tokens: tuple[str, ...]
+    words: tuple[str, ...]
+    end: int
+    cuts: tuple[int, ...] = ()
+    ends: tuple[int, ...] = ()
+    uncut: tuple[str, ...] = ()
+
+    def prefixes(self) -> Iterator[ParsedName]:
+        for k in range(len(self.words), 0, -1):
+            if not self.cuts:
+                yield self
+                return
+            yield ParsedName(
+                self.tokens[: self.cuts[k - 1]],
+                self.words[:k],
+                self.ends[k - 1],
+                self.cuts[:k],
+                self.ends[:k],
+                tuple(u for u in self.uncut if cut_suffix(u) in self.words[:k]),
+            )
+
+
+_INTRO_PARTICLES = lx.PARTICLES | {"y", "e"}
+_INTRO_STOP = frozenset({"i", "is", "am", "and", "but", "or", "the"})
+_STARTER_WORDS = (
+    "i is am are and but or the this that these those just not only really very so then "
+    "also thanks thank hi hello hey today tomorrow yesterday here there now please yes no "
+    "ok okay well we you it my our your let can could will would should what when where "
+    "why how "
+    "soy es estoy pero hola gracias hoy aquí ahora "
+    "je et mais bonjour merci salut ici oui non "
+    "ich und aber hallo danke heute hier ja nein bitte "
+    "sono ciao grazie oggi qui "
+    "sou mas olá oi obrigado obrigada hoje aqui "
+    "ik en maar hoi dank bedankt vandaag"
+)
+_SENTENCE_STARTERS = frozenset(lx.key(w) for w in _STARTER_WORDS.split())
+_CLAUSE_TEXT = (
+    "i is am are and but or the this that these those we you it my our your "
+    "soy es estoy pero je et mais ich und aber sono sou mas ik en maar"
+)
+_CLAUSE_WORDS = frozenset(lx.key(w) for w in _CLAUSE_TEXT.split())
+# Label words that are also surnames ("Bruker" is a German one) do not end a name after a cue.
+_LABEL_SURNAMES = frozenset({"pro", "con", "bruker", "bruger"})
+_NAME_STARTERS = frozenset(k for k in _SENTENCE_STARTERS if k in lx.AMBIGUOUS_NAMES) | {"can"}
+
+
+def _label_stop(word: str) -> bool:
+    return lx.is_label_stop(word) and lx.key(word) not in _LABEL_SURNAMES
+
+
+def _weak_single(word: str) -> bool:
+    return lx.is_common(word) and lx.key(word) not in lx.AMBIGUOUS_NAMES
+
+
+def _name_follows(
+    toks: Sequence[tuple[str, int, int]],
+    i: int,
+    *,
+    strict: bool,
+    uncommon: bool = False,
+    scope: _Scope | None = None,
+) -> bool:
+    if lx.key(toks[i][0]) in _CLAUSE_WORDS or i + 1 >= len(toks):
+        return False
+    nxt = toks[i + 1][0]
+    return (
+        is_name_word(nxt, strict=strict)
+        and lx.key(nxt) not in _SENTENCE_STARTERS
+        and not _label_stop(nxt)
+        and not lx.is_function_word(nxt)
+        and not (uncommon and (lx.is_hard_stop(nxt) or _plain_common(nxt)))
+        and not (
+            scope is not None
+            and (
+                lx.key(nxt) in scope.starters
+                or (uncommon and (scope.is_hard(nxt) or scope.is_common(nxt)))
+            )
+        )
+    )
+
+
+def _cuts_intro(
+    toks: Sequence[tuple[str, int, int]],
+    i: int,
+    words: Sequence[str],
+    *,
+    strict: bool,
+    scope: _Scope | None = None,
+) -> bool:
+    if _cuts_global(toks, i, words, strict=strict):
+        return True
+    if scope is None:
+        return False
+    word = toks[i][0]
+    if lx.key(word) in scope.starters:
+        return True
+    if not scope.is_hard(word) or _name_follows(toks, i, strict=strict, uncommon=True, scope=scope):
+        return False
+    last = i + 1 >= len(toks) or not is_name_word(toks[i + 1][0], strict=strict)
+    return strict or len(words) != 1 or not last
+
+
+def _cuts_global(
+    toks: Sequence[tuple[str, int, int]], i: int, words: Sequence[str], *, strict: bool
+) -> bool:
+    word = toks[i][0]
+    k = lx.key(word)
+    if k in _SENTENCE_STARTERS:
+        if k not in _NAME_STARTERS or len(words) >= 2:
+            return True
+        second = _weak_single(words[0])
+        return not second and not _name_follows(toks, i, strict=strict)
+    if _label_stop(word):
+        return True
+    if not lx.is_hard_stop(word) or _name_follows(toks, i, strict=strict, uncommon=True):
+        return False
+    # strict is False only for strong intros: there a hard-stop word right after a single
+    # first name, at the end of the name, is the surname (my name is Ana Mayo).
+    last = i + 1 >= len(toks) or not is_name_word(toks[i + 1][0], strict=strict)
+    return strict or len(words) != 1 or not last
+
+
+def parse_name(
+    toks: Sequence[tuple[str, int, int]],
+    *,
+    strict: bool,
+    stop_function: bool = False,
+    stop_starters: bool = False,
+    max_words: int | None = None,
+    particles: frozenset[str] = lx.PARTICLES,
+    scope: _Scope | None = None,
+) -> ParsedName | None:
+    used: list[str] = []
+    words: list[str] = []
+    pending: list[str] = []
+    cuts: list[int] = []
+    ends: list[int] = []
+    end = -1
+    for i, (word, _start, wend) in enumerate(toks):
+        folded = word.casefold()
+        if words and folded in particles and len(pending) < 3:
+            pending.append(word)
+            continue
+        if max_words is not None and len(words) >= max_words:
+            break
+        if is_name_word(word, strict=strict):
+            if stop_function and not words and (folded in _INTRO_STOP or lx.is_function_word(word)):
+                break
+            if stop_starters and words and _cuts_intro(toks, i, words, strict=strict, scope=scope):
+                break
+            used.extend(pending)
+            pending = []
+            used.append(word)
+            words.append(word)
+            cuts.append(len(used))
+            ends.append(wend)
+            end = wend
+            continue
+        break
+    if not words:
+        return None
+    return ParsedName(tuple(used), tuple(words), end, tuple(cuts), tuple(ends))
+
+
+def _uncommon_name(word: str, scope: _Scope | None = None) -> bool:
+    if (
+        lx.is_common_like(word)
+        or lx.is_stop(word)
+        or lx.is_hard_stop(word)
+        or lx.key(word) in _SENTENCE_STARTERS
+    ):
+        return False
+    if scope is None:
+        return True
+    k = lx.key(word)
+    return not (k in scope.hard or k in scope.common or k in scope.starters)
+
+
+def _calendar_first(words: Sequence[str], scope: _Scope | None = None) -> bool:
+    if len(words) < 2:
+        return False
+    if scope is None:
+        return lx.is_calendar(words[0]) and _uncommon_name(words[1])
+    calendar = lx.is_calendar(words[0]) or lx.key(words[0]) in scope.calendar
+    return calendar and _uncommon_name(words[1], scope)
+
+
+def _calendar_middle(words: Sequence[str], i: int, scope: _Scope | None = None) -> bool:
+    if scope is None:
+        return 0 < i < len(words) - 1 and lx.is_date_word(words[i]) and _uncommon_name(words[i + 1])
+    date = lx.is_date_word(words[i]) or lx.key(words[i]) in scope.dates
+    return 0 < i < len(words) - 1 and date and _uncommon_name(words[i + 1], scope)
+
+
+def acceptable(
+    words: Sequence[str],
+    *,
+    lexicon: bool,
+    plurals: bool = False,
+    max_words: int = 4,
+    hard_first: bool = False,
+    hard_middle: bool = False,
+    scope: _Scope | None = None,
+) -> bool:
+    if not 1 <= len(words) <= max_words:
+        return False
+    skip_first = hard_first and _calendar_first(words)
+    if (not skip_first and lx.is_stop(words[0])) or lx.is_stop(" ".join(words)):
+        return False
+    if not skip_first and lx.is_hard_stop(words[0]):
+        return False
+    for i in range(1, len(words) if lexicon else 0):
+        if lx.is_hard_stop(words[i]) and not (hard_middle and _calendar_middle(words, i)):
+            return False
+    common = lx.is_common_like if plurals else lx.is_common
+    if lexicon and any(common(w) for w in words):
+        return False
+    return scope is None or _pack_acceptable(
+        words, scope, lexicon=lexicon, hard_first=hard_first, hard_middle=hard_middle
+    )
+
+
+# The pack checks run after the global ones and can only reject more. A strong cue (lexicon
+# False) is checked against the pack's hard words in the first position only, like the global
+# hard stops; other cues are also checked against the pack's common words.
+def _pack_acceptable(
+    words: Sequence[str], scope: _Scope, *, lexicon: bool, hard_first: bool, hard_middle: bool
+) -> bool:
+    skip_first = hard_first and _calendar_first(words, scope)
+    if not skip_first and scope.is_hard(words[0]):
+        return False
+    for i in range(1, len(words) if lexicon else 0):
+        if scope.is_hard(words[i]) and not (hard_middle and _calendar_middle(words, i, scope)):
+            return False
+    return not (lexicon and any(scope.is_common(w) for w in words))
+
+
+def full_name(text: str, *, strict: bool) -> ParsedName | None:
+    stripped = text.strip()
+    if not stripped or len(stripped) > 120:
+        return None
+    toks = read_tokens(stripped, 0)
+    parsed = parse_name(toks, strict=strict)
+    if parsed is None or parsed.end != len(stripped):
+        return None
+    if len(parsed.tokens) != len(toks):
+        return None
+    return parsed
+
+
+# --- conversational cue patterns ------------------------------------------------------------
+
+
+def _cues(phrases: Iterable[str]) -> str:
+    parts = sorted(phrases, key=lambda p: (-len(p), p))
+    return "|".join(re.escape(p).replace(r"\ ", "[ \\t]") for p in parts)
+
+
+STRONG_PHRASES = (
+    "my name is",
+    "call me",
+    "me llamo",
+    "mi nombre es",
+    "je m'appelle",
+    "je m’appelle",
+    "mon nom est",
+    "mon prénom est",
+    "ich heiße",
+    "ich heisse",
+    "mein name ist",
+    "mi chiamo",
+    "il mio nome è",
+    "meu nome é",
+    "me chamo",
+    "chamo-me",
+    "mijn naam is",
+    "ik heet",
+)
+
+WEAK_PHRASES = (
+    "i'm",
+    "i’m",
+    "i am",
+    "soy",
+    "je suis",
+    "ich bin",
+    "sono",
+    "sou",
+    "ik ben",
+)
+
+SALUTATION_PHRASES = (
+    "thank you",
+    "thanks",
+    "hello",
+    "hey",
+    "hi",
+    "dear",
+    "hola",
+    "estimado",
+    "estimada",
+    "gracias",
+    "bonjour",
+    "salut",
+    "cher",
+    "chère",
+    "merci",
+    "hallo",
+    "lieber",
+    "liebe",
+    "danke",
+    "ciao",
+    "caro",
+    "cara",
+    "gentile",
+    "grazie",
+    "olá",
+    "oi",
+    "obrigado",
+    "obrigada",
+    "beste",
+    "hoi",
+    "bedankt",
+)
+
+CLOSING_PHRASES = (
+    "regards",
+    "best",
+    "best regards",
+    "kind regards",
+    "cheers",
+    "thanks",
+    "saludos",
+    "un saludo",
+    "atentamente",
+    "cordialement",
+    "bien à vous",
+    "mit freundlichen grüßen",
+    "mit freundlichen grüssen",
+    "viele grüße",
+    "viele grüsse",
+    "lg",
+    "cordiali saluti",
+    "saluti",
+    "atenciosamente",
+    "abraços",
+    "met vriendelijke groet",
+    "groeten",
+)
+
+
+STRONG_INTRO = re.compile(r"(?<![^\W_])(?i:" + _cues(STRONG_PHRASES) + r")[ \t]{1,3}")
+
+WEAK_INTRO = re.compile(r"(?<![^\W_])(?i:" + _cues(WEAK_PHRASES) + r")[ \t]{1,3}")
+
+# The existing honorifics. HONORIFIC and _TITLE_WORDS are both built from these lists.
+_TITLES_COMPOUND = ("Sig.ra", "Dott.ssa")
+_TITLES_DOT = ("Srta", "Sra", "Sr", "Sig", "Dott", "Dhr", "Mevr")
+_TITLES_OPT_DOT = ("Mrs", "Mr", "Ms", "Miss", "Dr", "Prof")
+_TITLES_BARE = ("Doña", "Mme", "Mlle", "Herr", "Frau")
+
+HONORIFIC = re.compile(
+    r"(?<![^\W_])(?:"
+    + "|".join(re.escape(t) for t in _TITLES_COMPOUND)
+    + "|(?:"
+    + "|".join(_TITLES_DOT)
+    + r")\."
+    + "|(?:"
+    + "|".join(_TITLES_OPT_DOT)
+    + r")\.?|"
+    + "|".join(_TITLES_BARE)
+    + r")[ \t]{1,3}"
+)
+
+# Titles of every pack and of the existing honorifics as read_tokens gives them, without the
+# dot. A title in _TITLES_NEED_DOT counts only where the text has the dot after it.
+_TITLES_NEED_DOT = frozenset(_TITLES_DOT) | frozenset(
+    h[:-1] for p in _packs.PACKS for h in p.honorifics if h.endswith(".")
+)
+_TITLE_WORDS = (
+    frozenset(_HONORIFIC_TOKENS)
+    | frozenset(t.split(".")[0] for t in _TITLES_COMPOUND)
+    | frozenset(_TITLES_OPT_DOT + _TITLES_BARE)
+    | _TITLES_NEED_DOT
+)
+
+SALUTATION = re.compile(
+    r"^[ \t]{0,8}(?i:" + _cues(SALUTATION_PHRASES) + r")(?:[ \t]{0,3},)?[ \t]{1,3}",
+    re.MULTILINE,
+)
+
+CLOSINGS = frozenset(lx.key(p) for p in CLOSING_PHRASES)
+
+
+def _pack_phrases(kind: str, *, lower: bool = False) -> list[str]:
+    phrases = {phrase for p in _packs.PACKS for phrase in getattr(p, kind)}
+    return sorted({p.lower() for p in phrases} if lower else phrases)
+
+
+_Trie = dict[str, "_Trie"]
+
+
+# The phrases as a character trie ("j(?:ag[ \t]heter|eg[ \t]he(?:dder|ter))"), so each
+# position is tested against one branch per letter instead of every phrase in turn. Like
+# _cues, a space matches a space or a tab, and a longer phrase is tried before its prefix.
+def _trie_cues(phrases: Iterable[str]) -> str:
+    trie: _Trie = {}
+    for phrase in phrases:
+        node = trie
+        for ch in phrase:
+            node = node.setdefault(ch, {})
+        node[""] = {}
+    return _trie_re(trie)
+
+
+def _trie_re(node: _Trie) -> str:
+    alts = [
+        ("[ \\t]" if ch == " " else re.escape(ch)) + _trie_re(node[ch]) for ch in sorted(node) if ch
+    ]
+    end = "" in node
+    if not alts or (len(alts) == 1 and not end):
+        return "".join(alts)
+    return "(?:" + "|".join(alts) + ("|" if end else "") + ")"
+
+
+# Pack cues get their own patterns, so the existing cue patterns above keep their exact
+# sources and candidates. The "c" group holds the matched phrase, which maps to its packs.
+# The intro patterns run over the lowered text (_lowered) and the left word bound is checked
+# in _bounded: a pattern that starts with plain literals lets the regex engine skip ahead to
+# the next possible first letter, which keeps the extra scans cheap on long transcripts.
+PACK_STRONG = re.compile(
+    r"(?P<c>" + _trie_cues(_pack_phrases("strong", lower=True)) + r")[ \t]{1,3}"
+)
+PACK_WEAK = re.compile(r"(?P<c>" + _trie_cues(_pack_phrases("weak", lower=True)) + r")[ \t]{1,3}")
+PACK_HONORIFIC = re.compile(r"(?P<c>" + _trie_cues(_pack_phrases("honorifics")) + r")[ \t]{1,3}")
+PACK_SALUTATION = re.compile(
+    r"^[ \t]{0,8}(?i:(?P<c>"
+    + _trie_cues(_pack_phrases("salutations"))
+    + r"))(?:[ \t]{0,3},)?[ \t]{1,3}",
+    re.MULTILINE,
+)
+_TR_SUFFIX = re.compile(r"(?<=[^\W\d_]{2})['’][^\W\d_]{1,9}\Z")
+
+
+LABEL_TIMESTAMP = re.compile(r"\[[0-9][0-9:.APMapm ]{0,20}\][ \t]{0,3}")
+LABEL_BOLD = re.compile(r"\*\*([^*:\n]{1,60}):\*\*")
+LABEL_HEADING = re.compile(r"#{1,6}[ \t]{1,3}([^\n#]{1,60})$")
+LABEL_COLON = re.compile(r"([^:\n]{1,60}):(?:[ \t]|$)")
+
+GIT_IDENTITY = re.compile(
+    r"^[ \t]{0,8}(?i:author|co-authored-by|signed-off-by|committer):[ \t]{0,12}([^<\n]{1,100})<",
+    re.MULTILINE,
+)
+GIT_CONFIG = re.compile(
+    r"git[ \t]{1,3}config(?:[ \t]{1,3}--(?:global|local|system))?[ \t]{1,3}user\.name[ \t]{1,3}"
+    r"(?:\"([^\"\n]{1,100})\"|'([^'\n]{1,100})'|([^\s\"'][^\n]{0,99}))"
+)
+GIT_SECTION = re.compile(r"[ \t]{0,8}\[([A-Za-z]{1,20})\][ \t]{0,8}")
+GIT_SECTION_NAME = re.compile(r"[ \t]{0,8}name[ \t]{0,4}=[ \t]{0,4}([^\n]{1,100})")
+
+MAILBOX = re.compile(r"(?<![\w.+-])([^\W\d_]{2,30})[._-]([^\W\d_]{2,30})@")
+_EMAILISH = re.compile(r"[\w.+-]{1,64}@[\w.-]{1,255}")
+_ANY_WORD = re.compile(r"(?<![^\W_])[^\W\d_]{2,64}(?![^\W_])")
+
+# --- account and host patterns --------------------------------------------------------------
+
+_UCHARS = r"[^\s\\/:*?\"<>|%,;'`(){}\[\]]"
+# Terminal escape sequences in raw or literal form. registry._LEFT holds the matching
+# lookbehind boundaries; keep the two in step when adding a sequence.
+_ESC = r"(?:\x1b|\\u001[bB]|\\x1[bB]|\\e|\\033)"
+_TEXT_BEL = r"\\(?:x07|a|u0007|007)"
+_BEL = r"(?:\x07|" + _TEXT_BEL + ")"
+# An OSC body ends at the first raw BEL, or at the first backslash when that starts a BEL
+# escape, so each sequence has at most two ways to end.
+_OSC = r"\](?:[^\x07\n]{0,200}\x07|[^\x07\\\n]{0,200}" + _TEXT_BEL + ")"
+_CSI = r"(?:" + _ESC + r"(?:\[[0-9;?]{0,16}[@-~]|" + _OSC + r"|[()][AB0-2]|[0-9=>]))"
+_PFX = r"^[ \t]{0,8}" + _CSI + r"{0,4}(?:\([^()\n]{1,38}\)[ \t]?)?" + _CSI + r"{0,4}"
+_TOKEN = r"\{\{[A-Z][A-Z0-9_]*_\d+\}\}"
+_PU = r"(?P<u>[a-z_][a-z0-9_-]{0,31}|" + _TOKEN + ")"
+_PH = r"(?P<h>[A-Za-z0-9][A-Za-z0-9-]{0,62}|" + _TOKEN + ")"
+
+USER_CONTEXTS: tuple[re.Pattern[str], ...] = (
+    re.compile(
+        r"(?<![A-Za-z])[A-Za-z]:(?:\\{1,2}|/)(?i:users)(?:\\{1,2}|/)(?P<u>"
+        + _UCHARS
+        + r"{1,64}(?:[ \u00a0]{1,3}"
+        + _UCHARS
+        + r"{1,64}){0,5})"
+    ),
+    re.compile(
+        r"%(?:5[Cc]|2[Ff])(?i:users)%(?:5[Cc]|2[Ff])(?P<u>[A-Za-z0-9_][A-Za-z0-9._-]{0,63})"
+    ),
+    re.compile(r"%3[Aa]/(?i:users)/(?P<u>[A-Za-z0-9_][A-Za-z0-9._-]{0,63})"),
+    re.compile(
+        r"(?<![\w.-])(?:/mnt/[A-Za-z]|/System/Volumes/Data)?(?:/var)?/(?:home|Users)/"
+        r"(?P<u>[A-Za-z0-9_][A-Za-z0-9._-]{0,63})"
+    ),
+    re.compile(r"(?<![\w~/])~(?P<u>[a-z_][a-z0-9_-]{0,31})/"),
+    re.compile(
+        r"(?<![\w.+-])(?:\d{1,12}\+)?(?P<u>[A-Za-z0-9][A-Za-z0-9-]{0,38})"
+        r"@users\.noreply\.github\.com"
+    ),
+    re.compile(r"(?<![\w-])(?:[A-Za-z]--Users|-Users|-home)-(?P<u>[A-Za-z0-9_]{1,64})"),
+    re.compile(
+        r"(?<![\w\\:/.%-])[A-Za-z][A-Za-z0-9-]{0,14}\\{1,2}(?P<u>[A-Za-z0-9][A-Za-z0-9._-]{0,63})"
+    ),
+)
+_ENCODED = 6
+_DOMAIN = 7
+
+_C = _CSI + r"{0,4}"
+_AT = _PU + _C + "@" + _C + _PH + _C
+_OSC_END = r"(?:" + _BEL + "|" + _ESC + r"\\)"
+
+PROMPTS: tuple[re.Pattern[str], ...] = (
+    re.compile(_PFX + _AT + ":" + _C + r"[~/][^\s$#%]{0,200}[ \t]?[$#%]", re.MULTILINE),
+    re.compile(_PFX + r"\[" + _C + _AT + r"[ \t][^\]\n]{1,200}\][$#%]", re.MULTILINE),
+    re.compile(_PFX + _AT + r"[ \t]" + _C + r"[~/][^\s]{0,200}[ \t][%$#]", re.MULTILINE),
+    re.compile(
+        _PFX + _AT + r"[ \t]" + _C + r"(?:MINGW64|MINGW32|MSYS|UCRT64|CLANG64)(?![\w-])",
+        re.MULTILINE,
+    ),
+    re.compile(
+        _ESC + r"\][012];" + _PU + "@" + _PH + r"(?:[: \t][^\x07\x1b\\\n]{0,200})?" + _OSC_END
+    ),
+)
+
+# scp, sftp and rsync count only where a command starts: at the start of a line (after an
+# optional indent and list marker), or after a prompt character ($ % # >), a backtick, a shell
+# separator (&& || ; | or an opening parenthesis), optionally followed by sudo. Only options or
+# path-like arguments may come before the target.
+_COPY_START = (
+    r"(?:^[ \t]{0,8}(?:(?:[-*+]|\d{1,3}[.)])[ \t]{1,4})?|(?<=[`;|(&$%#>])[ \t]{0,4})"
+    r"(?:sudo[ \t]{1,4})?(?:scp|sftp|rsync)"
+)
+# A path-like argument holds `/`, a backslash or `~`, has a dot inside a word (`f.txt`, not
+# `e.g.` or `etc.`), or ends with `:`.
+_COPY_ARG = (
+    r"(?:-[pPioeFlJc][ \t]{1,4}[^\s@-][^\s@]{0,200}"
+    r"|-[A-Za-z0-9-]{1,30}(?=[ \t])"
+    r"|(?=[^\s@]{0,200}[/\\~])[^\s@]{1,200}(?=[ \t])"
+    r"|[^\s@./\\~]{1,100}(?:\.[^\s@./\\~]{1,100}){1,10}(?=[ \t])"
+    r"|[^\s@]{0,199}:(?=[ \t]))"
+)
+_COPY_ARGS = r"(?:[ \t]{1,4}" + _COPY_ARG + r"){0,6}"
+_SSH_OPTS = r"(?:[ \t]{1,4}-[A-Za-z0-9]{1,12}(?:[ \t]{1,4}[^\s@-][^\s@]{0,200})?){0,6}"
+_DOTS = r"(?P<d>(?:\.[A-Za-z0-9-]{1,63}){0,8})"
+SSH_TARGETS: tuple[re.Pattern[str], ...] = (
+    re.compile(
+        r"(?<![\w-])(?:ssh|mosh)"
+        + _SSH_OPTS
+        + r"[ \t]{1,4}"
+        + _PU
+        + "@"
+        + _PH
+        + _DOTS
+        + r"(?![\w@-])"
+    ),
+    re.compile(
+        _COPY_START + _COPY_ARGS + r"[ \t]{1,4}" + _PU + "@" + _PH + _DOTS + r"(?=[ \t]|$)",
+        re.MULTILINE,
+    ),
+    re.compile(
+        _COPY_START
+        + _COPY_ARGS
+        + r"(?:[ \t]{1,4}[\w-]{1,64})?[ \t]{1,4}"
+        + _PU
+        + "@"
+        + _PH
+        + _DOTS
+        + ":",
+        re.MULTILINE,
+    ),
+)
+
+REMOTES: tuple[re.Pattern[str], ...] = (
+    re.compile(r"(?<![\w.-])git@(?P<host>[A-Za-z0-9.-]{1,253}):(?P<o>[A-Za-z0-9_.-]{1,100})/"),
+    re.compile(
+        r"(?:https?|ssh|git)://(?:[^@/\s]{1,64}@)?(?P<host>[A-Za-z0-9.-]{1,253})(?::\d{1,5})?/"
+        r"(?P<o>[A-Za-z0-9_.-]{1,100})/(?P<repo>[A-Za-z0-9_.-]{1,100})"
+    ),
+)
+
+_FORGE_HOSTS = frozenset({"bitbucket.org", "codeberg.org", "sr.ht", "git.sr.ht", "dev.azure.com"})
+
+WINDOWS_HOST = re.compile(r"(?<![\w-])(?:DESKTOP|LAPTOP)-[A-Z0-9]{7}(?![\w-])")
+SUFFIX_HOST = re.compile(
+    r"(?<![\w.-])[A-Za-z0-9][A-Za-z0-9-]{0,62}(?:\.[A-Za-z0-9][A-Za-z0-9-]{0,62}){0,4}"
+    r"\.(?:local|lan|internal|corp|home\.arpa)(?![\w-]|\.\w)"
+)
+MAC_HOST_PERSON = re.compile(
+    r"(?P<n>[A-Z][a-z]{1,30})s-(?:MacBook-Pro|MacBook-Air|MacBook|MBP|iMac|Mac-mini)(?:-\d{1,3})?"
+)
+
+PATTERNS: tuple[re.Pattern[str], ...] = (
+    _WORD,
+    STRONG_INTRO,
+    WEAK_INTRO,
+    HONORIFIC,
+    SALUTATION,
+    LABEL_TIMESTAMP,
+    LABEL_BOLD,
+    LABEL_HEADING,
+    LABEL_COLON,
+    GIT_IDENTITY,
+    GIT_CONFIG,
+    GIT_SECTION,
+    GIT_SECTION_NAME,
+    MAILBOX,
+    _EMAILISH,
+    _ANY_WORD,
+    *USER_CONTEXTS,
+    *PROMPTS,
+    *SSH_TARGETS,
+    *REMOTES,
+    WINDOWS_HOST,
+    SUFFIX_HOST,
+    MAC_HOST_PERSON,
+    PACK_STRONG,
+    PACK_WEAK,
+    PACK_HONORIFIC,
+    PACK_SALUTATION,
+    _TR_SUFFIX,
+)
+
+
+def _is_forge(host: str, repo: str) -> bool:
+    h = host.casefold()
+    return "git" in h or h in _FORGE_HOSTS or repo.endswith(".git")
+
+
+_USER_GUARDS: tuple[tuple[str, ...], ...] = (
+    ("users",),
+    ("users",),
+    ("users",),
+    ("/home/", "/users/"),
+    ("~",),
+    ("noreply",),
+    ("-users-", "-home-"),
+    ("\\",),
+)
+
+
+_PROFILE_SEP = re.compile(r"[ \u00a0]")
+_PROFILE_WORD = re.compile(r"[^ \u00a0]+")
+_NAME_SHAPE = re.compile(r"[^\W\d_](?:[^\W\d_]|['’-](?=[^\W\d_])){0,63}")
+_HARD_PATH_END = frozenset("\\/>\"'")
+_SOFT_PATH_END = frozenset({"", "\r", "\n", ",", ":"})
+
+
+def _name_shaped(word: str) -> bool:
+    return word[:1].isupper() and _NAME_SHAPE.fullmatch(word) is not None
+
+
+# A folder name ends a profile only when what follows it is not another name-shaped word:
+# the end of the run (a separator, terminator or line end) or a word such as `2`.
+def _folder_at(words: Sequence[str], i: int) -> bool:
+    for size in (1, 2):
+        rest = i + size
+        if rest > len(words) or not lx.is_windows_folder(" ".join(words[i:rest])):
+            continue
+        if rest == len(words) or not _name_shaped(words[rest]):
+            return True
+    return False
+
+
+def _profile_joins(word: str) -> bool:
+    if lx.is_windows_folder(word) or lx.is_known_surname(word):
+        return True
+    return not lx.is_common(word) or word.casefold() in lx.PARTICLES
+
+
+def _profile_words(value: str, *, shaped: bool) -> str:
+    end = 0
+    found = list(_PROFILE_WORD.finditer(value))
+    words = [m.group() for m in found]
+    for i, m in enumerate(found):
+        word = m.group()
+        if i == 0:
+            if shaped and not _name_shaped(word):
+                return word
+            end = m.end()
+            continue
+        if _folder_at(words, i):
+            break
+        if not shaped or (_name_shaped(word) and _profile_joins(word)):
+            end = m.end()
+        elif word not in lx.PARTICLES:
+            break
+    return value[:end]
+
+
+def iter_contexts(text: str) -> Iterator[ContextHit]:
+    low = text.lower()
+    for idx, (pat, guards) in enumerate(zip(USER_CONTEXTS, _USER_GUARDS, strict=True)):
+        if not any(g in low for g in guards):
+            continue
+        for m in pat.finditer(text):
+            matched = m.group("u").rstrip(".")
+            start = m.start("u")
+            after = start + len(matched)
+            ending = text[after : after + 3].lstrip(" \t")[:1]
+            value = matched
+            if _PROFILE_SEP.search(value):
+                value = _profile_words(value, shaped=ending not in _HARD_PATH_END)
+            multi_word = _PROFILE_SEP.search(value) is not None
+            soft = multi_word and (value != matched or ending in _SOFT_PATH_END)
+            if value:
+                end = start + len(value)
+                yield ContextHit(
+                    "user",
+                    value,
+                    start,
+                    end,
+                    idx != _DOMAIN,
+                    text[start : start + 130],
+                    idx == _ENCODED,
+                    soft,
+                )
+    prompts = PROMPTS if "@" in text else ()
+    for pat in prompts:
+        for m in pat.finditer(text):
+            u, h = m.group("u"), m.group("h")
+            if not u.startswith("{{"):
+                yield ContextHit("user", u, m.start("u"), m.end("u"))
+            if not h.startswith("{{"):
+                yield ContextHit("host", h, m.start("h"), m.end("h"))
+    ssh = (
+        SSH_TARGETS
+        if "@" in text and any(cmd in low for cmd in ("ssh", "mosh", "scp", "sftp", "rsync"))
+        else ()
+    )
+    for pat in ssh:
+        for m in pat.finditer(text):
+            u, h = m.group("u"), m.group("h")
+            if not u.startswith("{{"):
+                yield ContextHit("user", u, m.start("u"), m.end("u"))
+            if not h.startswith("{{") and not m.group("d"):
+                yield ContextHit("host", h, m.start("h"), m.end("h"))
+    remotes = REMOTES if "git@" in low or "://" in low else ()
+    for i, pat in enumerate(remotes):
+        for m in pat.finditer(text):
+            if i == 1 and not _is_forge(m.group("host"), m.group("repo")):
+                continue
+            value = m.group("o").rstrip(".")
+            if value:
+                yield ContextHit("remote", value, m.start("o"), m.start("o") + len(value))
+
+
+def mac_host_person(host: str) -> str | None:
+    m = MAC_HOST_PERSON.fullmatch(host.split(".", 1)[0])
+    return m.group("n") if m else None
+
+
+# --- pass 1 ---------------------------------------------------------------------------------
+
+
+def _order(seg: Segment, offset: int) -> Order:
+    return (2, seg.index, offset)
+
+
+def _add_name(
+    out: list[NameCandidate],
+    parsed: ParsedName | None,
+    strength: Strength,
+    order: Order,
+    rule: str,
+    *,
+    lexicon: bool,
+    min_words: int = 1,
+    max_words: int = 4,
+    hard_first: bool = False,
+    hard_middle: bool = False,
+    scope: _Scope | None = None,
+) -> bool:
+    if parsed is None or not min_words <= len(parsed.words) <= max_words:
+        return False
+    word = parsed.words[0]
+    if (
+        strength == "weak"
+        and len(parsed.words) == 1
+        and lx.is_noalias_surname(word)
+        and lx.is_common_like(word)
+    ):
+        return False
+    if not acceptable(
+        parsed.words,
+        lexicon=lexicon,
+        max_words=max_words,
+        hard_first=hard_first,
+        hard_middle=hard_middle,
+        scope=scope,
+    ):
+        return False
+    packs = frozenset() if scope is None else scope.codes
+    out.append(
+        NameCandidate(
+            parsed.tokens, parsed.words, strength, order, rule, packs=packs, uncut=parsed.uncut
+        )
+    )
+    return True
+
+
+# A 2-3 word weak-rule name whose later words are common only because they are known surnames.
+def _common_tail(words: Sequence[str], max_words: int, scope: _Scope | None = None) -> bool:
+    if not 2 <= len(words) <= max_words or lx.is_stop(" ".join(words)):
+        return False
+    if not _uncommon_name(words[0], scope) or lx.is_function_word(words[0]):
+        return False
+    rest = words[1:]
+    if not any(lx.is_known_surname(w) for w in rest):
+        return False
+    return all(
+        lx.is_known_surname(w)
+        or (_uncommon_name(w, scope) and not lx.is_label_stop(w) and not lx.is_mailbox_stop(w))
+        for w in rest
+    )
+
+
+def _add_weak(
+    out: list[NameCandidate],
+    parsed: ParsedName | None,
+    order: Order,
+    rule: str,
+    *,
+    max_words: int,
+    scope: _Scope | None = None,
+) -> None:
+    if parsed is None or _add_name(
+        out, parsed, "weak", order, rule, lexicon=True, max_words=max_words, scope=scope
+    ):
+        return
+    tail = _common_tail(parsed.words, min(max_words, 3), scope)
+    if tail or _common_head(parsed.words, min(max_words, 3), scope):
+        packs = frozenset() if scope is None else scope.codes
+        out.append(
+            NameCandidate(
+                parsed.tokens,
+                parsed.words,
+                "weak",
+                order,
+                rule,
+                cap_common=tail,
+                packs=packs,
+                uncut=parsed.uncut,
+            )
+        )
+
+
+_ADDRESS_HEADS = _keys(lx.ADDRESS_HEADS) | _keys(
+    w
+    for p in SALUTATION_PHRASES + CLOSING_PHRASES + tuple(_pack_phrases("salutations"))
+    for w in p.split()
+)
+_ADDRESS_NOUNS = _keys(lx.ADDRESS_NOUNS)
+# A few pack words that are never rejected are not given names, and do not start one here.
+_NOT_HEADS = _keys(["into", "lo", "dom", "asia", "jos", "tai", "oli"])
+# Given names that are also common words, global and from every pack. The list does not
+# follow _PACKS, so the existing cues give the same candidates with the packs off.
+_NAME_HEADS = (
+    _keys(lx.AMBIGUOUS_NAMES) | _keys(a for p in _packs.PACKS for a in p.ambiguous)
+) - _NOT_HEADS
+# Titles written after the name ("Ali Bey", "Ayşe Hanım"). They are no surname.
+_POSTPOSED_TITLES = _keys(
+    [
+        "bey",
+        "beyefendi",
+        "hanım",
+        "hanim",
+        "hanımefendi",
+        "hanimefendi",
+        "efendi",
+        "beyler",
+        "beyin",
+        "beye",
+        "beyi",
+        "hanımlar",
+        "hanımın",
+        "hanıma",
+        "hanımı",
+        "hanimlar",
+        "hanimin",
+        "hanima",
+        "hanimi",
+    ]
+)
+
+
+# A 2-3 word name whose first word is a given name that is also a common word, while no later
+# word is common ("Mr Ali Demir": "ali" is PT "there"). The registry gives a common word no
+# case-insensitive alias of its own, so a later "ali" stays and only the full name or the
+# other words are redacted. Any other common first word ("Hello Docker Desktop!") is no name.
+def _common_head(words: Sequence[str], max_words: int, scope: _Scope | None = None) -> bool:
+    if not 2 <= len(words) <= max_words or lx.is_stop(" ".join(words)):
+        return False
+    head = words[0]
+    k = lx.key(head)
+    if (
+        k not in _NAME_HEADS
+        or k in _ADDRESS_HEADS
+        or lx.is_stop(head)
+        or lx.is_hard_stop(head)
+        or lx.is_label_stop(head)
+        or lx.is_function_word(head)
+        or (k in _SENTENCE_STARTERS and k not in _NAME_STARTERS)
+    ):
+        return False
+    if scope is not None and (scope.is_hard(head) or lx.key(head) in scope.starters):
+        return False
+    return all(
+        _uncommon_name(w, scope)
+        and not lx.is_label_stop(w)
+        and not lx.is_function_word(w)
+        and lx.key(w) not in _ADDRESS_NOUNS
+        and lx.key(w) not in _POSTPOSED_TITLES
+        for w in words[1:]
+    )
+
+
+def _add_longest(
+    out: list[NameCandidate],
+    parsed: ParsedName | None,
+    strength: Strength,
+    order: Order,
+    rule: str,
+    *,
+    lexicon: bool,
+    min_words: int,
+    max_words: int,
+    hard_first: bool = False,
+    hard_middle: bool = False,
+    scope: _Scope | None = None,
+) -> None:
+    if parsed is None:
+        return
+    for cand in parsed.prefixes():
+        if len(cand.words) < min_words:
+            return
+        if len(cand.words) == 1 and _weak_single(cand.words[0]):
+            continue
+        if _particle_phrase(cand, scope if lexicon else None):
+            continue
+        if _add_name(
+            out,
+            cand,
+            strength,
+            order,
+            rule,
+            lexicon=lexicon,
+            min_words=1,
+            max_words=max_words,
+            hard_first=hard_first,
+            hard_middle=hard_middle,
+            scope=scope,
+        ):
+            return
+
+
+def _particle_phrase(parsed: ParsedName | None, scope: _Scope | None = None) -> bool:
+    if parsed is None or len(parsed.tokens) == len(parsed.words) or len(parsed.words) < 2:
+        return False
+    if scope is None:
+        return all(_plain_common(w) for w in parsed.words)
+    return all(_plain_common(w) or scope.is_common(w) for w in parsed.words)
+
+
+def _plain_common(word: str) -> bool:
+    return lx.is_common_like(word) and lx.key(word) not in lx.AMBIGUOUS_NAMES
+
+
+def cut_suffix(word: str) -> str:
+    m = _TR_SUFFIX.search(word)
+    if m is None or not m.group()[1:].islower():
+        return word
+    return word[: m.start()]
+
+
+# TR names take case suffixes after an apostrophe (Yılmaz'dır, Ayşe'nin); the suffix is cut
+# from each word before the checks and before registration. A one-letter stem is not cut, so
+# "D'arvenne" stays whole, and each cut word is kept in uncut.
+def _cut_parsed(parsed: ParsedName | None) -> ParsedName | None:
+    if parsed is None:
+        return None
+    words = tuple(cut_suffix(w) for w in parsed.words)
+    uncut = tuple(w for w, c in zip(parsed.words, words, strict=True) if w != c)
+    if not uncut:
+        return parsed
+    tokens = tuple(cut_suffix(t) for t in parsed.tokens)
+    return ParsedName(tokens, words, parsed.end, parsed.cuts, parsed.ends, uncut)
+
+
+def _pack_parsed(parsed: ParsedName | None, scope: _Scope) -> ParsedName | None:
+    return _cut_parsed(parsed) if scope.suffixes else parsed
+
+
+# Existing cues cut the suffix too ("my name is Ayşe Yılmaz'dır"), but they may only add
+# redaction. The cut name is kept when it passes the checks with the same shape as the uncut
+# name (or the uncut name gave nothing); it then carries the uncut name, whose variants the
+# registry keeps. Otherwise the uncut candidate is kept as before. Like _PACKS, this is a
+# module-level switch so that tests can patch it to False and compare with the old result.
+_CUT_EXISTING = True
+
+_Adder = Callable[[list[NameCandidate], ParsedName | None], None]
+
+
+def _same_shape(a: NameCandidate, b: NameCandidate) -> bool:
+    return (len(a.words), a.strength, a.rule, a.cap_common) == (
+        len(b.words),
+        b.strength,
+        b.rule,
+        b.cap_common,
+    )
+
+
+def _add_cut(out: list[NameCandidate], parsed: ParsedName | None, add: _Adder) -> None:
+    cut = _cut_parsed(parsed) if _CUT_EXISTING else parsed
+    if cut is parsed:
+        add(out, parsed)
+        return
+    plain: list[NameCandidate] = []
+    add(plain, parsed)
+    found: list[NameCandidate] = []
+    add(found, cut)
+    if not found or (plain and not _same_shape(found[0], plain[0])):
+        out.extend(plain)
+        return
+    c = found[0]
+    if plain and plain[0].tokens != c.tokens:
+        c = replace(c, raw_tokens=plain[0].tokens, raw_words=plain[0].words)
+    out.append(c)
+
+
+def _after_break(text: str, start: int) -> bool:
+    i = start
+    while i > 0 and start - i < 8 and text[i - 1] in " \t":
+        i -= 1
+    return i == 0 or text[i - 1] in "\r\n.!?,:"
+
+
+def _lowered(text: str) -> str:
+    # str.lower keeps every offset except for U+0130, which lowers to two characters.
+    low = text.replace("İ", "i").lower()
+    return low if len(low) == len(text) else "".join(c.lower()[:1] for c in text)
+
+
+# finditer with a (?<![^\W_]) left bound: a match inside a word is dropped and the search
+# resumes one character later, so a cue that starts inside the dropped match is still found.
+def _bounded(pattern: re.Pattern[str], text: str, hay: str) -> Iterator[re.Match[str]]:
+    pos = 0
+    while True:
+        m = pattern.search(hay, pos)
+        if m is None:
+            return
+        start = m.start()
+        if start == 0 or not text[start - 1].isalnum():
+            yield m
+            pos = m.end()
+        else:
+            pos = start + 1
+
+
+# The name after a pack honorific ends before a title of any pack that starts a new name, so
+# "Pan Jan Nowak Domnul Ion Popescu" gives two names and "Pan Pan Pan ..." parses nothing. A
+# title with no name word after it is a surname ("Pan Jan Pan przyszedł", "Domnul Ion Pan a
+# venit"), unless two name words come before it ("Pan Jan Nowak Pani") or it is written with
+# its dot ("Dl."). "Sr", "Sig", "Dl" and the other dot titles count only with the dot.
+# read_tokens with its default limit reads at most 8 words of up to 64 letters, each followed
+# by up to 3 blanks and one more character it looks at.
+_TOKEN_REACH = 8 * (64 + 4) + 1
+
+
+def _title_stop(text: str, toks: Sequence[tuple[str, int, int]]) -> int:
+    for k, (tok, _s, end) in enumerate(toks):
+        if tok not in _TITLE_WORDS:
+            continue
+        dotted = text[end : end + 1] == "."
+        if tok in _TITLES_NEED_DOT and not dotted:
+            continue
+        if dotted or k >= 2 or (k + 1 < len(toks) and is_name_word(toks[k + 1][0], strict=True)):
+            return k
+    return len(toks)
+
+
+# Where the name ended before titles of other packs split it: at the next honorific of the
+# same pack, whatever follows it.
+def _same_pack_stop(toks: Sequence[tuple[str, int, int]], codes: frozenset[str]) -> int:
+    for k, (tok, _s, _e) in enumerate(toks):
+        if _HONORIFIC_TOKENS.get(tok, frozenset()) & codes:
+            return k
+    return len(toks)
+
+
+def _pack_honorific(
+    toks: Sequence[tuple[str, int, int]],
+    cue: str,
+    scope: _Scope,
+    order: Order,
+    out: list[NameCandidate],
+    *,
+    exempt: bool,
+) -> None:
+    parsed = _pack_parsed(parse_name(toks, strict=True), scope)
+    # "Pan" and "Pani" are also English words ("the Pan Pacific", "Pan Macmillan").
+    if parsed is None or (_cue_key(cue) in _MULTI and len(parsed.words) < 2):
+        return
+    # A title left at the end of the name is the surname ("Pan Jan Pan przyszedł"), so
+    # the pack's own word sets do not reject it.
+    titles = _keys(w for w in parsed.words[1:] if w in _TITLE_WORDS) if exempt else frozenset()
+    if titles:
+        scope = replace(scope, hard=scope.hard - titles, common=scope.common - titles)
+    _add_weak(out, parsed, order, "honorific", max_words=3, scope=scope)
+
+
+def _pack_cue_names(seg: Segment, out: list[NameCandidate]) -> None:
+    if not _PACKS:
+        return
+    text = seg.text
+    low = _lowered(text)
+    for m in _bounded(PACK_STRONG, text, low):
+        cue = m.group("c")
+        scope = _scope("strong", cue)
+        if scope is None or (_cue_key(cue) in _ANCHORED and not _after_break(text, m.start())):
+            continue
+        parsed = parse_name(
+            read_tokens(text, m.end(), limit=16),
+            strict=False,
+            stop_function=True,
+            stop_starters=True,
+            max_words=6,
+            particles=_INTRO_PARTICLES,
+            scope=scope,
+        )
+        _add_longest(
+            out,
+            _pack_parsed(parsed, scope),
+            "strong",
+            _order(seg, m.end()),
+            "intro",
+            lexicon=False,
+            min_words=1,
+            max_words=6,
+            hard_first=True,
+            scope=scope,
+        )
+    for m in _bounded(PACK_WEAK, text, low):
+        scope = _scope("weak", m.group("c"))
+        if scope is None:
+            continue
+        parsed = parse_name(
+            read_tokens(text, m.end()), strict=True, stop_starters=True, scope=scope
+        )
+        _add_longest(
+            out,
+            _pack_parsed(parsed, scope),
+            "weak",
+            _order(seg, m.end()),
+            "weak_intro",
+            lexicon=True,
+            min_words=2,
+            max_words=4,
+            hard_middle=True,
+            scope=scope,
+        )
+    # The candidates depend only on the cue and the text the tokens can reach, so a repeated
+    # honorific ("Domnul Ion Pan Domnul Ion Pan ...") is worked out once and copied.
+    honorifics: dict[tuple[str, str], list[NameCandidate]] = {}
+    for m in _bounded(PACK_HONORIFIC, text, text):
+        cue = m.group("c")
+        scope = _scope("honorifics", cue)
+        if scope is None:
+            continue
+        order = _order(seg, m.end())
+        key = (cue, text[m.end() : m.end() + _TOKEN_REACH])
+        found = honorifics.get(key)
+        if found is None:
+            found = honorifics[key] = []
+            toks = read_tokens(text, m.end())
+            split = _title_stop(text, toks)
+            _pack_honorific(toks[:split], cue, scope, order, found, exempt=True)
+            # The read that stops only at the same pack's honorifics is kept as well, so a
+            # split never leaves a name in clear that it found before ("Domnul Ion Pan
+            # Popescu").
+            same = _same_pack_stop(toks, scope.codes)
+            if same != split:
+                _pack_honorific(toks[:same], cue, scope, order, found, exempt=False)
+        out.extend(replace(c, order=order) for c in found)
+    for m in PACK_SALUTATION.finditer(text):
+        scope = _scope("salutations", m.group("c"))
+        if scope is None:
+            continue
+        parsed = parse_name(read_tokens(text, m.end()), strict=True)
+        if parsed is None:
+            continue
+        q = parsed.end
+        while q < len(text) and text[q] in " \t":
+            q += 1
+        if q < len(text) and text[q] not in ",!.\r\n":
+            continue
+        parsed = _pack_parsed(parsed, scope)
+        _add_weak(out, parsed, _order(seg, m.end()), "salutation", max_words=3, scope=scope)
+
+
+def _cue_names(seg: Segment, out: list[NameCandidate]) -> None:
+    text = seg.text
+    for m in STRONG_INTRO.finditer(text):
+        parsed = parse_name(
+            read_tokens(text, m.end(), limit=16),
+            strict=False,
+            stop_function=True,
+            stop_starters=True,
+            max_words=6,
+            particles=_INTRO_PARTICLES,
+        )
+        order = _order(seg, m.end())
+        _add_cut(
+            out,
+            parsed,
+            partial(
+                _add_longest,
+                strength="strong",
+                order=order,
+                rule="intro",
+                lexicon=False,
+                min_words=1,
+                max_words=6,
+                hard_first=True,
+            ),
+        )
+    for m in WEAK_INTRO.finditer(text):
+        parsed = parse_name(read_tokens(text, m.end()), strict=True, stop_starters=True)
+        order = _order(seg, m.end())
+        _add_cut(
+            out,
+            parsed,
+            partial(
+                _add_longest,
+                strength="weak",
+                order=order,
+                rule="weak_intro",
+                lexicon=True,
+                min_words=2,
+                max_words=4,
+                hard_middle=True,
+            ),
+        )
+    for m in HONORIFIC.finditer(text):
+        parsed = parse_name(read_tokens(text, m.end()), strict=True)
+        order = _order(seg, m.end())
+        _add_cut(
+            out,
+            parsed,
+            partial(_add_weak, order=order, rule="honorific", max_words=3),
+        )
+    for m in SALUTATION.finditer(text):
+        parsed = parse_name(read_tokens(text, m.end()), strict=True)
+        if parsed is None:
+            continue
+        q = parsed.end
+        while q < len(text) and text[q] in " \t":
+            q += 1
+        if q < len(text) and text[q] not in ",!.\r\n":
+            continue
+        order = _order(seg, m.end())
+        _add_cut(
+            out,
+            parsed,
+            partial(_add_weak, order=order, rule="salutation", max_words=3),
+        )
+    _pack_cue_names(seg, out)
+
+
+def _lines(text: str) -> Iterator[tuple[int, str]]:
+    pos = 0
+    for line in text.split("\n"):
+        yield pos, line.rstrip("\r")
+        pos += len(line) + 1
+
+
+def _signatures(seg: Segment, out: list[NameCandidate]) -> None:
+    lines = list(_lines(seg.text))
+    following: list[int] = [-1] * len(lines)
+    nxt = -1
+    for i in range(len(lines) - 1, -1, -1):
+        following[i] = nxt
+        if lines[i][1].strip():
+            nxt = i
+    # A pack sign-off and the line after it give the same candidates each time they repeat
+    # ("Mvh\nMvh\n..."), so those are worked out once per pair and copied with a new order.
+    closings: dict[str, bool] = {}
+    pack_seen: dict[tuple[str, str], list[NameCandidate]] = {}
+    for i, (_off, line) in enumerate(lines):
+        stripped = line.strip()
+        if len(stripped) > 32 or following[i] < 0:
+            continue
+        closing = closings.get(stripped)
+        if closing is None:
+            closing = closings[stripped] = (
+                stripped == "--" or lx.key(stripped.rstrip(",.!:").strip()) in CLOSINGS
+            )
+        off2, name_line = lines[following[i]]
+        if closing:
+            order = _order(seg, off2)
+            _add_cut(
+                out,
+                full_name(name_line, strict=True),
+                partial(_add_weak, order=order, rule="signature", max_words=4),
+            )
+            continue
+        found = pack_seen.get((stripped, name_line))
+        if found is None:
+            scope = _scope("signoffs", stripped.rstrip(",.!:"))
+            found = pack_seen[(stripped, name_line)] = []
+            if scope is not None:
+                parsed = _pack_parsed(full_name(name_line, strict=True), scope)
+                _add_weak(found, parsed, _order(seg, off2), "signature", max_words=4, scope=scope)
+        order = _order(seg, off2)
+        out.extend(replace(c, order=order) for c in found)
+
+
+def _label_of(line: str) -> str | None:
+    m = LABEL_TIMESTAMP.match(line)
+    s = line[m.end() :] if m else line
+    for pat in (LABEL_BOLD, LABEL_HEADING, LABEL_COLON):
+        lm = pat.match(s)
+        if lm:
+            return lm.group(1).strip()
+    return None
+
+
+@dataclass
+class _LabelStat:
+    parsed: ParsedName
+    order: Order
+    count: int = 0
+
+
+def _speaker_labels(segments: Sequence[Segment], out: list[NameCandidate]) -> None:
+    stats: dict[str, _LabelStat] = {}
+    for seg in segments:
+        if seg.key_path != () or seg.zone != "conversation":
+            continue
+        for off, line in _lines(seg.text):
+            label = _label_of(line)
+            if not label:
+                continue
+            parsed = full_name(label, strict=True)
+            if parsed is None:
+                continue
+            role = all(lx.is_role_label(w) for w in parsed.words)
+            if not role and any(lx.is_label_stop(w) for w in parsed.words):
+                continue
+            k = lx.key(" ".join(parsed.tokens))
+            stat = stats.get(k)
+            if stat is None:
+                stat = stats[k] = _LabelStat(parsed, _order(seg, off))
+            stat.count += 1
+    if len(stats) < 2:
+        return
+    for stat in stats.values():
+        if stat.count >= 2 and acceptable(stat.parsed.words, lexicon=True, plurals=True):
+            _add_name(out, stat.parsed, "strong", stat.order, "label", lexicon=True)
+
+
+def _git_names(seg: Segment, out: list[NameCandidate]) -> None:
+    text = seg.text
+    for m in GIT_IDENTITY.finditer(text):
+        parsed = full_name(m.group(1), strict=False)
+        _add_name(out, parsed, "strong", _order(seg, m.start(1)), "git", lexicon=False)
+    for m in GIT_CONFIG.finditer(text):
+        idx = next(i for i in (1, 2, 3) if m.group(i) is not None)
+        parsed = full_name(m.group(idx), strict=False)
+        _add_name(out, parsed, "strong", _order(seg, m.start(idx)), "git", lexicon=False)
+    section = ""
+    for off, line in _lines(text):
+        sm = GIT_SECTION.fullmatch(line)
+        if sm:
+            section = sm.group(1).casefold()
+            continue
+        if section != "user":
+            continue
+        nm = GIT_SECTION_NAME.fullmatch(line)
+        if nm:
+            parsed = full_name(nm.group(1), strict=False)
+            _add_name(out, parsed, "strong", _order(seg, off), "git", lexicon=False)
+
+
+def _json_field(seg: Segment, out: list[NameCandidate]) -> None:
+    path = seg.key_path
+    if not path or not isinstance(path[-1], str):
+        return
+    last = path[-1]
+    parent = next((k for k in reversed(path[:-1]) if isinstance(k, str)), None)
+    if last in NAME_KEYS or (last == "name" and parent in NAME_PARENT_KEYS):
+        parsed = full_name(seg.text, strict=False)
+        _add_name(out, parsed, "strong", _order(seg, 0), "json_field", lexicon=False)
+
+
+def _machine(seg: Segment, caps: Captures) -> None:
+    text = seg.text
+    for hit in iter_contexts(text):
+        order = _order(seg, hit.start)
+        if not hit.register:
+            continue
+        if hit.kind == "user":
+            rule = "encoded" if hit.encoded else "context_end" if hit.soft else "context"
+            caps.accounts.append(AccountCandidate(hit.value, order, rule, hit.tail))
+        elif hit.kind == "host":
+            caps.hosts.append(HostCandidate(hit.value, order, False, "prompt"))
+        else:
+            caps.remotes.append(AccountCandidate(hit.value, order, "remote"))
+    for m in WINDOWS_HOST.finditer(text):
+        caps.hosts.append(HostCandidate(m.group(), _order(seg, m.start()), True, "windows"))
+    for m in SUFFIX_HOST.finditer(text):
+        caps.hosts.append(HostCandidate(m.group(), _order(seg, m.start()), True, "suffix"))
+    for m in MAILBOX.finditer(text):
+        caps.mailboxes.append(MailboxCandidate(m.group(1), m.group(2), _order(seg, m.start())))
+
+
+def _capitalized(text: str, into: set[str]) -> None:
+    for m in _ANY_WORD.finditer(_EMAILISH.sub(" ", text)):
+        w = m.group()
+        if w[0].isupper():
+            into.add(lx.key(w))
+
+
+def capture(segments: Sequence[Segment]) -> Captures:
+    caps = Captures()
+    live = [s for s in segments if not s.opaque and not s.structural]
+    capitalized: set[str] = set()
+    for seg in live:
+        if seg.zone == "conversation":
+            _cue_names(seg, caps.names)
+            _signatures(seg, caps.names)
+        _git_names(seg, caps.names)
+        _json_field(seg, caps.names)
+        _machine(seg, caps)
+        _capitalized(seg.text, capitalized)
+    _speaker_labels(live, caps.names)
+    caps.names.sort(key=lambda c: c.order)
+    caps.capitalized = frozenset(capitalized)
+    return caps

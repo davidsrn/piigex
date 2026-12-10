@@ -19,6 +19,7 @@ class DkCprDetector(Detector):
     region = "dk"
     feasibility = "high"
     default_enabled = True
+    context = ("cpr nummer", "cpr nr")
 
     pattern = re.compile(r"(?<!\d)\d{6}-?\d{4}(?!\d)", re.ASCII)
 

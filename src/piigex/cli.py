@@ -3,40 +3,185 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
+import os
+import stat
 import sys
+import tempfile
+import time
+from pathlib import Path
+from typing import Any
 
-from piigex.core import Scrubber
+from piigex.core import Scrubber, map_format_error
+from piigex.tokens import TokenMap
+
+
+def _csv(value: str | None) -> list[str] | None:
+    return [v.strip() for v in value.split(",")] if value else None
 
 
 def _build_scrubber(args: argparse.Namespace) -> Scrubber:
-    regions = [r.strip() for r in args.regions.split(",")] if args.regions else None
-    detectors = [d.strip() for d in args.detectors.split(",")] if args.detectors else None
-    exclude = [d.strip() for d in args.exclude.split(",")] if args.exclude else None
     return Scrubber(
-        detectors=detectors,
-        exclude=exclude,
-        regions=regions,
+        detectors=_csv(args.detectors),
+        exclude=_csv(args.exclude),
+        regions=_csv(args.regions),
         min_feasibility=args.min_feasibility,
         validate=not args.no_validate,
-        stable_tokens=getattr(args, "stable_tokens", False),
+        stable_tokens=getattr(args, "stable_tokens", False)
+        or bool(getattr(args, "map_path", None)),
         token_format=getattr(args, "token_format", "{{{name}}}"),
+        prefer=_csv(args.prefer),
     )
 
 
-def _cmd_scrub(args: argparse.Namespace) -> None:
+def _read_stdin_text(*, strict: bool = False) -> str:
+    # UTF-8 whatever the locale says. Bytes that are not UTF-8 are kept with
+    # surrogateescape and written back unchanged, unless strict. Line endings
+    # are kept as they are.
+    buf = getattr(sys.stdin, "buffer", None)
+    if buf is None:
+        return sys.stdin.read()
+    data: bytes = buf.read()
+    return data.decode("utf-8-sig", errors="strict" if strict else "surrogateescape")
+
+
+def _load_json(text: str) -> tuple[Any, str | None]:
+    # The parsed value, or None and the error for "piigex: invalid JSON input".
+    try:
+        return json.loads(text), None
+    except json.JSONDecodeError as exc:
+        return None, f"invalid JSON input at line {exc.lineno}, column {exc.colno}: {exc.msg}"
+    except ValueError:
+        # int() refuses more than sys.get_int_max_str_digits() digits (4300 by default).
+        return None, "invalid JSON input: number too long"
+    except RecursionError:
+        return None, "invalid JSON input: nesting too deep"
+
+
+def _stream_is(fd: int, path: str) -> bool:
+    # Whether a standard stream is redirected from or to this existing file.
+    try:
+        st = os.fstat(fd)
+        return stat.S_ISREG(st.st_mode) and os.path.samestat(st, os.stat(path))
+    except (OSError, ValueError):
+        return False
+
+
+def _scrub_refusal(args: argparse.Namespace) -> str | None:
+    map_path: str | None = args.map_path
+    output: str | None = args.output
+    if output and output != "-" and _stream_is(0, output):
+        return "refusing to write the output over the input"
+    if not (output and output != "-") and sys.stdout is None:
+        return "standard output is closed; use -o FILE"
+    if not map_path:
+        return None
+    if map_path == "-":
+        return "--map needs a file path, not '-'"
+    fmt_error = map_format_error(args.token_format)
+    if fmt_error:
+        return fmt_error.replace("used with a token_map", "used with --map")
+    if _same_file(map_path, output):
+        return "the map and the output must be different files"
+    if _stream_is(0, map_path):
+        return "refusing to write the map over the input"
+    if _stream_is(1, map_path):
+        return "refusing to write the map over the file standard output goes to"
+    return None
+
+
+def _cmd_scrub(args: argparse.Namespace) -> int:
+    refusal = _scrub_refusal(args)
+    if refusal:
+        _err(f"{refusal}; nothing written")
+        return 2
     scrubber = _build_scrubber(args)
-    text = sys.stdin.read()
+    try:
+        text = _read_stdin_text(strict=args.json)
+    except UnicodeDecodeError:
+        # RFC 8259: JSON exchanged between systems is UTF-8.
+        _err("JSON input must be UTF-8; nothing written")
+        return 2
+    tm = TokenMap() if args.map_path else None
     if args.json:
-        sys.stdout.write(json.dumps(scrubber.clean_json(json.loads(text))))
+        obj, json_error = _load_json(text)
+        if json_error:
+            _err(f"{json_error}; nothing written")
+            return 2
+        result = json.dumps(scrubber.clean_json(obj, token_map=tm))
     else:
-        sys.stdout.write(scrubber.clean(text))
+        result = scrubber.clean(text, token_map=tm)
+    to_file = bool(args.output) and args.output != "-"
+    staged: list[tuple[str, str]] = []
+    try:
+        out = result.encode("utf-8", errors="surrogateescape")
+        map_data = None
+        if tm is not None:
+            from piigex.transcript.redactor import MIXED_UTF8, dump_map, encode_text
+
+            value_map = tm.to_map()
+            if any("\udc80" <= c <= "\udcff" for c in text):
+                # Tells restore to read the reply as UTF-8 with the same stray bytes.
+                value_map["source_encoding"] = MIXED_UTF8
+            map_data = encode_text(dump_map(value_map), "utf-8")
+    except UnicodeEncodeError:
+        # A lone surrogate (from a JSON \ud800 escape, say) has no UTF-8 form.
+        _err("a value cannot be written as UTF-8 (it holds a lone surrogate); nothing written")
+        return 2
+    try:
+        # The map goes first: when it cannot be replaced, the output is untouched.
+        old_map: bytes | None = None
+        if map_data is not None:
+            if not to_file:
+                with contextlib.suppress(FileNotFoundError):
+                    old_map = Path(args.map_path).read_bytes()
+            staged.append((_stage(args.map_path, map_data, private=True), args.map_path))
+        if to_file:
+            staged.append((_stage(args.output, out), args.output))
+        _publish(staged)
+        if not to_file:
+            try:
+                _emit(None, result, out)
+            except (OSError, ValueError) as exc:
+                # The map must never exist without its output, so it goes back.
+                if map_data is not None:
+                    _roll_back([(args.map_path, old_map)])
+                detail = exc.strerror if isinstance(exc, OSError) and exc.strerror else exc
+                kept = "; no map was kept" if map_data is not None else ""
+                _err(f"cannot write to standard output: {detail}{kept}")
+                return 2
+    except PartialWriteError as exc:
+        _err(
+            f"cannot write: {exc.strerror}; {exc.path} could not be put back and does not "
+            "match the other files of this run; delete it"
+        )
+        return 2
+    except OSError as exc:
+        _err(f"cannot write: {exc.strerror or exc}; nothing written")
+        return 2
+    finally:
+        for tmp, _ in staged:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp)
+    return 0
 
 
-def _cmd_scan(args: argparse.Namespace) -> None:
+def _cmd_scan(args: argparse.Namespace) -> int:
     scrubber = _build_scrubber(args)
-    text = sys.stdin.read()
-    matches = scrubber.scan_json(json.loads(text)) if args.json else scrubber.scan(text)
+    try:
+        text = _read_stdin_text(strict=args.json)
+    except UnicodeDecodeError:
+        _err("JSON input must be UTF-8")
+        return 2
+    if args.json:
+        obj, json_error = _load_json(text)
+        if json_error:
+            _err(json_error)
+            return 2
+        matches = scrubber.scan_json(obj)
+    else:
+        matches = scrubber.scan(text)
     output = [
         {
             "name": m.name,
@@ -50,12 +195,376 @@ def _cmd_scan(args: argparse.Namespace) -> None:
         for m in matches
     ]
     sys.stdout.write(json.dumps(output))
+    return 0
+
+
+# --- transcript and restore ---------------------------------------------------------------
+
+
+def _err(message: str) -> None:
+    sys.stderr.write(f"piigex: {message}\n")
+    sys.stderr.flush()
+
+
+def _same_file(a: str | None, b: str | None) -> bool:
+    if not a or not b or a == "-" or b == "-":
+        return False
+    pa, pb = Path(a), Path(b)
+    with contextlib.suppress(OSError):
+        if pa.exists() and pb.exists():
+            return os.path.samefile(pa, pb)
+    return os.path.normcase(os.path.realpath(pa)) == os.path.normcase(os.path.realpath(pb))
+
+
+def _read_input(path: str) -> bytes:
+    if path == "-":
+        buf = getattr(sys.stdin, "buffer", None)
+        if buf is not None:
+            data: bytes = buf.read()
+            return data
+        return sys.stdin.read().encode("utf-8")
+    return Path(path).read_bytes()
+
+
+def _stage(path: str, data: bytes, *, private: bool = False) -> str:
+    target = Path(path)
+    fd, tmp = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=target.parent)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        if not private:
+            mask = os.umask(0)
+            os.umask(mask)
+            os.chmod(tmp, 0o666 & ~mask)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
+    return tmp
+
+
+class PartialWriteError(OSError):
+    def __init__(self, path: str, cause: OSError) -> None:
+        super().__init__(cause.errno, cause.strerror or str(cause))
+        self.path = path
+
+
+_WINDOWS = sys.platform == "win32"
+_REPLACE_DELAYS = (0.01, 0.02, 0.04, 0.08, 0.16)
+
+
+def _replace(src: str, dst: str) -> None:
+    # On Windows a file that was just written can be held open for a moment by a
+    # virus scanner or the search indexer, and renaming over it then fails with
+    # "Access is denied". Retry for about 0.3 s before treating it as a failure.
+    for delay in _REPLACE_DELAYS if _WINDOWS else ():
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            time.sleep(delay)
+    os.replace(src, dst)
+
+
+def _publish(staged: list[tuple[str, str]]) -> None:
+    # Every file is fully written to a temporary file first; they are renamed into
+    # place only after all of them were written. If a later rename fails, the
+    # files already renamed get their old content back (or are removed when they
+    # did not exist), so an output never sits next to a map from another run.
+    done: list[tuple[str, bytes | None]] = []
+    try:
+        while staged:
+            tmp, path = staged[0]
+            old = None
+            if len(staged) > 1:
+                with contextlib.suppress(FileNotFoundError):
+                    old = Path(path).read_bytes()
+            _replace(tmp, path)
+            staged.pop(0)
+            done.append((path, old))
+    except OSError:
+        _roll_back(done)
+        raise
+    finally:
+        for tmp, _ in staged:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp)
+
+
+def _roll_back(done: list[tuple[str, bytes | None]]) -> None:
+    for path, old in reversed(done):
+        try:
+            if old is None:
+                os.unlink(path)
+            else:
+                _publish([(_stage(path, old, private=True), path)])
+        except OSError as exc:
+            raise PartialWriteError(path, exc) from exc
+
+
+def _atomic_write(path: str, data: bytes, *, private: bool = False) -> None:
+    _publish([(_stage(path, data, private=private), path)])
+
+
+def _emit(path: str | None, text: str, data: bytes) -> None:
+    if path and path != "-":
+        _atomic_write(path, data)
+        return
+    buf = getattr(sys.stdout, "buffer", None)
+    if buf is None:
+        sys.stdout.write(text)
+        return
+    sys.stdout.flush()
+    buf.write(data)
+    buf.flush()
+
+
+class _ListFileError(Exception):
+    pass
+
+
+def _read_list_file(path: str, what: str) -> list[str]:
+    # One entry per line; blank lines and # comments are skipped. The message names the
+    # path only, never the content or the exception text.
+    try:
+        data = Path(path).read_bytes()
+    except OSError as exc:
+        raise _ListFileError(
+            f"cannot read {what} {path}: {exc.strerror or 'cannot open the file'}"
+        ) from None
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise _ListFileError(f"cannot read {what} {path}: not UTF-8") from None
+    lines = (line.strip() for line in text.split("\n"))
+    return [line for line in lines if line and not line.startswith("#")]
+
+
+def _list_file_refusal(args: argparse.Namespace) -> str | None:
+    for option, paths, what in (
+        ("--names-file", args.names_files, "names file"),
+        ("--keep-file", args.keep_files, "keep file"),
+    ):
+        for path in paths:
+            if path == "-":
+                return f"{option} needs a file path, not '-'"
+            if _same_file(path, args.output):
+                return f"the {what} {path} is also the output"
+            if _same_file(path, args.map_path):
+                return f"the {what} {path} is also the map"
+    return None
+
+
+def _overlap(names: list[str], keep: list[str]) -> int:
+    from piigex.transcript.registry import name_key
+
+    kept = {k for k in map(name_key, keep) if k}
+    return len({k for k in map(name_key, names) if k} & kept)
+
+
+def _cmd_transcript(args: argparse.Namespace) -> int:
+    from piigex.transcript.redactor import (
+        TranscriptRedactor,
+        dump_map,
+        encode_output,
+        encode_text,
+    )
+    from piigex.transcript.segments import TranscriptFormatError
+
+    if args.map_path == "-":
+        _err("--map needs a file path, not '-'")
+        return 2
+    if _same_file(args.output, args.input):
+        _err("refusing to write the output over the input")
+        return 2
+    if _same_file(args.map_path, args.input):
+        _err("refusing to write the map over the input")
+        return 2
+    if _same_file(args.map_path, args.output):
+        _err("the map and the output must be different files")
+        return 2
+    refusal = _list_file_refusal(args)
+    if refusal:
+        _err(f"{refusal}; nothing written")
+        return 2
+    names = list(args.names)
+    keep = list(args.keep)
+    try:
+        for path in args.names_files:
+            names += _read_list_file(path, "names file")
+        for path in args.keep_files:
+            keep += _read_list_file(path, "keep file")
+    except _ListFileError as exc:
+        _err(f"{exc}; nothing written")
+        return 2
+    both = _overlap(names, keep)
+    if both:
+        _err(f"warning: {both} name(s) are in both --name and --keep; they are redacted")
+    redactor = TranscriptRedactor(
+        names=names,
+        keep=keep,
+        self_identity=args.self_identity,
+        redact_remotes=args.redact_remotes,
+        detectors=_csv(args.detectors),
+        exclude=_csv(args.exclude),
+        regions=_csv(args.regions),
+        prefer=_csv(args.prefer),
+        secrets=not args.no_secrets,
+    )
+    try:
+        data = _read_input(args.input)
+    except OSError as exc:
+        _err(f"cannot read {args.input}: {exc.strerror or exc}")
+        return 2
+    filename = None if args.input == "-" else args.input
+    try:
+        result = redactor.redact_bytes(data, format=args.format, filename=filename)
+    except TranscriptFormatError as exc:
+        _err(f"{exc}; nothing written")
+        return 2
+    report: dict[str, Any] = result.report
+    if args.report:
+        sys.stderr.write(json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True) + "\n")
+    else:
+        for note in report["notes"]:
+            _err(f"note: {note}")
+    failures = report["audit"]["failures"]
+    stray = report["audit"]["failure_kinds"].get("stray_bytes", 0)
+    if stray:
+        _err(
+            f"{stray} value(s) touch bytes that are not valid UTF-8; convert the file to "
+            "UTF-8 (for example from Windows-1252) and run again"
+        )
+    if failures and not args.no_strict:
+        _err(
+            f"the leak audit found {failures} value(s) the redaction missed; nothing written "
+            "(run with --report for the kinds, or --no-strict to write anyway)"
+        )
+        return 1
+    staged: list[tuple[str, str]] = []
+    try:
+        out, _ = encode_output(result.text, result.encoding)
+        to_file = bool(args.output) and args.output != "-"
+        # The map goes first: when it cannot be replaced, the output is untouched.
+        if args.map_path:
+            data = encode_text(dump_map(result.token_map), "utf-8")
+            staged.append((_stage(args.map_path, data, private=True), args.map_path))
+        if to_file:
+            staged.append((_stage(args.output, out), args.output))
+        _publish(staged)
+        if not to_file:
+            _emit(None, result.text, out)
+    except UnicodeEncodeError:  # pragma: no cover
+        # Defensive: the input was decoded strictly in this encoding (or with
+        # surrogateescape) and tokens are ASCII, so the output always encodes.
+        _err(f"the output cannot be written as {result.encoding}; nothing written")
+        return 2
+    except PartialWriteError as exc:
+        _err(
+            f"cannot write: {exc.strerror}; {exc.path} could not be put back and does not "
+            "match the other files of this run; delete it"
+        )
+        return 2
+    except OSError as exc:
+        _err(f"cannot write: {exc.strerror or exc}; nothing written")
+        return 2
+    finally:
+        for tmp, _ in staged:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp)
+    if failures:
+        _err(f"warning: the leak audit found {failures} value(s) the redaction missed")
+    warnings = report["audit"]["warnings"]
+    if warnings and not args.report:
+        _err(f"audit: {warnings} warning(s), see --report")
+    if not args.map_path:
+        _err("no map written (use --map FILE); tokens in this output cannot be restored")
+    return 0
+
+
+def _cmd_restore(args: argparse.Namespace) -> int:
+    from piigex.transcript.redactor import decode_as, encode_output, restore
+    from piigex.transcript.segments import TranscriptFormatError
+
+    if args.map_path == "-":
+        _err("--map needs a file path, not '-'")
+        return 2
+    if _same_file(args.output, args.input):
+        _err("refusing to write the output over the input")
+        return 2
+    if _same_file(args.output, args.map_path):
+        _err("refusing to write the output over the map")
+        return 2
+    try:
+        raw_map = Path(args.map_path).read_bytes().decode("utf-8-sig", errors="surrogateescape")
+        token_map = json.loads(raw_map)
+        data = _read_input(args.input)
+    except OSError as exc:
+        _err(f"cannot read: {exc.strerror or exc}")
+        return 2
+    except ValueError as exc:
+        _err(f"the map is not valid JSON: {exc}")
+        return 2
+    try:
+        source = token_map.get("source_encoding") if isinstance(token_map, dict) else None
+        text, encoding, decode_note = decode_as(data, source)
+        if decode_note:
+            _err(f"note: {decode_note}")
+        restored = restore(text, token_map)
+    except TranscriptFormatError as exc:
+        _err(f"{exc}; nothing written")
+        return 2
+    except ValueError as exc:
+        _err(str(exc))
+        return 2
+    try:
+        data, note = encode_output(str(restored), encoding)
+        _emit(args.output, str(restored), data)
+        if note:
+            _err(f"note: {note}")
+    except UnicodeEncodeError:
+        _err(f"a restored value cannot be written as {encoding}; nothing written")
+        return 2
+    except OSError as exc:
+        _err(f"cannot write: {exc.strerror or exc}")
+        return 2
+    if restored.unknown:
+        _err(f"{restored.unknown} token(s) are not in the map and were left as they are")
+    return 0
+
+
+def _add_selection_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--regions",
+        default=None,
+        metavar="es,it,intl",
+        help="Use the default detectors of these regions only (case-insensitive).",
+    )
+    parser.add_argument(
+        "--detectors",
+        default=None,
+        metavar="es_dni,intl_iban",
+        help="Use exactly these detectors, opt-in ones included.",
+    )
+    parser.add_argument(
+        "--exclude",
+        default=None,
+        metavar="es_phone,it_phone",
+        help="Leave these detectors out.",
+    )
+    parser.add_argument(
+        "--prefer",
+        default=None,
+        metavar="us,gb,us_npi",
+        help="Break equal-length label ties in favour of these regions or detectors "
+        "(case-insensitive).",
+    )
 
 
 def _add_common_args(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--regions", default=None, metavar="ES,IT,intl")
-    parser.add_argument("--detectors", default=None, metavar="es_dni,intl_iban")
-    parser.add_argument("--exclude", default=None, metavar="es_phone,it_phone")
+    _add_selection_args(parser)
     parser.add_argument(
         "--min-feasibility",
         default="medium",
@@ -66,26 +575,136 @@ def _add_common_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--json",
         action="store_true",
-        help="Parse stdin as JSON, walk the structure, and scrub string values only.",
+        help="Parse stdin as JSON, walk the structure, and scan string values only.",
     )
 
 
-def main() -> None:
+def _add_transcript_parser(sub: Any) -> None:
+    p = sub.add_parser(
+        "transcript",
+        help="Redact an AI chat transcript (text, markdown, JSON or JSONL).",
+        description="Redact names, accounts, hosts, IDs and secrets in a transcript. "
+        "Roles and structure stay as they are.",
+    )
+    p.add_argument("input", metavar="IN", help="Transcript file, or - for stdin.")
+    p.add_argument("-o", "--output", default=None, metavar="OUT", help="Default: stdout.")
+    p.add_argument(
+        "--map",
+        default=None,
+        dest="map_path",
+        metavar="MAP",
+        help="Write the token map here (contains the original values; keep it local).",
+    )
+    p.add_argument("--format", default="auto", choices=["auto", "text", "json", "jsonl"])
+    p.add_argument(
+        "--name",
+        action="append",
+        default=[],
+        dest="names",
+        metavar="FULL NAME",
+        help="A person to redact in every form. Repeat for more people.",
+    )
+    p.add_argument(
+        "--names-file",
+        action="append",
+        default=[],
+        dest="names_files",
+        metavar="FILE",
+        help="A UTF-8 file of people to redact, one full name per line (# starts a comment).",
+    )
+    p.add_argument(
+        "--keep",
+        action="append",
+        default=[],
+        dest="keep",
+        metavar="FULL NAME",
+        help="A name automatic finding must not take for a person (a place, product or "
+        "team). Matches the whole name. Repeat for more.",
+    )
+    p.add_argument(
+        "--keep-file",
+        action="append",
+        default=[],
+        dest="keep_files",
+        metavar="FILE",
+        help="A UTF-8 file of --keep names, one per line.",
+    )
+    p.add_argument(
+        "--self",
+        action="store_true",
+        dest="self_identity",
+        help="Also redact this machine's git user name, OS account and host name.",
+    )
+    p.add_argument(
+        "--redact-remotes",
+        action="store_true",
+        dest="redact_remotes",
+        help="Redact every git remote owner, not only known identities.",
+    )
+    p.add_argument(
+        "--no-secrets",
+        action="store_true",
+        dest="no_secrets",
+        help="Do not redact API keys, tokens, passwords and other secrets.",
+    )
+    p.add_argument(
+        "--no-strict",
+        action="store_true",
+        dest="no_strict",
+        help="Write the output even when the leak audit reports failures.",
+    )
+    p.add_argument("--report", action="store_true", help="Print the report as JSON to stderr.")
+    _add_selection_args(p)
+    p.set_defaults(func=_cmd_transcript)
+
+
+def _add_restore_parser(sub: Any) -> None:
+    p = sub.add_parser(
+        "restore",
+        help="Replace tokens from a transcript or scrub --map map with the original values.",
+    )
+    p.add_argument("input", metavar="IN", help="Text with tokens, or - for stdin.")
+    p.add_argument(
+        "--map",
+        required=True,
+        dest="map_path",
+        metavar="MAP",
+        help="The token map written by transcript --map or scrub --map.",
+    )
+    p.add_argument("-o", "--output", default=None, metavar="OUT", help="Default: stdout.")
+    p.set_defaults(func=_cmd_restore)
+
+
+def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="piigex", description="Detect and redact PII.")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    scrub_p = sub.add_parser("scrub", help="Read stdin, write scrubbed output to stdout.")
+    scrub_p = sub.add_parser("scrub", help="Read stdin, write scrubbed output to stdout or -o.")
     _add_common_args(scrub_p)
     scrub_p.add_argument("--token-format", default="{{{name}}}", dest="token_format")
     scrub_p.add_argument("--stable-tokens", action="store_true", dest="stable_tokens")
+    scrub_p.add_argument("-o", "--output", default=None, metavar="OUT", help="Default: stdout.")
+    scrub_p.add_argument(
+        "--map",
+        default=None,
+        dest="map_path",
+        metavar="MAP",
+        help="Write the token map here for piigex restore (contains the original values; "
+        "keep it local). Implies --stable-tokens.",
+    )
     scrub_p.set_defaults(func=_cmd_scrub)
 
     scan_p = sub.add_parser("scan", help="Read stdin, write JSON matches to stdout.")
     _add_common_args(scan_p)
     scan_p.set_defaults(func=_cmd_scan)
 
-    args = parser.parse_args()
-    args.func(args)
+    _add_transcript_parser(sub)
+    _add_restore_parser(sub)
+
+    args = parser.parse_args(argv)
+    code = args.func(args)
+    if code:
+        raise SystemExit(code)
 
 
 if __name__ == "__main__":  # pragma: no cover

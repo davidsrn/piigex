@@ -29,6 +29,9 @@ def get_detectors(
     exclude: list[str] | None = None,
 ) -> list[Detector]:
     min_rank = _FEASIBILITY_RANK.get(min_feasibility, 1)
+    if isinstance(regions, str):
+        regions = [regions]
+    regions = [r.lower() for r in regions] if regions is not None else None
     result: list[Detector] = []
 
     for name, det in _REGISTRY.items():
@@ -36,7 +39,7 @@ def get_detectors(
             continue
 
         if names is not None:
-            # Explicit list: include if named, regardless of default_enabled
+            # Explicit list: include if named, regardless of default_enabled/region/feasibility
             if name not in names:
                 continue
         else:

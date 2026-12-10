@@ -43,6 +43,7 @@ class ExampleDetector(Detector):
     region = "xx"
     feasibility = "high"        # see docs/coverage.md
     default_enabled = True      # opt-in detectors set this False
+    context = ("example", "example number")  # optional, see "Context keywords"
 
     pattern = re.compile(
         r"(?<![A-Za-z0-9])"
@@ -67,6 +68,9 @@ register(ExampleDetector())
 - Use `re.ASCII` unless you genuinely need Unicode semantics. The combined
   engine rejects detectors that use unsupported flags like `IGNORECASE`,
   `DOTALL`, or `MULTILINE`. Spell the alternatives out explicitly instead.
+- Backreferences (`\1`, `(?P=name)`), conditionals (`(?(1)...)`) and global
+  inline flags (`(?a)`) work, but the engine then has to search the pattern on
+  its own instead of together with the others, which is slower.
 - Anchor with lookarounds, not whitespace. Use `(?<!\d)` / `(?!\d)` for numeric
   IDs and `(?<![A-Za-z0-9])` / `(?![A-Za-z0-9])` for mixed alphanumeric.
   Consuming a leading space would shift the reported span.
@@ -79,8 +83,74 @@ register(ExampleDetector())
   `validate()` (which raises on invalid input).
 - For hand-rolled checksums, link the spec in a comment header so reviewers
   can audit the algorithm against the source.
-- Validators must never raise on shape-conforming input. Catch `ValueError`
-  inside `int()` calls and return `False` instead.
+- If `validate()` or `validate_keyed()` raises an exception, the engine treats
+  the value as valid and redacts it, so a crashing check never leaves a value
+  visible. A validator that raises is still a bug: it over-redacts. Catch
+  `ValueError` inside `int()` calls and return `False` instead. If
+  `normalize()` raises, stable tokens use the raw value.
+- Validators must be pure functions of the candidate. The engine checks each
+  distinct value once per scan and reuses the result. With `validate=False` it
+  only validates the candidate that wins at each position.
+
+### Redacting part of a match with `value_group`
+
+Python's `re` only allows fixed-width lookbehind, so a pattern sometimes has
+to consume context it should not redact, such as the key in `DB_PASSWORD=...`.
+Set `value_group` to the name of a group in your pattern and the engine
+reports only that group: `Match.start`, `Match.end` and `Match.value` cover
+the group, `validate` receives the group text, and `clean()` keeps the rest
+of the match as written. `Scrubber` raises `ValueError` if the pattern has no
+group of that name. A match where the group did not take part is skipped.
+
+These detectors stay out of the combined regex. They run in a second pass
+over the whole text, after the main scan, so the main scan still sees
+everything inside the key text and inside rejected values. After a rejected
+value the search resumes at the start of that value. On an overlap the
+main-scan match keeps its label, with two exceptions. A redactable value wins
+when it covers every redactable match it overlaps and is longer than each of
+them. On an identical span, `prefer` decides. When the main match keeps its
+label, the parts of the value outside it are still redacted under the value's
+token. Matches that `clean()` would skip never block a value.
+
+A detector can also claim JSON values by their dict key. Set
+`key_aware = True` and override `match_key(key)` and, if needed,
+`validate_keyed(value)`. `clean_json` and `scan_json` then treat a value under
+a matching key as a whole match. `secrets_assignment` is the example.
+
+### Context keywords
+
+`context` is an optional tuple of keywords that name the identifier, such as
+`("npi", "national provider")` on `us_npi`. It defaults to `()`. The engine
+reads it only when your detector and another one match the same span and both
+pass validation (or both fail it, or `validate=False` is set). It then labels
+the value after the detector whose keyword ends nearest before it, within 48
+characters on the same line. Without a keyword in range, `prefer` and
+alphabetical order decide as before. Context only changes the label: it never
+makes a value valid, never changes a span and never enables a detector.
+
+Matching ignores case. A space in a keyword also matches a run of `-`, `_` or
+`.`, so `"t c kimlik"` finds `T.C. Kimlik No`. A letter or digit right before
+the keyword, or a letter right after it, blocks the hit. A digit after it does
+not, so `PNF1234567893` counts for `"pnf"`. Keywords may use any script
+(`"лнч"`, `"isikukood"`).
+
+`Scrubber` raises `ValueError` naming the detector when `context` is not a
+tuple, or when a keyword is empty, is not lowercase, is longer than 40
+characters, or has whitespace other than single spaces between words.
+`context` on a `value_group` or `key_aware` detector is ignored.
+
+Pick keywords from the identifier's official name and its usual
+abbreviations, in English and in the local language. A keyword outranks
+`prefer`, so a single word that is also an everyday word in some covered
+language relabels values in ordinary chat: "btw" in English, "nip" in "nip
+over", "cpr" in "got CPR". Leave such words out, or use them only inside a
+phrase such as `"btw nummer"` or `"numer nip"`. `"id"`, `"no"`, `"nr"`,
+`"tax"` and `"number"` are too broad on their own as well. A test checks
+single-word keywords against the common-word lists in
+`piigex/transcript/lexicon.py`. If your detector accepts values another detector also accepts,
+run `python scripts/collisions.py` to regenerate
+[docs/collisions.md](collisions.md). A test fails when a detector listed there
+has no `context`.
 
 ### `feasibility` and `default_enabled`
 
@@ -151,9 +221,10 @@ of an EU VAT), add the entry to `AMBIGUOUS_VECTORS` instead of
 python -m pytest -q
 python -m mypy --strict src
 python -m ruff check src tests
+python -m ruff format --check src tests
 ```
 
-All three must pass. CI runs the same on push.
+All four must pass. CI runs the same on push.
 
 ## 6. Regenerate the coverage page
 
@@ -164,6 +235,11 @@ python scripts/gen_coverage.py > docs/coverage.md
 Commit the regenerated file alongside the detector. Reviewers diff this to
 confirm the new detector landed in the right region with the right
 default/feasibility flags.
+
+For a new region, first add the country name to `REGION_NAMES` in
+`scripts/gen_coverage.py`, then add a row for the region to the coverage table
+in `README.md` and update the detector and region counts in the summary above
+the table.
 
 ## 7. CHANGELOG
 

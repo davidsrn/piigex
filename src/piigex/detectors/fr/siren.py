@@ -16,6 +16,7 @@ class SirenDetector(Detector):
     region = "fr"
     feasibility = "high"
     default_enabled = True
+    context = ("siren",)
 
     pattern = re.compile(r"(?<!\d)\d{9}(?!\d)", re.ASCII)
 
