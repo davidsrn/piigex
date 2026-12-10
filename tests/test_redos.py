@@ -22,6 +22,8 @@ from _redos_harness import (
     Job,
     Result,
     _check_growth,
+    _ratio_check,
+    _Rule,
     literal_prefix,
     run_probes,
 )
@@ -137,10 +139,10 @@ def test_load_on_the_first_check_does_not_skip_escalation() -> None:
             time.sleep(0.05)
 
     cfg = Config()
-    ok, small, large, _, _ = _check_growth(
+    ok, small, large, ts, tl = _check_growth(
         quadratic, lambda n: "a" * n, cfg.n, cfg.slack_s, cfg, lambda: None
     )
-    assert not ok, (small, large)
+    assert not ok, (small, large, ts, tl)
 
 
 def test_quadratic_just_above_the_slack_is_flagged() -> None:
@@ -157,10 +159,37 @@ def test_quadratic_just_above_the_slack_is_flagged() -> None:
         while time.perf_counter() - t0 < per * len(text) ** 2:
             pass
 
-    ok, small, _, _, _ = _check_growth(
+    ok, small, large, ts, tl = _check_growth(
         quadratic, lambda n: "a" * n, cfg.n, cfg.slack_s, cfg, lambda: None
     )
-    assert not ok, small
+    assert not ok, (small, large, ts, tl)
+
+
+def test_linear_cost_above_the_slack_passes_the_recheck() -> None:
+    # A linear cost with t(n) between 1 and 4 slacks reaches the slack-free
+    # n vs 4n re-check only when a noisy first ratio looks suspect; the re-check
+    # itself must pass it. Called directly so the band is exercised every run.
+    cfg = Config()
+    per = 2.0 * cfg.slack_s / cfg.n
+
+    def linear(text: str) -> None:
+        t0 = time.perf_counter()
+        while time.perf_counter() - t0 < per * len(text):
+            pass
+
+    rule = _Rule(
+        cfg.escalate_step,
+        cfg.escalate_factor,
+        cfg.escalate_suspect,
+        cfg.retries,
+        0.0,
+        time.thread_time,
+        use_mean=True,
+        small_runs=5,
+        min_span=0.1,
+    )
+    ok, tn, t4n = _ratio_check(linear, lambda n: "a" * n, cfg.n, rule, lambda: None)
+    assert ok, (tn, t4n)
 
 
 def test_harness_flags_sparse_quadratic() -> None:
