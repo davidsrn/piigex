@@ -424,13 +424,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `detectors=[...]` does, and the README now says so.
 - Transcript redaction missed some names, accounts and hosts. It now registers
   strong introductions whose first name is a weekday, month or nationality
-  (`me llamo Domingo Gil`), weak introductions with such a middle name
-  (`I'm Ana Abril Gil`), and greetings, signatures and titles whose surname is a
-  common word (`Hi Jo Park,`, where `Park` only matches capitalized). It ends an
-  introduction at `Can` or `Will` after two name words, captures `ssh` and `scp`
-  targets, indented prompts, octal `\033` and `\007` escapes and more window
-  title forms, and cuts a Windows profile at `<DIR>`, `(` or a folder name such
-  as `Desktop`.
+  (`me llamo Domingo Gil`), weak introductions with a weekday or month as a
+  middle name (`I'm Ana Abril Gil`), and greetings, signatures and titles whose
+  surname is on a curated list of surnames that are also common words
+  (`Hi Jo Park,`, where `Park` only matches capitalized). It ends an introduction
+  at `Can` or `Will` after two name words. It captures accounts and hosts from
+  `ssh` and `mosh` targets anywhere on a line, and from `scp`, `sftp` and `rsync`
+  targets at the start of a command line, where the arguments before the target
+  must be options or paths. It also reads indented prompts, octal escapes such as
+  `\033` and `\007`, and more window title forms. A Windows profile now ends at
+  `<DIR>`, `(`, a folder name such as `Desktop`, or a capitalized common word
+  such as `Then`.
 
 ## [0.2.0] - 2026-05-18
 
