@@ -113,6 +113,8 @@ counted in the report.
   Núñez) gets that person's token.
 - Host names from shell prompts, Windows default names (`DESKTOP-AB12CD3`) and names
   ending in `.local`, `.lan`, `.internal`, `.corp` or `.home.arpa`.
+  `ssh`, `mosh`, `scp`, `sftp` and `rsync` targets give `{{USER_n}}@{{HOST_n}}`:
+  `ssh mnunez@workbox` becomes `ssh {{USER_1}}@{{HOST_1}}`.
 - Every identifier the default `Scrubber` finds, plus the `secrets` detectors. A JSON
   value under a key such as `password`, `token` or `api_key` is replaced as a whole.
 - Large integers (6 or more digits) stored as JSON numbers. A replaced number becomes a
@@ -178,7 +180,11 @@ never register as people.
   reminders. "my name is" inside a file the assistant read does not register a person,
   but a git `Author:` line there does.
 - A first or last name that is also a common word (Will, Mark, Rosa) is not redacted on
-  its own unless you pass the name with `--name`. The full name is still redacted. After a
+  its own unless you pass the name with `--name`. The full name is still redacted. A
+  curated list of surnames that are also common words is the exception: after
+  "Hi Jo Park,", a later "Park" is redacted alone when it is capitalized, while "park" and
+  "PARK" stay, and other common-word surnames such as Brown or Rose are redacted only in
+  the full name. After a
   greeting, sign-off or honorific, a known given name that is also a common word (Ali, Can,
   Dag, Mark) counts when a surname that is not a common word follows it: "Mr Ali Demir"
   registers "Ali Demir", and a later "Demir" is redacted while "Ali" alone stays, because
@@ -251,8 +257,8 @@ stderr. It holds counts and kinds only, never the values.
 ```
 piigex transcript IN [-o OUT] [--map MAP] [--format auto|text|json|jsonl]
                      [--name "Full Name"]... [--self] [--redact-remotes] [--no-secrets]
-                     [--no-strict] [--report] [--regions ..] [--prefer ..]
-                     [--detectors ..] [--exclude ..]
+                     [--no-strict] [--report] [--regions ..] [--detectors ..]
+                     [--exclude ..] [--prefer ..]
 piigex restore IN --map MAP [-o OUT]
 ```
 
@@ -291,6 +297,8 @@ only after the map.
 ## Known limits
 
 - Names need an anchor (see above). Pass people who are only mentioned with `--name`.
+- A greeting or sign-off after a speaker label on the same line is not read
+  (`User: Hi Jo Park, thanks.`); put the name on its own line or pass it with `--name`.
 - Inflected later mentions are not found. After "Nazywam się Anna Kowalska", the forms
   "Kowalskiej" and the vocative "Anno" stay; after "Olen Aino Virtanen", so does
   "Virtasen".
