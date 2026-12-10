@@ -465,9 +465,9 @@ class Scrubber:
             if start < text_len:
                 c = text[start]
                 if (
-                    "0" <= c <= "9"
-                    and start > 1
+                    start > 1
                     and text[start - 1] == "."
+                    and "0" <= c <= "9"
                     and "0" <= text[start - 2] <= "9"
                 ):
                     # The fraction in -3.7037902 never starts a match.
@@ -543,6 +543,11 @@ class Scrubber:
         self, text: str, start: int, cands: list[tuple[Detector, int]], hint: str | None
     ) -> list[tuple[Detector, int]]:
         gates = self._gates
+        for det, _end in cands:
+            if det.name in gates:
+                break
+        else:
+            return cands
         out: list[tuple[Detector, int]] = []
         for det, end in cands:
             g = gates.get(det.name)
