@@ -658,3 +658,20 @@ def test_validate_false_validates_only_the_winner(counted: list[_Counted]) -> No
     assert _calls(counted, s, "bravo 222222") == 1
     assert bravo.calls == ["222222"]
     assert [(m.name, m.valid) for m in s.scan("bravo 222222")] == [("_test_ctx_bravo", False)]
+
+
+@pytest.mark.parametrize(
+    ("text", "detector"),
+    [
+        ("cislo DIC CZ25123891", "cz_dic"),
+        ("DIČ CZ25123891", "cz_dic"),
+        ("DIC CZ25123891", "intl_eu_vat"),
+        ("cod fiscal RO185472890", "ro_cf"),
+        ("CUI RO185472890", "intl_eu_vat"),
+    ],
+)
+def test_keywords_end_before_the_value_prefix(text: str, detector: str) -> None:
+    # A keyword that ends with the value's own country prefix ("dic cz", "cui ro")
+    # would end after the match starts and never count, so none is used.
+    found = Scrubber(prefer=["intl"]).scan(text)
+    assert [m.name for m in found] == [detector]

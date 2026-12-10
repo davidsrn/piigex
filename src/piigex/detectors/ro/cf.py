@@ -19,7 +19,7 @@ class RoCfDetector(Detector):
     region = "ro"
     feasibility = "high"
     default_enabled = True
-    context = ("cod unic", "cui ro", "cif", "cod fiscal", "vat")
+    context = ("cod unic", "cif", "cod fiscal", "vat")
 
     pattern = re.compile(r"(?<![A-Za-z0-9])RO\d{2,10}(?![A-Za-z0-9])", re.ASCII)
 
