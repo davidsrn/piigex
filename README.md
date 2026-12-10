@@ -27,11 +27,13 @@ Only `out.jsonl` leaves the machine. `map.json` holds the original values and st
 local. When an AI reply quotes the tokens, `piigex restore` puts the real values back.
 Nothing is sent anywhere: there is no network call and no model.
 
-Names are found from anchors such as "my name is", greetings, speaker labels, git author
-lines and `--name`, not by a language model. The anchor phrases are available in several
-languages: see [docs/transcript.md](docs/transcript.md#languages). The same page lists
-what is and is not redacted. `--names-file` adds the people you already know, and `--keep`
-stops a place or product such as "Costa Rica" from being taken for a person.
+Names are found from anchors such as "my name is", greetings, speaker labels, identity
+lines (`Ana Ruiz <ar@example.com>`, mail headers, git author and blame lines, CSV and YAML
+contact fields) and `--name`, not by a language model. The anchor phrases are available in
+several languages: see [docs/transcript.md](docs/transcript.md#languages). The same page
+lists what is and is not redacted. A name with no anchor stays in clear, so pass the
+people you already know with `--names-file`; `--keep` stops a place or product such as
+"Costa Rica" from being taken for a person.
 
 ---
 
