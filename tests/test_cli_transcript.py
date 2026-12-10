@@ -816,3 +816,204 @@ def test_lasting_rename_lock_still_fails(
     assert r.code == 2 and "nothing written" in r.err
     assert calls["n"] == 6
     assert sorted(x.name for x in tmp_path.iterdir()) == ["in.txt"]
+
+
+# --- names file and keep list --------------------------------------------------------------
+
+PEOPLE = "Ana Costa met Marta Núñez and Jo Park.\nDeniz Kaya was not there.\n"
+WARM = "Hello Costa Rica!\nCosta Rica is warm.\n"
+
+
+def _report_of(err: str) -> dict[str, Any]:
+    report: dict[str, Any] = json.loads(err[err.index("{") : err.rindex("}") + 1])
+    return report
+
+
+def _run_files(cli: Any, tmp_path: Path, args: list[str], tag: str) -> tuple[Run, bytes, bytes]:
+    out, mp = tmp_path / f"{tag}.out", tmp_path / f"{tag}.json"
+    r = cli([*args, "-o", str(out), "--map", str(mp)])
+    return r, out.read_bytes(), mp.read_bytes()
+
+
+def test_names_file_equals_repeated_name(cli: Any, tmp_path: Path) -> None:
+    src = write(tmp_path / "chat.txt", PEOPLE)
+    names = tmp_path / "names.txt"
+    names.write_bytes(
+        b"\xef\xbb\xbf# people in this chat\r\nAna Costa\r\n\r\n   \r\n"
+        b"  Marta N\xc3\xba\xc3\xb1ez  \r\n  # Deniz Kaya\r\nJo Park"
+    )
+    a, out_a, map_a = _run_files(
+        cli, tmp_path, ["transcript", str(src), "--names-file", str(names)], "a"
+    )
+    flags = ["--name", "Ana Costa", "--name", "Marta Núñez", "--name", "Jo Park"]
+    b, out_b, map_b = _run_files(cli, tmp_path, ["transcript", str(src), *flags], "b")
+    assert a.code == b.code == 0
+    assert out_a == out_b and map_a == map_b
+    text = out_a.decode("utf-8")
+    assert text == ("{{PERSON_1}} met {{PERSON_2}} and {{PERSON_3}}.\nDeniz Kaya was not there.\n")
+    assert "are in both" not in a.err
+
+
+def test_names_file_joins_name_and_repeats(cli: Any, tmp_path: Path) -> None:
+    src = write(tmp_path / "chat.txt", PEOPLE)
+    one = write(tmp_path / "one.txt", "Ana Costa\n")
+    two = write(tmp_path / "two.txt", "Jo Park\nAna Costa\n")
+    args = ["transcript", str(src), "--names-file", str(one), "--names-file", str(two)]
+    r = cli([*args, "--name", "Deniz Kaya", "--name", "Marta Núñez"])
+    assert r.code == 0
+    assert r.text == (
+        "{{PERSON_1}} met {{PERSON_2}} and {{PERSON_3}}.\n{{PERSON_4}} was not there.\n"
+    )
+
+
+def _bad_list(kind: str, tmp_path: Path, src: Path, out: Path, mp: Path) -> str:
+    if kind == "missing":
+        return str(tmp_path / "nope.txt")
+    if kind == "directory":
+        d = tmp_path / "adir"
+        d.mkdir()
+        return str(d)
+    if kind == "not-utf8":
+        bad = tmp_path / "bad.txt"
+        bad.write_bytes(b"Ana Costa\nMarta N\xfa\xf1ez\n")
+        return str(bad)
+    if kind == "stdin":
+        return "-"
+    target = out if kind == "output" else mp
+    target.write_bytes(b"Ana Costa\n")
+    return str(target)
+
+
+@pytest.mark.parametrize(
+    ("option", "what"), [("--names-file", "names file"), ("--keep-file", "keep file")]
+)
+@pytest.mark.parametrize("kind", ["missing", "directory", "not-utf8", "stdin", "output", "map"])
+def test_bad_list_file_exits_2_and_writes_nothing(
+    cli: Any, tmp_path: Path, option: str, what: str, kind: str
+) -> None:
+    src = write(tmp_path / "chat.txt", PEOPLE)
+    out, mp = tmp_path / "out.txt", tmp_path / "map.json"
+    path = _bad_list(kind, tmp_path, src, out, mp)
+    before = {p.name: p.read_bytes() for p in tmp_path.iterdir() if p.is_file()}
+    r = cli(["transcript", str(src), option, path, "-o", str(out), "--map", str(mp)])
+    assert r.code == 2
+    assert r.out == b""
+    assert {p.name: p.read_bytes() for p in tmp_path.iterdir() if p.is_file()} == before
+    assert "nothing written" in r.err
+    assert r.err.count("\n") == 1
+    if kind == "stdin":
+        assert f"{option} needs a file path, not '-'" in r.err
+    else:
+        assert what in r.err and path in r.err
+    if kind == "not-utf8":
+        assert r.err == f"piigex: cannot read {what} {path}: not UTF-8; nothing written\n"
+    for leak in ("Ana", "Costa", "Marta", "xfa", "0xfa", "250", "byte", "position", "Errno"):
+        assert leak not in r.err.replace(path, "")
+
+
+def test_keep_on_the_command_line(cli: Any, tmp_path: Path) -> None:
+    src = write(tmp_path / "chat.txt", WARM)
+    r = cli(["transcript", str(src)])
+    assert (r.code, r.text) == (0, "Hello {{PERSON_1}}!\n{{PERSON_1}} is warm.\n")
+    r = cli(["transcript", str(src), "--keep", "Costa Rica"])
+    assert (r.code, r.text) == (0, WARM)
+    r = cli(["transcript", str(src), "--keep", "COSTA RICA"])
+    assert (r.code, r.text) == (0, WARM)
+
+
+def test_keep_file(cli: Any, tmp_path: Path) -> None:
+    src = write(tmp_path / "chat.txt", WARM + "Thanks Visual Studio!\nVisual Studio is open.\n")
+    keep = tmp_path / "keep.txt"
+    keep.write_bytes(b"\xef\xbb\xbf# places and products\r\nCosta Rica\r\n\r\nvisual studio\r\n")
+    r = cli(["transcript", str(src), "--keep-file", str(keep), "--report"])
+    assert r.code == 0
+    assert r.text == src.read_text(encoding="utf-8")
+    assert _report_of(r.err)["kept"] == 2
+    assert "Costa" not in r.err and "Visual" not in r.err
+
+
+def test_report_shows_kept(cli: Any, tmp_path: Path) -> None:
+    src = write(tmp_path / "chat.txt", WARM)
+    assert _report_of(cli(["transcript", str(src), "--report"]).err)["kept"] == 0
+    r = cli(["transcript", str(src), "--report", "--keep", "Costa Rica", "--keep", "Jo Park"])
+    assert _report_of(r.err)["kept"] == 1
+
+
+@pytest.mark.parametrize("name", ["Costa Rica", "Costa", "Ana Costa"])
+def test_seed_wins_over_keep_with_one_warning(cli: Any, tmp_path: Path, name: str) -> None:
+    src = write(tmp_path / "chat.txt", WARM + "my name is Ana Costa\nI spoke with Dr Costa.\n")
+    base = ["transcript", str(src), "--name", name]
+    a, out_a, map_a = _run_files(cli, tmp_path, base, "a")
+    b, out_b, map_b = _run_files(cli, tmp_path, [*base, "--keep", name], "b")
+    assert a.code == b.code == 0
+    assert out_a == out_b and map_a == map_b
+    line = "piigex: warning: 1 name(s) are in both --name and --keep; they are redacted\n"
+    assert b.err.count("are in both --name and --keep") == 1
+    assert line in b.err
+    assert "are in both" not in a.err
+    for word in name.split():
+        assert word not in b.err
+
+
+def test_overlap_warning_counts_folded_names_from_files(cli: Any, tmp_path: Path) -> None:
+    src = write(tmp_path / "chat.txt", PEOPLE)
+    names = write(tmp_path / "names.txt", "Ana Costa\nJo Park\n")
+    keep = write(tmp_path / "keep.txt", "ana  costa\nJO PARK\nCosta Rica\n")
+    r = cli(
+        [
+            "transcript",
+            str(src),
+            "--names-file",
+            str(names),
+            "--keep-file",
+            str(keep),
+            "--name",
+            "Marta Núñez",
+            "--keep",
+            "Marta Nunez",
+        ]
+    )
+    assert r.code == 0
+    assert r.err.count("are in both") == 1
+    assert "warning: 3 name(s) are in both --name and --keep" in r.err
+    assert r.text.startswith("{{PERSON_1}} met {{PERSON_2}} and {{PERSON_3}}.")
+
+
+def test_self_is_not_compared_with_keep(
+    cli: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        capture, "read_self_identity", lambda: SelfIdentity("Ana Costa", None, None)
+    )
+    src = write(tmp_path / "chat.txt", PEOPLE)
+    r = cli(["transcript", str(src), "--self", "--keep", "Ana Costa"])
+    assert r.code == 0
+    assert "are in both" not in r.err
+    assert r.text.startswith("{{PERSON_1}} met")
+
+
+# Each fixture fails the stray-byte audit when only the main registry gets the keep list.
+
+
+def test_keep_reaches_the_shadow_registry(cli: Any, tmp_path: Path) -> None:
+    src = tmp_path / "mixed.txt"
+    src.write_bytes("Café crème à la façon.\n".encode() + b"Hello Bogot\xe1 Rica!\n")
+    out = tmp_path / "out.txt"
+    r = cli(["transcript", str(src), "-o", str(out), "--report"])
+    assert r.code == 1 and not out.exists()
+    assert _report_of(r.err)["encoding"] == "utf-8+surrogateescape"
+    r = cli(["transcript", str(src), "-o", str(out), "--keep", "Bogotá Rica"])
+    assert r.code == 0
+    assert out.read_bytes() == src.read_bytes()
+
+
+def test_keep_reaches_the_utf8_registry(cli: Any, tmp_path: Path) -> None:
+    src = tmp_path / "cp1252.txt"
+    src.write_bytes(b"Caf\xe9 cr\xe8me \xe0 la fa\xe7on.\nHello Bogot\xc3\xa1 Rica!\n")
+    out = tmp_path / "out.txt"
+    r = cli(["transcript", str(src), "-o", str(out), "--report"])
+    assert r.code == 1 and not out.exists()
+    assert _report_of(r.err)["encoding"] == "cp1252"
+    r = cli(["transcript", str(src), "-o", str(out), "--keep", "Bogotá Rica"])
+    assert r.code == 0
+    assert out.read_bytes() == src.read_bytes()

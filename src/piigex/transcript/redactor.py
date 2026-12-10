@@ -341,10 +341,14 @@ class TranscriptRedactor:
         regions: list[str] | None = None,
         prefer: list[str] | None = None,
         secrets: bool = True,
+        keep: Sequence[str] = (),
     ) -> None:
         if isinstance(names, str):
             names = (names,)
+        if isinstance(keep, str):
+            keep = (keep,)
         self.names: tuple[str, ...] = tuple(n for n in (s.strip() for s in names) if n)
+        self.keep: tuple[str, ...] = tuple(k for k in (s.strip() for s in keep) if k)
         self.self_identity = self_identity
         self.redact_remotes = redact_remotes
         self.detectors = list(detectors) if detectors is not None else None
@@ -416,7 +420,9 @@ class TranscriptRedactor:
             keys = formats.read_keys(out_alt, fmt) if fmt != "text" else []
         except (UnicodeError, TranscriptFormatError, ValueError):
             return 1
-        alt_reg = Registry.build(alt_segments, names=self.names, redact_remotes=self.redact_remotes)
+        alt_reg = Registry.build(
+            alt_segments, names=self.names, keep=self.keep, redact_remotes=self.redact_remotes
+        )
         check = _StrayCheck([reg, alt_reg], scrubber)
         return sum(check.count_utf8(s.text) for s in out_segments) + sum(
             check.count_utf8(k) for k in keys
@@ -450,6 +456,7 @@ class TranscriptRedactor:
         reg = Registry.build(
             segments,
             names=self.names,
+            keep=self.keep,
             self_identity=self.self_identity,
             redact_remotes=self.redact_remotes,
         )
@@ -458,6 +465,7 @@ class TranscriptRedactor:
             shadow_reg = Registry.build(
                 [replace(s, text=_shadow(s.text)) for s in segments],
                 names=self.names,
+                keep=self.keep,
                 redact_remotes=self.redact_remotes,
             )
         tm = _ReservingTokenMap()
@@ -473,7 +481,9 @@ class TranscriptRedactor:
         audit = _audit(output, fmt, segments, reg, scrubber, keyed, stray)
         if alt is not None:
             audit.failures["stray_bytes"] += self._utf8_hits(alt, output, fmt, reg, scrubber)
-        report = _report(fmt, text, output, segments, new_texts, values, reserved, reg.notes, audit)
+        report = _report(
+            fmt, text, output, segments, new_texts, values, reserved, reg.notes, audit, reg.kept
+        )
         token_map = values.to_map()
         return TranscriptResult(output, token_map, report), segments, new_texts
 
@@ -734,6 +744,7 @@ def _report(
     reserved: dict[str, int],
     notes: Sequence[str],
     audit: _Audit,
+    kept: int = 0,
 ) -> dict[str, Any]:
     tokens = Counter(_kind_of(tok) for tok, _ in values.items())
     replacements = Counter(
@@ -751,6 +762,7 @@ def _report(
             "warnings": sum(audit.warnings.values()),
             "warning_kinds": dict(sorted(audit.warnings.items())),
         },
+        "kept": kept,
         "unparsed_lines": _unparsed_lines(text) if fmt == "jsonl" else 0,
         "reserved": reserved,
         "notes": list(dict.fromkeys(notes)),

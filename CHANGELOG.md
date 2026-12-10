@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Names file and keep list for transcripts.** `piigex transcript --names-file FILE`
+  reads people to redact from a UTF-8 file, one full name per line, and joins them to
+  `--name`. `--keep "FULL NAME"`, `--keep-file FILE` and `TranscriptRedactor(keep=...)`
+  stop automatic finding from taking a place, product or team name ("Hello Costa
+  Rica!") for a person.
+  - The keep list applies to every way a name can be found (cues, greetings, sign-offs,
+    speaker labels, JSON fields, git identities, mailboxes, host names) and matches
+    whole names, ignoring case and accents. `--keep "Costa Rica"` does not stop "Ana
+    Costa" from being redacted.
+  - A one-word entry never takes the first or last word away from a longer name that
+    was found, so a real person's first name or surname is still redacted. A middle
+    name has no such protection.
+  - Names given with `--name`, a names file or `--self` always win over the keep list.
+    The CLI warns once, with a count, when a name is in both.
+  - `result.report["kept"]` counts the names the keep list dropped.
+  - A names or keep file that is `-`, the output or the map is refused. An unreadable
+    or non-UTF-8 file exits 2 with a message that names the path only.
+
 ### Fixed
 
 - Region codes are case-insensitive in `Scrubber(regions=...)`, `TranscriptRedactor`

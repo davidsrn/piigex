@@ -30,7 +30,8 @@ Nothing is sent anywhere: there is no network call and no model.
 Names are found from anchors such as "my name is", greetings, speaker labels, git author
 lines and `--name`, not by a language model. The anchor phrases are available in several
 languages: see [docs/transcript.md](docs/transcript.md#languages). The same page lists
-what is and is not redacted.
+what is and is not redacted. `--names-file` adds the people you already know, and `--keep`
+stops a place or product such as "Costa Rica" from being taken for a person.
 
 ---
 

@@ -521,6 +521,7 @@ def test_report_never_contains_values() -> None:
         "tokens",
         "replacements",
         "audit",
+        "kept",
         "unparsed_lines",
         "reserved",
         "notes",
