@@ -308,7 +308,7 @@ class _Watch:
         persons = [
             _name_needle(p.name)
             for p in reg.persons
-            if len(p.words) >= 2 or not lx.is_common_like(p.name)
+            if len(p.words) >= 2 or not p.common_like(p.name)
         ]
         accounts = [
             re.escape(lx.fold(v))
@@ -323,7 +323,7 @@ class _Watch:
             if p.seed or len(p.words) < 2:
                 continue
             for w in {p.words[0], p.words[-1]}:
-                if w not in p.aliases and lx.is_common_like(w):
+                if w not in p.aliases and p.common_like(w):
                     unspread.append(re.escape(w[:1].upper() + w[1:]))
         self.unspread = _word_re(unspread, ignore_case=False)
         quiet = [
