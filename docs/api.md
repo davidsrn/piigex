@@ -55,6 +55,14 @@ Scrubber(
 | `regions=["es", "intl"]` | restrict the default set to these ISO-2 region codes (no effect when `detectors=` is explicit) |
 | `min_feasibility="high"` | drop any default detector with feasibility weaker than `high` (no effect when `detectors=` is explicit) |
 
+Every entry of `detectors`, `exclude`, `regions` and `prefer` must be the name of
+a registered detector or the region code of one, opt-in detectors and `secrets`
+included. Otherwise the constructor raises `ValueError` and names each unknown
+entry, so a typo such as `detectors=["es_dnii"]` cannot leave text in clear.
+Entries are case-insensitive. `exclude` may name a detector that is not active.
+A single string counts as one entry: `regions="es,intl"` is the unknown code
+`es,intl`, so pass a list.
+
 ### Label collisions
 
 Some identifiers share a shape and a checksum. A 10-digit US NPI such as
@@ -96,8 +104,8 @@ first. That is why a default `Scrubber()` labels a bare `1234567893` as
 
 `prefer` takes region codes and detector names, in priority order. A detector
 ranks at the first entry that equals its name or its region. Lower ranks win,
-and equal ranks fall back to alphabetical order. Entries are case-insensitive,
-and unknown entries are ignored.
+and equal ranks fall back to alphabetical order. Entries are case-insensitive.
+An entry that is neither a region code nor a detector name raises `ValueError`.
 
 ```python
 Scrubber(prefer=["us"]).scan("1234567893")[0].name            # "us_npi"
@@ -422,6 +430,9 @@ text = restore("Thanks {{PERSON_1}}", result.token_map)
 text.restored, text.unknown  # how many tokens were replaced and left alone
 ```
 
+`detectors`, `exclude`, `regions` and `prefer` are checked as for `Scrubber`: an
+unknown entry raises `ValueError` when the redactor is created.
+
 `restore` returns a `str` subclass with two counters. The API never raises on audit
 failures; check `result.report["audit"]["failures"]`. See [transcript.md](transcript.md)
 for what is redacted, the map format and the audit.
@@ -454,7 +465,8 @@ es_only = get_detectors(regions=["es"])
 ```
 
 `get_detectors` accepts the same `names`, `regions`, `min_feasibility`, and
-`exclude` arguments as `Scrubber.__init__`.
+`exclude` arguments as `Scrubber.__init__`, and raises the same `ValueError` for
+unknown entries.
 
 ## Conflict resolution
 

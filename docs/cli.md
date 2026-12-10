@@ -35,6 +35,11 @@ echo "DNI 12345678Z and IBAN GB29NWBK60161331926819" | piigex scrub
 | `-o, --output OUT` | write the output to this file instead of stdout |
 | `--map MAP` | write the token map for `piigex restore` to this file; implies `--stable-tokens` |
 
+Each name or code given to `--detectors`, `--exclude`, `--regions` or `--prefer`
+must exist. An unknown one stops the command with exit status 2 and a message such
+as `piigex: unknown detector name(s): es_dnii` before any input is read or any file
+written.
+
 Input is read as UTF-8 whatever the locale is (a UTF-8 byte order mark is dropped).
 Bytes that are not valid UTF-8 are kept as they are and written back unchanged, so a
 Windows-1252 file comes out with its own bytes, only the identifiers replaced. Line
@@ -147,9 +152,10 @@ The other options, refusal rules and exit codes are in [transcript.md](transcrip
 
 - `0`: success.
 - `1`: `piigex transcript` strict audit failure.
-- `2`: an argparse argument error, a refused path, a failed write, `scrub --json` or
-  `scan --json` input that is not UTF-8 (`piigex: JSON input must be UTF-8`), or
-  invalid JSON input to either (`piigex: invalid JSON input ...`).
+- `2`: an argparse argument error, an unknown detector name or region code, a
+  refused path, a failed write, `scrub --json` or `scan --json` input that is not
+  UTF-8 (`piigex: JSON input must be UTF-8`), or invalid JSON input to either
+  (`piigex: invalid JSON input ...`).
 
 Validation failures inside a payload do not affect the exit code. They just produce
 matches with `valid: false`.

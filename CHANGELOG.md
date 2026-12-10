@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Unknown detector names and region codes now raise an error.** A typo such as
+  `Scrubber(detectors=["es_dnii"])` or `piigex scrub --detectors es_dnii` used to
+  run with no detector and return the text unredacted. Now every entry of
+  `detectors`, `exclude`, `regions` and `prefer` must be a registered detector name
+  or region code. `Scrubber`, `TranscriptRedactor` and `get_detectors` raise
+  `ValueError` naming each unknown entry, and `piigex scrub`, `scan` and
+  `transcript` print the message and exit with status 2 before reading input or
+  writing any file. A single string such as `regions="es,intl"` counts as one
+  entry and is rejected; pass a list. Matching stays case-insensitive, and
+  `exclude` may still name a known detector that is not active. **Behaviour
+  change:** code that passed unknown names, which were silently ignored before,
+  now gets `ValueError`.
+
 ## [0.9.0] - 2026-12-10
 
 ### Added
