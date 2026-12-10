@@ -266,12 +266,30 @@ def _check_growth(
     # A ratio that looks superlinear passed, usually because the slack absorbed
     # it. Once t(n) reaches the slack, 4 t(n) and 3 t(n) + slack can be about
     # equal, so noise can pass a quadratic; but 4n vs 16n would then cost about
-    # 256 t(n) and overrun the probe timeout. Re-check n vs 2n on CPU time with
-    # no slack instead: a quadratic shows 4x against a limit of 3x.
+    # 256 t(n) and overrun the probe timeout. Re-check on CPU time with no slack
+    # instead, using the mean of several runs since the thread clock is coarse.
+    # Up to 4 slacks, t(n) spans only a few 15.6 ms ticks, so 4x against 3x is
+    # too thin a margin: compare n vs 4n (a quadratic shows 16x against 8x,
+    # costing 16 t(n)). Beyond that, n vs 2n is precise enough and cheaper.
     if t2n >= cfg.suspect * tn and tn >= slack:
-        tight = _Rule(2, cfg.factor, cfg.suspect, cfg.retries, 0.0, time.thread_time, min_span=0.1)
+        step, factor, suspect = (
+            (cfg.escalate_step, cfg.escalate_factor, cfg.escalate_suspect)
+            if tn < 4 * slack
+            else (2, cfg.factor, cfg.suspect)
+        )
+        tight = _Rule(
+            step,
+            factor,
+            suspect,
+            cfg.retries,
+            0.0,
+            time.thread_time,
+            use_mean=True,
+            small_runs=5,
+            min_span=0.1,
+        )
         ok, tn, t2n = _ratio_check(fn, make, n, tight, tick)
-        return ok, n, 2 * n, tn, t2n
+        return ok, n, step * n, tn, t2n
     # Below the slack, confirm at 4n vs 16n, which stays cheap there.
     if t2n >= cfg.suspect * tn:
         small = cfg.escalate * n
