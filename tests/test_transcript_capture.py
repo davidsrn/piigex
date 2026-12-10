@@ -691,6 +691,11 @@ _ADVERSARIAL = [
     "scp " + "a." * 25_000 + " c@d:",
     "$" * 50_000 + " scp a@b:",
     "(" * 50_000 + "scp",
+    "jag heter Sara " + "Lindqvist " * 10_000,
+    "Pan " * 12_500,
+    "Hej " * 12_500,
+    "Mvh\n" * 12_500,
+    "benim adım " * 5_000,
 ]
 
 
