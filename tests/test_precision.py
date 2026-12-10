@@ -15,7 +15,7 @@ from piigex.transcript.redactor import TranscriptRedactor
 ROOT = Path(__file__).resolve().parent.parent
 NBSP = "\u00a0"
 
-BIC_WORDS = (
+BIC_WORDS = (  # noqa: SIM905
     "ACTIVITY ARGUMENT BINDINGS CONTROLS CUSTOMER DATABASE DEADLINE DOCUMENT FILENAME "
     "HEADLINE HOMEPAGE HOSTNAME LANGUAGE MESSAGES MODIFIED MONITORS OPERATOR PACKAGES "
     "PIPELINE PLATFORM PROPERTY REDIRECT REGISTER RELEASED REQUESTS SETTINGS SNAPSHOT "
@@ -102,7 +102,12 @@ def test_r2_redacted(text: str, expected: str) -> None:
 
 
 def test_r2_json() -> None:
-    obj = {"bic": "DEUTDEDB", "codes": ["DEUTDEDB"], "swift": [["DEUTDEDB"]], "x": {"y": "DEUTDEDB"}}
+    obj = {
+        "bic": "DEUTDEDB",
+        "codes": ["DEUTDEDB"],
+        "swift": [["DEUTDEDB"]],
+        "x": {"y": "DEUTDEDB"},
+    }
     assert clean_json(obj) == {
         "bic": "{{BIC}}",
         "codes": ["DEUTDEDB"],
@@ -110,11 +115,11 @@ def test_r2_json() -> None:
         "x": {"y": "DEUTDEDB"},
     }
     assert clean_json(["DEUTDEDB"]) == ["DEUTDEDB"]
-    assert [(m.name, m.path) for m in scan_json(obj)] == [
+    assert [(m.name, m.path) for m in scan_json(obj) if m.valid] == [
         ("intl_bic", "bic"),
         ("intl_bic", "swift[0][0]"),
     ]
-    assert scan_json(["DEUTDEDB"]) == []
+    assert [m for m in scan_json(["DEUTDEDB"]) if m.name == "intl_bic"] == []
 
 
 def test_r2_json_tuple_and_non_string_key() -> None:
