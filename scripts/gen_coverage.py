@@ -47,7 +47,7 @@ REGION_NOTES: dict[str, str] = {
         "contributions welcome."
     ),
     "au": (
-        "`au_tfn` and `au_acn` are opt-in. Both are bare 9-digit numbers with a weak "
+        "`au_tfn` and `au_acn` are opt-in. Both are bare 8- or 9-digit numbers with a weak "
         "check digit, and that shape is shared with `us_ssn`, `fr_siren`, `nl_bsn` and "
         "others. `au_abn` matches only the spaced `NN NNN NNN NNN` form."
     ),
@@ -55,7 +55,8 @@ REGION_NOTES: dict[str, str] = {
         "The detector package lives in `piigex/detectors/is_` because `is` is a Python "
         "keyword. Individual kennitalas share the `DDMMYY-NNNN` shape with Danish CPR "
         "numbers, and `dk_cpr` wins the alphabetical tie-break. The value is still "
-        'redacted. Pass `prefer=["is"]` to get the `IS_KENNITALA` label.'
+        'redacted. Pass `prefer=["is"]`, or write the keyword before the value, to get '
+        "the `IS_KENNITALA` label."
     ),
     "in": (
         "The detector package lives in `piigex/detectors/in_` because `in` is a Python "
@@ -70,8 +71,8 @@ REGION_NOTES: dict[str, str] = {
     "tr": (
         "About a fifth of valid T.C. Kimlik numbers also pass an older 11-digit "
         "detector such as `hr_oib`, `pt_niss` or `pl_pesel`, which wins the "
-        'alphabetical tie-break. The value is still redacted. Pass `prefer=["tr"]` '
-        "to get the `TR_TCKIMLIK` label."
+        'alphabetical tie-break. The value is still redacted. Pass `prefer=["tr"]`, '
+        "or write the keyword before the value, to get the `TR_TCKIMLIK` label."
     ),
 }
 
@@ -94,7 +95,8 @@ def main() -> None:
         f"piigex has {total} detectors across {len(by_region)} regions. "
         f"{default_on} of them are on by default. The other {opt_in} are opt-in: "
         "phone numbers, shape-only identifiers, bare digit IDs with a weak check "
-        "digit and secrets, kept off because they produce "
+        "digit, two Canadian IDs (`ca_bn`, `ca_bc_phn`) and secrets, kept off because "
+        "they produce "
         "more false positives.\n\n"
     )
     out.write(

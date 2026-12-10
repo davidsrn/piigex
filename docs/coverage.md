@@ -1,6 +1,6 @@
 # Coverage
 
-piigex has 127 detectors across 44 regions. 93 of them are on by default. The other 34 are opt-in: phone numbers, shape-only identifiers, bare digit IDs with a weak check digit and secrets, kept off because they produce more false positives.
+piigex has 127 detectors across 44 regions. 93 of them are on by default. The other 34 are opt-in: phone numbers, shape-only identifiers, bare digit IDs with a weak check digit, two Canadian IDs (`ca_bn`, `ca_bc_phn`) and secrets, kept off because they produce more false positives.
 
 Each detector pairs a pre-compiled regex with a checksum validator. Validators delegate to `python-stdnum` where possible and are hand-rolled otherwise. With `validate=True` (the default), only checksum-valid matches are redacted.
 
@@ -420,15 +420,15 @@ Each detector pairs a pre-compiled regex with a checksum validator. Validators d
 
 **Austria (`at`)**: Austrian VAT ID (UID) and Firmenbuchnummer are not currently implemented; contributions welcome.
 
-**Australia (`au`)**: `au_tfn` and `au_acn` are opt-in. Both are bare 9-digit numbers with a weak check digit, and that shape is shared with `us_ssn`, `fr_siren`, `nl_bsn` and others. `au_abn` matches only the spaced `NN NNN NNN NNN` form.
+**Australia (`au`)**: `au_tfn` and `au_acn` are opt-in. Both are bare 8- or 9-digit numbers with a weak check digit, and that shape is shared with `us_ssn`, `fr_siren`, `nl_bsn` and others. `au_abn` matches only the spaced `NN NNN NNN NNN` form.
 
 **Israel (`il`)**: `il_idnr` is opt-in. It is a bare 9-digit number with the same Luhn check as `fr_siren`, so every valid compact number is also a valid SIREN.
 
 **India (`in`)**: The detector package lives in `piigex/detectors/in_` because `in` is a Python keyword. `in_aadhaar` matches only the grouped `NNNN NNNN NNNN` and `NNNN-NNNN-NNNN` forms; the bare 12-digit form is shared with `be_eid` and `es_nss`, and its single Verhoeff check digit is too weak on its own.
 
-**Iceland (`is`)**: The detector package lives in `piigex/detectors/is_` because `is` is a Python keyword. Individual kennitalas share the `DDMMYY-NNNN` shape with Danish CPR numbers, and `dk_cpr` wins the alphabetical tie-break. The value is still redacted. Pass `prefer=["is"]` to get the `IS_KENNITALA` label.
+**Iceland (`is`)**: The detector package lives in `piigex/detectors/is_` because `is` is a Python keyword. Individual kennitalas share the `DDMMYY-NNNN` shape with Danish CPR numbers, and `dk_cpr` wins the alphabetical tie-break. The value is still redacted. Pass `prefer=["is"]`, or write the keyword before the value, to get the `IS_KENNITALA` label.
 
-**Turkey (`tr`)**: About a fifth of valid T.C. Kimlik numbers also pass an older 11-digit detector such as `hr_oib`, `pt_niss` or `pl_pesel`, which wins the alphabetical tie-break. The value is still redacted. Pass `prefer=["tr"]` to get the `TR_TCKIMLIK` label.
+**Turkey (`tr`)**: About a fifth of valid T.C. Kimlik numbers also pass an older 11-digit detector such as `hr_oib`, `pt_niss` or `pl_pesel`, which wins the alphabetical tie-break. The value is still redacted. Pass `prefer=["tr"]`, or write the keyword before the value, to get the `TR_TCKIMLIK` label.
 
 ## Notes on opt-in detectors
 
