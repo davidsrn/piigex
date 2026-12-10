@@ -214,19 +214,23 @@ s = Scrubber(strategy=Hash(key=key))  # key: bytes, at least 16 of them
 s.clean("DNI 12345678Z")  # -> "DNI {{ES_DNI_3fa9c0d1e2b4}}" (digest depends on the key)
 ```
 
-The digest is the first `length` hex characters of HMAC-SHA256 over the detector's
-`normalize()` of the value, rendered through `token_format`. Spaced and compact forms
-of one value share a digest, and so do values that differ only in case. The detector
-name is not part of the input, so the digest stays the same when a value gets another
-label (through `prefer`, a context keyword or a new detector); only the prefix changes.
-As a result, two tokens with different labels and the same digest hold the same
-normalised value. Pseudonyms are stable for the same key, value and piigex version: a
-change to a detector's `normalize()` changes its digests.
+The digest is the first `length` hex characters of HMAC-SHA256 over a canonical form
+of the matched text, rendered through `token_format`. The canonical form depends on the
+text alone, never on the detector: the text is NFKC-normalised and casefolded, and only
+its letters and digits are kept. When nothing is left, the casefolded text is used. The
+result is encoded as UTF-8. Case and separator variants of one value share a digest
+(`12.345.678-Z` and `12345678z`, or a spaced and a compact IBAN). The digest stays the
+same when a value gets another label (through `prefer`, a context keyword or a new
+detector); only the prefix changes. As a result, two tokens with different labels and
+the same digest hold the same letters and digits. A detector's `normalize()` plays no
+part, so changing it does not change pseudonyms. Pseudonyms are stable for the same key,
+value and piigex version.
 
 `key` must be `bytes` (a `str` or `bytearray` raises `TypeError`) of at least 16 bytes,
 and `length` must be 12 to 64. `repr(Hash(...))` leaves the key out, no error message
-contains it, and it is never written to a map. `stable_tokens` is ignored, since the
-digest is stable already.
+contains it, and it is never written to a map. Pickling a `Hash`, or a `Scrubber` that
+uses one, does store the key in the pickle, so treat such a pickle like the key itself.
+`stable_tokens` is ignored, since the digest is stable already.
 
 This is pseudonymisation, not anonymisation. Many identifiers have small value spaces
 (an 8-digit DNI has 10^8 values), so anyone who has the key can find a value by trying
@@ -414,7 +418,12 @@ for what is redacted, the map format and the audit.
 `restore` also takes maps from `TokenMap.to_map()` and `piigex scrub --map`. It looks up
 every `{{...}}` string of letters, digits and underscores in the map, so hash digests
 work, and it matches keys of a custom `token_format` such as `[ES_DNI_1]` literally,
-longest first. `.unknown` counts strings shaped like counter tokens (`{{ES_DNI_7}}`)
+longest first. A literal key needs a delimiter on each side: with `token_format="{name}"`
+the key `ES_DNI_1` would also replace the start of `ES_DNI_12`. So when a `TokenMap` is
+used (`Scrubber(token_map=...)`, `clean(..., token_map=...)` or `piigex scrub --map`),
+`token_format` must contain `{name}` with a character right before it and right after it
+that is not a letter, a digit or `_`; otherwise `ValueError`. Without a map, any format
+works as before. `.unknown` counts strings shaped like counter tokens (`{{ES_DNI_7}}`)
 that are not in the map. `restore(clean(text), tm.to_map())` gives back `text` when each
 value occurs in one raw form and the input has no token-shaped strings of its own. Plain
 `clean`, unlike the transcript redactor, does not reserve numbers that are already in

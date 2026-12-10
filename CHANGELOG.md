@@ -411,11 +411,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     keyed JSON secrets and any match that overlaps a credential value always become 8
     mask characters, so their tail and length stay hidden. The tail of other values is
     real data, so a mask is not anonymisation.
-  - A hash renders `{{ES_DNI_<digest>}}`, where the digest is HMAC-SHA256 of the
-    detector's normalised value under a key of at least 16 bytes, cut to 12 to 64 hex
-    characters. The detector name is not hashed, so a value keeps its digest when it
-    changes label. The key is not shown in `repr()`, in error messages or in maps.
-    Anyone with the key can recover values by trying candidates.
+  - A hash renders `{{ES_DNI_<digest>}}`, where the digest is HMAC-SHA256, under a key
+    of at least 16 bytes, of the matched text after NFKC normalisation and casefolding
+    with only letters and digits kept, cut to 12 to 64 hex characters. The detector
+    plays no part, so a value keeps its digest when it changes label, and case and
+    separator variants share one. The key is not shown in `repr()`, in error messages
+    or in maps, but a pickled `Hash` holds it. Anyone with the key can recover values
+    by trying candidates.
 - **Reversible `clean`.** `TokenMap` now records each token it hands out with the
   detector and the first raw value, and `TokenMap.to_map()` returns the map format of
   the transcript redactor. `restore` reads it, so `restore(clean(text), tm.to_map())`
@@ -444,9 +446,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Passing `token_map` to `clean()` or `Scrubber(...)` without `stable_tokens=True` now
   raises `ValueError`. It used to be ignored, which would give an empty map and a
   restore that does nothing. With the mask and callable strategies it raises too.
-- `es_dni` normalisation also drops dots, so `12.345.678-Z` and `12345678Z` share a
-  stable token and a hash digest. The detector still only matches the compact form.
-
+- With a `TokenMap` (or `scrub --map`), `token_format` must put a character that is
+  not a letter, digit or `_` right before and right after `{name}`, so `restore` cannot
+  replace the start of a longer token. Without a map any format works as before.
+- `piigex scrub` keeps the input's line endings: LF stays LF and CRLF stays CRLF, also
+  on Windows, where text mode used to turn LF into CRLF.
+- `piigex scrub --json` input must be UTF-8, as RFC 8259 asks; other bytes exit 2 with
+  nothing written. A value that cannot be written as UTF-8 (a lone surrogate from a
+  JSON `\ud800` escape) also exits 2 with nothing written. When writing to standard
+  output fails after the map was written, the map is put back as it was.
 - A context keyword now outranks `prefer` when it picks a label. A caller with
   `prefer=["us"]` still gets `pl_pesel` for a number written after "PESEL". This
   only happens when a keyword of one of the tied detectors is in range; otherwise

@@ -35,8 +35,10 @@ echo "DNI 12345678Z and IBAN GB29NWBK60161331926819" | piigex scrub
 
 Input is read as UTF-8 whatever the locale is (a UTF-8 byte order mark is dropped).
 Bytes that are not valid UTF-8 are kept as they are and written back unchanged, so a
-Windows-1252 file comes out with its own bytes, only the identifiers replaced. Before
-this release `scrub` used the locale encoding, which is often Windows-1252 on Windows.
+Windows-1252 file comes out with its own bytes, only the identifiers replaced. Line
+endings are kept too. Before this release `scrub` used the locale encoding, which is
+often Windows-1252 on Windows. With `--json` the input must be UTF-8, as RFC 8259 asks;
+other bytes exit with status 2 and nothing written.
 
 ### Reversible scrub
 
@@ -53,7 +55,10 @@ and renamed into place before the output, like the transcript command does. `scr
 refuses, with exit status 2 and nothing written, when `--map` is `-`, the same file as
 `-o`, the file standard input reads from (`--map in.txt < in.txt`), or the file
 standard output goes to (`--map out.txt > out.txt`). It also refuses `-o` when it is
-the file standard input reads from. When the input has bytes that are not UTF-8, the
+the file standard input reads from. With `--map`, `--token-format` must put a character
+that is not a letter, digit or `_` right before and right after `{name}`, such as
+`[{name}]`, so `restore` can tell where a token ends. If writing to standard output
+fails, the map is put back as it was. When the input has bytes that are not UTF-8, the
 map records `source_encoding`, so `restore` reads the reply the same way and puts the
 bytes back unchanged.
 
