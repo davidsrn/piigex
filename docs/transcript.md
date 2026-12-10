@@ -385,6 +385,13 @@ After redacting, piigex runs the same matchers again over every output string. A
 outside a token is an audit failure. This should never happen; a failure means a bug in
 how the pieces were put together.
 
+The audit can only find what piigex knows how to find. It reruns the same detectors and
+the same list of registered names, so a name that no cue, identity line, `--name` or names
+file registered passes it, and so does an identifier type piigex has no detector for. A
+clean audit means every value piigex found is gone from the output. It does not mean the
+transcript holds no personal data. Read a sample of the output before you share it, and
+pass the names you know with `--name` or `--names-file`.
+
 - The CLI is strict by default: on an audit failure it exits with status 1 and writes
   nothing, neither the output nor the map. `--no-strict` writes the output anyway and
   prints a warning.
