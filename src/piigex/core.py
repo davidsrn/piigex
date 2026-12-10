@@ -283,11 +283,11 @@ class Scrubber:
         self._ctx_everyone: bool = bool(self._context)
         # Detectors that cut a failing candidate back to a valid shorter form
         # (validate=True only), per dispatch entry like the context flags.
-        self._retreat: bool = validate and any(d._retreat_seps for d in self._main)
         self._retreat_dispatch: tuple[bool, ...] = tuple(
             any(d._retreat_seps for d in b.dets) for b in table
         )
-        self._retreat_everyone: bool = self._retreat
+        self._retreat_everyone: bool = any(d._retreat_seps for d in self._main)
+        self._retreat: bool = validate and self._retreat_everyone
 
     def scan(self, text: str) -> list[Match]:
         return self._scan(text)[0]
@@ -417,6 +417,7 @@ class Scrubber:
         # that overlap a kept floor match or fragment are dropped.
         strong = self._strong
         cover = [m for m in folded if m.end > m.start and strong(m)]
+        empty = {m.start for m in folded if m.end == m.start and strong(m)}
         starts = [m.start for m in cover]
         ends = [m.end for m in cover]
         kept: list[Match] = []
@@ -427,9 +428,7 @@ class Scrubber:
             s, e = r.start, r.end
             if s == e:
                 i = bisect_right(ends, s)
-                if not (i < len(cover) and starts[i] <= s) and not any(
-                    m.start == m.end == s for m in folded if strong(m)
-                ):
+                if not (i < len(cover) and starts[i] <= s) and s not in empty:
                     kept.append(r)
                 continue
             pieces: list[tuple[int, int]] = []
