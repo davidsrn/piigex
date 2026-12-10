@@ -403,6 +403,19 @@ def test_honorific_pan_needs_two_name_words() -> None:
     assert names("Pan Jan Kowalski przyszedł.") == ["Jan Kowalski"]
 
 
+def test_honorific_after_a_parsed_name_is_still_read() -> None:
+    assert names("Pan Jan Kowalski i Pani Anna Nowak przyszli.") == [
+        "Jan Kowalski",
+        "Anna Nowak",
+    ]
+    assert names("We stayed at the Pan Pacific with Pani Anna Kowalska yesterday.") == [
+        "Anna Kowalska"
+    ]
+    out = red("Domnul Popescu și Doamna Ioana Popescu au venit.")
+    assert "Ioana" not in out
+    assert "Popescu" not in out
+
+
 def test_pack_starters_end_strong_intro() -> None:
     assert names("Jag heter Sara Lindqvist Idag behöver jag hjälp") == ["Sara Lindqvist"]
     assert names("Nazywam się Anna Kowalska Dzisiaj mam pytanie") == ["Anna Kowalska"]

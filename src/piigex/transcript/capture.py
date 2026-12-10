@@ -1264,19 +1264,18 @@ def _pack_cue_names(seg: Segment, out: list[NameCandidate]) -> None:
             hard_middle=True,
             scope=scope,
         )
-    # An honorific inside the words read after the previous one was already read as a name
-    # word there, so it is skipped; "Pan Pan Pan ..." then costs one read per run, not one
-    # per word.
-    read_to = -1
+    # An honorific that sits inside the name parsed after the previous one is a word of that
+    # name, so it is skipped; "Pan Pan Pan ..." then costs one parse per eight words.
+    name_end = -1
     for m in _bounded(PACK_HONORIFIC, text, text):
         cue = m.group("c")
         scope = _scope("honorifics", cue)
-        if scope is None or m.start() < read_to:
+        if scope is None or m.start() < name_end:
             continue
-        toks = read_tokens(text, m.end())
-        if toks:
-            read_to = toks[-1][2]
-        parsed = _pack_parsed(parse_name(toks, strict=True), scope)
+        raw = parse_name(read_tokens(text, m.end()), strict=True)
+        if raw is not None:
+            name_end = raw.end
+        parsed = _pack_parsed(raw, scope)
         # "Pan" and "Pani" are also English words ("the Pan Pacific", "Pan Macmillan").
         if parsed is None or (_cue_key(cue) in _MULTI and len(parsed.words) < 2):
             continue
