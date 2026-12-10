@@ -42,6 +42,9 @@ class NameCandidate:
     rule: str
     cap_common: bool = False
     packs: frozenset[str] = frozenset()
+    # Words as written before a TR case suffix was cut ("Yılmaz'dır"); each one is also
+    # registered as a variant of the person.
+    uncut: tuple[str, ...] = ()
 
     @property
     def name(self) -> str:
@@ -313,6 +316,7 @@ class ParsedName:
     end: int
     cuts: tuple[int, ...] = ()
     ends: tuple[int, ...] = ()
+    uncut: tuple[str, ...] = ()
 
     def prefixes(self) -> Iterator[ParsedName]:
         for k in range(len(self.words), 0, -1):
@@ -325,6 +329,7 @@ class ParsedName:
                 self.ends[k - 1],
                 self.cuts[:k],
                 self.ends[:k],
+                tuple(u for u in self.uncut if _cut_suffix(u) in self.words[:k]),
             )
 
 
@@ -721,7 +726,7 @@ PACK_SALUTATION = re.compile(
     + r"))(?:[ \t]{0,3},)?[ \t]{1,3}",
     re.MULTILINE,
 )
-_TR_SUFFIX = re.compile(r"(?<=[^\W\d_])['’][^\W\d_]{1,9}\Z")
+_TR_SUFFIX = re.compile(r"(?<=[^\W\d_]{2})['’][^\W\d_]{1,9}\Z")
 
 
 LABEL_TIMESTAMP = re.compile(r"\[[0-9][0-9:.APMapm ]{0,20}\][ \t]{0,3}")
@@ -1075,7 +1080,11 @@ def _add_name(
     ):
         return False
     packs = frozenset() if scope is None else scope.codes
-    out.append(NameCandidate(parsed.tokens, parsed.words, strength, order, rule, packs=packs))
+    out.append(
+        NameCandidate(
+            parsed.tokens, parsed.words, strength, order, rule, packs=packs, uncut=parsed.uncut
+        )
+    )
     return True
 
 
@@ -1112,7 +1121,14 @@ def _add_weak(
         packs = frozenset() if scope is None else scope.codes
         out.append(
             NameCandidate(
-                parsed.tokens, parsed.words, "weak", order, rule, cap_common=True, packs=packs
+                parsed.tokens,
+                parsed.words,
+                "weak",
+                order,
+                rule,
+                cap_common=True,
+                packs=packs,
+                uncut=parsed.uncut,
             )
         )
 
@@ -1176,13 +1192,15 @@ def _cut_suffix(word: str) -> str:
 
 
 # TR names take case suffixes after an apostrophe (Yılmaz'dır, Ayşe'nin); the suffix is cut
-# from each word before the checks and before registration.
+# from each word before the checks and before registration. A one-letter stem is not cut, so
+# "D'arvenne" stays whole, and each cut word is kept in uncut.
 def _pack_parsed(parsed: ParsedName | None, scope: _Scope) -> ParsedName | None:
     if parsed is None or not scope.suffixes:
         return parsed
     tokens = tuple(_cut_suffix(t) for t in parsed.tokens)
     words = tuple(_cut_suffix(w) for w in parsed.words)
-    return ParsedName(tokens, words, parsed.end, parsed.cuts, parsed.ends)
+    uncut = tuple(w for w, c in zip(parsed.words, words, strict=True) if w != c)
+    return ParsedName(tokens, words, parsed.end, parsed.cuts, parsed.ends, uncut)
 
 
 def _after_break(text: str, start: int) -> bool:

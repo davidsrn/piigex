@@ -103,6 +103,8 @@ class Person:
     # existing cue).
     packs: frozenset[str] = frozenset()
     merged: tuple[tuple[str, bool, bool], ...] = ()
+    # Words a TR pack cue saw with a case suffix that was cut ("Yılmaz'dır").
+    uncut: tuple[str, ...] = ()
 
     @property
     def key(self) -> str:
@@ -351,6 +353,7 @@ class Registry:
                     seed,
                     cap_common=cap_common,
                     packs=_group_packs(group),
+                    uncut=_group_uncut(group),
                 )
             )
         for group in single:
@@ -365,6 +368,7 @@ class Registry:
             ]
             if len(matches) == 1:
                 matches[0].seed = matches[0].seed or seed
+                matches[0].uncut += _group_uncut(group)
                 continue
             if len(matches) > 1:
                 continue
@@ -380,6 +384,7 @@ class Registry:
                 target.seed = target.seed or seed
                 existing = any(not c.packs for c in group)
                 target.merged += ((group[0].words[0], seed, existing),)
+                target.uncut += _group_uncut(group)
                 continue
             basis = [c for c in group if not c.packs] or group
             best = min(basis, key=lambda c: (_STRENGTH_RANK[c.strength], c.order))
@@ -391,6 +396,7 @@ class Registry:
                     best.words,
                     seed,
                     packs=_group_packs(group),
+                    uncut=_group_uncut(group),
                 )
             )
 
@@ -542,6 +548,10 @@ class Registry:
                 and word not in base
             ):
                 base.append(word)
+        # A word seen with a cut case suffix is redacted whole too, so a wrong cut never leaves
+        # the rest of the name in clear.
+        for word in dict.fromkeys(p.uncut):
+            self._word_variants(word, p.seed, variants, weak)
         return variants, base
 
     def _compile(self) -> None:
@@ -856,6 +866,10 @@ def _gaps(spans: Sequence[tuple[int, int]], n: int) -> list[tuple[int, int]]:
 
 def _weak_core(word: str) -> bool:
     return lx.is_common_like(word) or lx.is_hard_stop(word)
+
+
+def _group_uncut(group: Sequence[NameCandidate]) -> tuple[str, ...]:
+    return tuple(dict.fromkeys(u for c in group for u in c.uncut))
 
 
 def _group_packs(group: Sequence[NameCandidate]) -> frozenset[str]:

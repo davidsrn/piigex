@@ -448,6 +448,17 @@ def test_tr_suffix_is_cut() -> None:
     assert out.startswith("Adım {{PERSON_1}}'dır.")
 
 
+def test_tr_suffix_word_is_also_redacted_whole() -> None:
+    out = red("Adım Ayşe Yılmaz'dır. Sonra Yılmaz'dır geldi.")
+    assert out == "Adım {{PERSON_1}}'dır. Sonra {{PERSON_1}} geldi."
+
+
+def test_tr_suffix_needs_a_two_letter_stem() -> None:
+    assert names("Benim adım Ayşe D'arvenne.") == ["Ayşe D'arvenne"]
+    out = red("Benim adım Ayşe D'arvenne. D'arvenne geldi.")
+    assert out == "Benim adım {{PERSON_1}}. {{PERSON_1}} geldi."
+
+
 def test_tr_suffix_only_for_tr_cues() -> None:
     assert names("my name is Ayşe Yılmaz'dır") == ["Ayşe Yılmaz'dır"]
 
