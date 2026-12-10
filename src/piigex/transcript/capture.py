@@ -1056,7 +1056,7 @@ def iter_contexts(text: str) -> Iterator[ContextHit]:
                 yield ContextHit("host", h, m.start("h"), m.end("h"))
     ssh = (
         SSH_TARGETS
-        if "@" in text and ("ssh" in low or "scp" in low or "sftp" in low or "rsync" in low)
+        if "@" in text and any(cmd in low for cmd in ("ssh", "mosh", "scp", "sftp", "rsync"))
         else ()
     )
     for pat in ssh:

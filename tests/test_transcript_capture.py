@@ -1370,6 +1370,8 @@ def test_common_later_words_mark_the_candidate() -> None:
         "scp mnunez@workbox:/var/log/x.log .",
         "sftp mnunez@workbox",
         "rsync -av src/ mnunez@workbox:/dst",
+        "mosh mnunez@workbox",
+        "$ mosh -p 60001 mnunez@workbox",
         "  mnunez@workbox:~$ ls",
         "\tmnunez@workbox:~/repo$ make",
         "\\033]0;mnunez@workbox: ~/repo\\007",

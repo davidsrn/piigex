@@ -23,6 +23,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `piigex --help` and the subcommand help describe `scan --json`, `scrub -o` and
   `restore` correctly, and `--regions`, `--detectors`, `--exclude`, `--no-secrets` and
   `restore --map` have help text.
+- `piigex transcript` missed a `mosh user@host` target unless the text also held
+  `ssh`, `scp`, `sftp` or `rsync`. It now gives `{{USER_n}}@{{HOST_n}}` like the
+  others.
 
 ## [0.3.0] - 2026-12-10
 
