@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 from urllib.parse import quote, quote_plus
 
+from piigex._valuemap import MAP_WARNING, TOKEN_RE
 from piigex.core import Scrubber
 from piigex.detectors import get_registry
 from piigex.detectors.base import Detector
@@ -26,8 +27,6 @@ from piigex.transcript.capture import (
 from piigex.transcript.segments import Segment
 
 ENCODED_ONLY_NOTE = "encoded-only account, not registered"
-MAP_WARNING = "Contains the original values. Keep it local."
-TOKEN_RE = re.compile(r"\{\{[A-Z][A-Z0-9_]*_\d+\}\}")
 REGISTRY_KINDS = {"person": "PERSON", "user": "USER", "host": "HOST"}
 
 _WS = re.compile(r"[ \t ]+")

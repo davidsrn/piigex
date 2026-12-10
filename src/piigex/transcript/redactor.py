@@ -10,6 +10,7 @@ from os import PathLike
 from pathlib import Path
 from typing import Any, Literal, cast
 
+from piigex._valuemap import RestoredText, restore
 from piigex.core import Scrubber
 from piigex.detectors import get_detectors
 from piigex.detectors.base import Detector
@@ -185,49 +186,6 @@ class TranscriptResult:
 
     def to_bytes(self) -> bytes:
         return encode_output(self.text, self.encoding)[0]
-
-
-class RestoredText(str):
-    restored: int
-    unknown: int
-
-    def __new__(cls, text: str, restored: int = 0, unknown: int = 0) -> RestoredText:
-        obj = super().__new__(cls, text)
-        obj.restored = restored
-        obj.unknown = unknown
-        return obj
-
-
-def _map_values(token_map: dict[str, Any]) -> dict[str, str]:
-    if not isinstance(token_map, dict) or token_map.get("piigex_map") != 1:
-        raise ValueError('not a piigex map: expected an object with "piigex_map": 1')
-    tokens = token_map.get("tokens")
-    if not isinstance(tokens, dict):
-        raise ValueError('not a piigex map: "tokens" must be an object')
-    out: dict[str, str] = {}
-    for tok, entry in tokens.items():
-        value = entry.get("value") if isinstance(entry, dict) else None
-        if not isinstance(tok, str) or not isinstance(value, str):
-            raise ValueError('not a piigex map: every token needs a string "value"')
-        out[tok] = value
-    return out
-
-
-def restore(text: str, token_map: dict[str, Any]) -> RestoredText:
-    values = _map_values(token_map)
-    restored = 0
-    unknown = 0
-
-    def put_back(m: re.Match[str]) -> str:
-        nonlocal restored, unknown
-        value = values.get(m.group())
-        if value is None:
-            unknown += 1
-            return m.group()
-        restored += 1
-        return value
-
-    return RestoredText(TOKEN_RE.sub(put_back, text), restored, unknown)
 
 
 class _ReservingTokenMap(TokenMap):
