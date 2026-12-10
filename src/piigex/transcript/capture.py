@@ -942,6 +942,7 @@ MAIL_HEADER = re.compile(
 _MAIL_SPLIT = re.compile(r";|(?<=>)[ \t]{0,8},")
 SHORTLOG_LINE = re.compile(r"^[ \t]{0,12}(?P<n>\d{1,9})\t(?P<v>[^\t\r\n]{1,120})\r?$", re.MULTILINE)
 SHORTLOG_DEFAULT = re.compile(r"^(?P<v>[^\s(][^\n(]{0,119}?) \(\d{1,9}\):\r?\n {2}", re.MULTILINE)
+_SHORTLOG_END = re.compile(r"\(\d{1,9}\):\r?\n {2}")
 BLAME = re.compile(
     r"^\^?[0-9a-f]{7,40}[ \t]{1,4}(?:[^\s(][^\s(]{0,200}[ \t]{1,4})?"
     r"\((?P<v>[^\n()\d][^\n()]{0,119}?)[ \t]{1,40}\d{4}-\d\d-\d\d[ \t]\d\d:\d\d:\d\d"
@@ -2079,10 +2080,18 @@ def _shortlog_names(seg: Segment, out: list[NameCandidate]) -> None:
                     m.group("v"), strict=False, order=_order(seg, m.start("v")), rule="shortlog"
                 )
                 _add_identity(out, c)
-    if "):" in text:
-        for m in SHORTLOG_DEFAULT.finditer(text):
+    # The name holds no "(", so a line matches only through its first "(" and the
+    # "(N):" line end that follows it. Lines are read from those ends alone.
+    last = -1
+    for end in _SHORTLOG_END.finditer(text):
+        start = text.rfind("\n", 0, end.start()) + 1
+        if start == last:
+            continue
+        last = start
+        hit = SHORTLOG_DEFAULT.match(text, start)
+        if hit is not None:
             c = identity_name(
-                m.group("v"), strict=False, order=_order(seg, m.start("v")), rule="shortlog"
+                hit.group("v"), strict=False, order=_order(seg, hit.start("v")), rule="shortlog"
             )
             _add_identity(out, c)
 
@@ -2257,13 +2266,15 @@ def _csv_names(seg: Segment, out: list[NameCandidate]) -> None:
         if at < done:
             continue
         start = text.rfind("\n", 0, at + 1) + 1
+        end = text.find("\n", at + 1)
+        end = len(text) if end < 0 else end
+        if not _has_delimiter(text, start, end):
+            continue
         while start > 0:
             prev = text.rfind("\n", 0, start - 1) + 1
             if not _has_delimiter(text, prev, start - 1):
                 break
             start = prev
-        end = text.find("\n", at + 1)
-        end = len(text) if end < 0 else end
         while end < len(text):
             nxt = text.find("\n", end + 1)
             nxt = len(text) if nxt < 0 else nxt
@@ -2275,8 +2286,11 @@ def _csv_names(seg: Segment, out: list[NameCandidate]) -> None:
 
 
 # Start offsets of emails that may be a whole CSV field: only blanks stand between the email
-# and a delimiter, a quote or the line end on each side. Every email that is a field after
-# csv.reader and strip() passes; some that are not pass too, which only costs a read.
+# and a delimiter, a quote or the line end on each side. A quote right next to the email must
+# itself sit next to blanks and a delimiter, the line end or another quote, or be a closing
+# quote that csv.reader joins to email characters. So a JSON value such as "email": "a@b.c"
+# fails, as its quote follows a colon. Every email that is a field after csv.reader and
+# strip() passes; some that are not pass too, which only costs a read.
 def _field_emails(text: str) -> Iterator[int]:
     at = text.find("@")
     while at >= 0:
@@ -2296,6 +2310,10 @@ def _field_emails(text: str) -> Iterator[int]:
 
 def _field_edge(text: str, pos: int, step: int) -> bool:
     i = pos - 1 if step < 0 else pos
+    if 0 <= i < len(text) and text[i] == '"':
+        i += step
+        if 0 <= i < len(text) and (text[i] == '"' or _LOCAL_CHAR.match(text, i)):
+            return True
     while 0 <= i < len(text):
         ch = text[i]
         if ch in ',;\t"\n':

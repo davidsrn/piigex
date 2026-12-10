@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import random
 import re
 import sys
 from pathlib import Path
@@ -16,7 +17,7 @@ from piigex.transcript import capture, formats
 from piigex.transcript.capture import SelfIdentity
 from piigex.transcript.redactor import TranscriptRedactor, TranscriptResult
 from piigex.transcript.registry import Registry
-from piigex.transcript.segments import Format
+from piigex.transcript.segments import Format, Segment
 
 # Identity anchors (docs/specs/identity-anchors.md). All names below are fictional and the
 # addresses use the example domains.
@@ -108,6 +109,28 @@ def test_shortlog_needs_a_non_increasing_block() -> None:
     assert registered("42\tJo Park") == []
     assert registered("     1\timport os\n     2\tAna Ruiz\n     3\tIon Popescu") == []
     assert registered("Ana Ruiz (3):\nFix rounding") == []
+
+
+def test_shortlog_scan_matches_a_scan_of_every_line() -> None:
+    rnd = random.Random(11)
+    parts = ["Ana Ruiz", "Jo Park", " (3):", "(12):", "(", ")", "\n", "\n  ", "  ", "x", ":"]
+    for _ in range(3000):
+        text = "".join(rnd.choice(parts) for _ in range(rnd.randint(1, 14)))
+        seg = Segment(0, text, "conversation", (), False, False)
+        got: list[capture.NameCandidate] = []
+        capture._shortlog_names(seg, got)
+        want = [m.start("v") for m in capture.SHORTLOG_DEFAULT.finditer(text)]
+        expected: list[capture.NameCandidate] = []
+        for at in want:
+            m = capture.SHORTLOG_DEFAULT.match(text, text.rfind("\n", 0, at) + 1)
+            assert m is not None
+            capture._add_identity(
+                expected,
+                capture.identity_name(
+                    m.group("v"), strict=False, order=capture._order(seg, at), rule="shortlog"
+                ),
+            )
+        assert got == expected, text
 
 
 @pytest.mark.parametrize(
@@ -228,6 +251,42 @@ def test_csv_registers_the_name_column_only(text: str) -> None:
 )
 def test_csv_without_header_reads_two_field_rows_only(text: str) -> None:
     assert registered(text) == []
+
+
+_CSV_PARTS = [
+    "Ana Ruiz",
+    "ana@example.com",
+    '"ana@example.com"',
+    '"x"ana@example.com',
+    '""ana@example.com',
+    '"  "ana@example.com',
+    'ana@example.com"x',
+    'ana@example.com""',
+    '"email": "ana@example.com"',
+    '"email":"ana@example.com"',
+    '["ana@example.com"]',
+    "name",
+    "email",
+    " ",
+    '"',
+    "{",
+    "}",
+    ":",
+    "Jo Park",
+]
+
+
+def test_csv_prefilter_matches_reading_every_line() -> None:
+    rnd = random.Random(7)
+    seps = [",", ";", "\t", " ", ", ", "\n", ": "]
+    for _ in range(3000):
+        text = "".join(rnd.choice(_CSV_PARTS) + rnd.choice(seps) for _ in range(rnd.randint(1, 8)))
+        seg = Segment(0, text, "conversation", (), False, False)
+        fast: list[capture.NameCandidate] = []
+        slow: list[capture.NameCandidate] = []
+        capture._csv_names(seg, fast)
+        capture._csv_run(seg, text, 0, len(text), slow)
+        assert fast == slow, text
 
 
 # --- titles and initials ---------------------------------------------------------------------
