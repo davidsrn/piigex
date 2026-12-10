@@ -393,7 +393,7 @@ only after the map.
   `bank` also appear in coding prose, so `Swift PACKAGES and SETTINGS` redacts both
   words. The gate reads each value on its own: in
   `{"bic": "DEUTDEFF", "note": "pay to DEUTDEFF"}` the value under `bic` is redacted
-  and the same code in `note` is not. Both follow the M6.6 design and will be
+  and the same code in `note` is not. Both limits hold for now and will be
   revisited with the transcript precision profile.
 - Names need an anchor (see above). Pass people who are only mentioned with `--name`
   or a names file.
