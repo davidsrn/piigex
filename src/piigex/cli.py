@@ -14,11 +14,15 @@ from pathlib import Path
 from typing import Any
 
 from piigex.core import Scrubber, map_format_error
+from piigex.detectors import SelectionError
 from piigex.tokens import TokenMap
 
 
 def _csv(value: str | None) -> list[str] | None:
-    return [v.strip() for v in value.split(",")] if value else None
+    # Empty entries are dropped: "es_dni," is es_dni. Nothing left means the option
+    # was not given, as for an empty string.
+    entries = [v.strip() for v in value.split(",")] if value else []
+    return [v for v in entries if v] or None
 
 
 def _build_scrubber(args: argparse.Namespace) -> Scrubber:
@@ -96,7 +100,13 @@ def _cmd_scrub(args: argparse.Namespace) -> int:
     if refusal:
         _err(f"{refusal}; nothing written")
         return 2
-    scrubber = _build_scrubber(args)
+    # Built before any read or write: a mistyped or opt-in-only selection must not
+    # silently redact less.
+    try:
+        scrubber = _build_scrubber(args)
+    except SelectionError as exc:
+        _err(exc.cli)
+        return 2
     try:
         text = _read_stdin_text(strict=args.json)
     except UnicodeDecodeError:
@@ -168,7 +178,11 @@ def _cmd_scrub(args: argparse.Namespace) -> int:
 
 
 def _cmd_scan(args: argparse.Namespace) -> int:
-    scrubber = _build_scrubber(args)
+    try:
+        scrubber = _build_scrubber(args)
+    except SelectionError as exc:
+        _err(exc.cli)
+        return 2
     try:
         text = _read_stdin_text(strict=args.json)
     except UnicodeDecodeError:
@@ -373,6 +387,19 @@ def _cmd_transcript(args: argparse.Namespace) -> int:
     )
     from piigex.transcript.segments import TranscriptFormatError
 
+    selection: dict[str, Any] = {
+        "detectors": _csv(args.detectors),
+        "exclude": _csv(args.exclude),
+        "regions": _csv(args.regions),
+        "prefer": _csv(args.prefer),
+        "secrets": not args.no_secrets,
+    }
+    try:
+        # The selection is checked before any file is read, the name lists included.
+        TranscriptRedactor(**selection)
+    except SelectionError as exc:
+        _err(exc.cli)
+        return 2
     if args.map_path == "-":
         _err("--map needs a file path, not '-'")
         return 2
@@ -407,11 +434,7 @@ def _cmd_transcript(args: argparse.Namespace) -> int:
         keep=keep,
         self_identity=args.self_identity,
         redact_remotes=args.redact_remotes,
-        detectors=_csv(args.detectors),
-        exclude=_csv(args.exclude),
-        regions=_csv(args.regions),
-        prefer=_csv(args.prefer),
-        secrets=not args.no_secrets,
+        **selection,
     )
     try:
         data = _read_input(args.input)

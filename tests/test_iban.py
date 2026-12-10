@@ -281,9 +281,9 @@ def test_get_detectors_region_filter() -> None:
     # Only intl region: IBAN should appear
     result = get_detectors(regions=["intl"])
     assert any(d.name == "intl_iban" for d in result)
-    # Non-existent region: nothing matches
-    result2 = get_detectors(regions=["xx"])
-    assert result2 == []
+    # Non-existent region: fails closed
+    with pytest.raises(ValueError, match="unknown region code"):
+        get_detectors(regions=["xx"])
 
 
 def test_get_detectors_feasibility_high_only() -> None:
@@ -306,8 +306,8 @@ def test_get_detectors_explicit_names_bypasses_enabled() -> None:
 def test_get_detectors_explicit_name_not_in_registry() -> None:
     from piigex.detectors import get_detectors
 
-    result = get_detectors(names=["nonexistent_detector"])
-    assert result == []
+    with pytest.raises(ValueError, match="unknown detector name"):
+        get_detectors(names=["nonexistent_detector"])
 
 
 # ---------------------------------------------------------------------------

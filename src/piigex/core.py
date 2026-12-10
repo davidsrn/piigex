@@ -10,7 +10,7 @@ from typing import Any, NamedTuple
 
 from piigex._fold import FOLDABLE, View, fold_text
 from piigex._prefilter import CATEGORIES, plan_lanes, searchable, shape, stands_alone
-from piigex.detectors import get_detectors
+from piigex.detectors import as_list, check_active, check_selection, get_detectors
 from piigex.detectors.base import Detector
 from piigex.strategies import _EXACT, Hash, Mask, _canonical, _digest_form
 from piigex.tokens import TokenMap
@@ -180,6 +180,12 @@ class Scrubber:
         prefer: list[str] | None = None,
         strategy: Strategy = "token",
     ) -> None:
+        # Each option is read once (it may be a generator) and checked before use.
+        detectors = as_list(detectors, "detectors")
+        exclude = as_list(exclude, "exclude")
+        regions = as_list(regions, "regions")
+        prefer = as_list(prefer, "prefer")
+        check_selection(detectors=detectors, regions=regions, exclude=exclude, prefer=prefer)
         kind, impl = _strategy(strategy)
         self._kind = kind
         self._mask: Mask | None = impl if isinstance(impl, Mask) else None
@@ -198,6 +204,7 @@ class Scrubber:
             min_feasibility=min_feasibility,
             exclude=exclude,
         )
+        check_active(self._detectors, detectors=detectors, regions=regions)
         self._det_by_name: dict[str, Detector] = {d.name: d for d in self._detectors}
         # A mask hides these as a fixed run: a secret's tail or length, or a
         # fragment of a longer value, must not show.
@@ -208,8 +215,6 @@ class Scrubber:
             if d.region == "secrets" or d.value_group is not None or d.key_aware
         )
         self._prefer_rank: dict[str, int] = {}
-        if isinstance(prefer, str):
-            prefer = [prefer]
         if prefer:
             prefer = [entry.lower() for entry in prefer]
             for d in self._detectors:

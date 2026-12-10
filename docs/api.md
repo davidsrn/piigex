@@ -55,6 +55,33 @@ Scrubber(
 | `regions=["es", "intl"]` | restrict the default set to these ISO-2 region codes (no effect when `detectors=` is explicit) |
 | `min_feasibility="high"` | drop any default detector with feasibility weaker than `high` (no effect when `detectors=` is explicit) |
 
+`detectors` and `exclude` take detector names, `regions` takes region codes, and
+`prefer` takes either. Opt-in detectors count as known names, and their regions
+(such as `il` and `secrets`) as known codes. Any other entry makes the
+constructor raise `ValueError` naming each unknown entry, quoted, so a typo such
+as `detectors=["es_dnii"]` cannot leave text in clear. Entries are
+case-insensitive. `exclude` may name a detector that is not active. A single
+string counts as one entry: `regions="es,intl"` is the unknown code `'es,intl'`,
+so pass a list. An entry that is not a string raises `TypeError`, and an unknown
+`min_feasibility` raises `ValueError`. Each option is read once, so a generator
+works.
+
+A region whose detectors are all opt-in adds nothing to the default set. Naming
+one in `regions` therefore raises `ValueError`, and the message lists its
+detectors so you can name them in `detectors=[...]`:
+
+```python
+Scrubber(regions=["es", "il"])
+# ValueError: region(s) with only opt-in detectors: 'il' (il_idnr); name them with detectors=[...]
+Scrubber(detectors=["il_idnr"])  # fine
+```
+
+When `regions` or a non-empty `detectors` is given and nothing is left to run,
+the constructor raises `ValueError("no detectors selected")`, for example with
+`regions=[]` or with `detectors=["es_dni"], exclude=["es_dni"]`. An explicit
+`detectors=[]` stays valid and finds nothing. With neither option given, an
+empty set is allowed.
+
 ### Label collisions
 
 Some identifiers share a shape and a checksum. A 10-digit US NPI such as
@@ -96,8 +123,8 @@ first. That is why a default `Scrubber()` labels a bare `1234567893` as
 
 `prefer` takes region codes and detector names, in priority order. A detector
 ranks at the first entry that equals its name or its region. Lower ranks win,
-and equal ranks fall back to alphabetical order. Entries are case-insensitive,
-and unknown entries are ignored.
+and equal ranks fall back to alphabetical order. Entries are case-insensitive.
+An entry that is neither a region code nor a detector name raises `ValueError`.
 
 ```python
 Scrubber(prefer=["us"]).scan("1234567893")[0].name            # "us_npi"
@@ -477,6 +504,11 @@ text = restore("Thanks {{PERSON_1}}", result.token_map)
 text.restored, text.unknown  # how many tokens were replaced and left alone
 ```
 
+`detectors`, `exclude`, `regions` and `prefer` are checked as for `Scrubber` when
+the redactor is created. The `secrets` detectors join every selection unless
+`secrets=False`, so `regions=["secrets"]` is fine here. With `secrets=False` it
+raises `ValueError` saying that the two options conflict.
+
 `restore` returns a `str` subclass with two counters. The API never raises on audit
 failures; check `result.report["audit"]["failures"]`. See [transcript.md](transcript.md)
 for what is redacted, the map format and the audit.
@@ -509,7 +541,8 @@ es_only = get_detectors(regions=["es"])
 ```
 
 `get_detectors` accepts the same `names`, `regions`, `min_feasibility`, and
-`exclude` arguments as `Scrubber.__init__`.
+`exclude` arguments as `Scrubber.__init__`, and raises the same `ValueError` for
+unknown entries.
 
 ## Conflict resolution
 
