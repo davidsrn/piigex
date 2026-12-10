@@ -726,7 +726,7 @@ def test_failed_rollback_names_the_stale_file(
             raise OSError(13, "Access is denied")
         if Path(target) == mp:
             seen["map"] += 1
-            if seen["map"] == 2:
+            if seen["map"] >= 2:
                 raise OSError(13, "Access is denied")
         real(src, target)
 
@@ -773,3 +773,46 @@ def test_staging_failure_removes_temp_files(
     )
     assert r.code == 2 and "No space left" in r.err
     assert sorted(p.name for p in tmp_path.iterdir()) == ["in.txt"]
+
+
+def test_brief_windows_rename_lock_is_retried(
+    cli: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A scanner holding the new map for a moment must not fail the run.
+    real = os.replace
+    fails = {"n": 2}
+
+    def replace(src: str, target: str) -> None:
+        if Path(target).name == "m.json" and fails["n"]:
+            fails["n"] -= 1
+            raise PermissionError(13, "Access is denied")
+        real(src, target)
+
+    monkeypatch.setattr("piigex.cli.os.replace", replace)
+    monkeypatch.setattr("piigex.cli._WINDOWS", True)
+    monkeypatch.setattr("piigex.cli._REPLACE_DELAYS", (0.0,) * 5)
+    src = write(tmp_path / "in.txt", "my name is Jo Park")
+    out, mp = tmp_path / "o.txt", tmp_path / "m.json"
+    assert cli(["transcript", str(src), "-o", str(out), "--map", str(mp)]).code == 0
+    assert fails["n"] == 0 and "Jo Park" not in out.read_text(encoding="utf-8")
+    assert "Jo Park" in mp.read_text(encoding="utf-8")
+
+
+def test_lasting_rename_lock_still_fails(
+    cli: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = {"n": 0}
+
+    def replace(src: str, target: str) -> None:
+        calls["n"] += 1
+        raise PermissionError(13, "Access is denied")
+
+    monkeypatch.setattr("piigex.cli.os.replace", replace)
+    monkeypatch.setattr("piigex.cli._WINDOWS", True)
+    monkeypatch.setattr("piigex.cli._REPLACE_DELAYS", (0.0,) * 5)
+    src = write(tmp_path / "in.txt", "my name is Jo Park")
+    out = tmp_path / "o.txt"
+    r = cli(["transcript", str(src), "-o", str(out), "--map", str(tmp_path / "m.json")])
+    assert r.code == 2 and "nothing written" in r.err
+    assert calls["n"] == 6
+    assert sorted(x.name for x in tmp_path.iterdir()) == ["in.txt"]
