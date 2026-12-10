@@ -104,13 +104,13 @@ def _strip_bom(text: str) -> tuple[str, str]:
     return "", text
 
 
-def _loads(text: str) -> Any:
+def loads(text: str) -> Any:
     return json.loads(text, object_pairs_hook=_Obj, parse_int=_Num)
 
 
 def _parse(text: str) -> Any:
     try:
-        return _loads(text)
+        return loads(text)
     except json.JSONDecodeError as exc:
         raise TranscriptFormatError(
             f"invalid JSON at line {exc.lineno}, column {exc.colno}: {exc.msg}"
@@ -121,7 +121,7 @@ def _parse(text: str) -> Any:
 
 def _try_parse(text: str) -> tuple[bool, Any]:
     try:
-        return True, _loads(text)
+        return True, loads(text)
     except (json.JSONDecodeError, RecursionError):
         return False, None
 
@@ -513,7 +513,7 @@ def _same_shape(a: Any, b: Any, retyped: frozenset[int] = frozenset()) -> bool:
 
 def _check_shape(before: str, after: str, where: str, retyped: frozenset[int]) -> None:
     ok, new = _try_parse(after)
-    if not ok or not _same_shape(_loads(before), new, retyped):
+    if not ok or not _same_shape(loads(before), new, retyped):
         raise TranscriptFormatError(f"splice changed the JSON structure{where}")
 
 

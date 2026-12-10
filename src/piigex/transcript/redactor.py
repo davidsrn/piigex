@@ -727,7 +727,7 @@ def _unparsed_lines(text: str) -> int:
         if not line.strip():
             continue
         try:
-            formats._loads(line)
+            formats.loads(line)
         except (ValueError, RecursionError):
             n += 1
     return n

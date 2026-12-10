@@ -646,11 +646,11 @@ def test_jsonl_blank_lines_are_kept() -> None:
 
 
 def test_same_shape_compares_keys_in_order() -> None:
-    assert not formats._same_shape(formats._loads('{"a": 1}'), formats._loads('{"b": 1}'))
+    assert not formats._same_shape(formats.loads('{"a": 1}'), formats.loads('{"b": 1}'))
     assert not formats._same_shape(
-        formats._loads('{"a": 1, "b": 2}'), formats._loads('{"b": 2, "a": 1}')
+        formats.loads('{"a": 1, "b": 2}'), formats.loads('{"b": 2, "a": 1}')
     )
-    assert formats._same_shape(formats._loads('{"a": ["x"]}'), formats._loads('{"a": ["y"]}'))
+    assert formats._same_shape(formats.loads('{"a": ["x"]}'), formats.loads('{"a": ["y"]}'))
     assert list(formats._tokenize(", 1")) == []
 
 
@@ -720,8 +720,8 @@ def test_huge_integer_does_not_hit_conversion_limit() -> None:
 
 
 def test_shape_check_allows_only_replaced_number_to_string() -> None:
-    before = formats._loads('[1234567, {"a": 7654321}, 5, "s"]')
-    loads = formats._loads
+    before = formats.loads('[1234567, {"a": 7654321}, 5, "s"]')
+    loads = formats.loads
     assert formats._same_shape(before, loads('["a", {"a": 7654321}, 5, "s"]'), frozenset({0}))
     assert formats._same_shape(before, loads('[1234567, {"a": "b"}, 5, "s"]'), frozenset({1}))
     assert not formats._same_shape(before, loads('["a", {"a": 7654321}, 5, "s"]'), frozenset())
