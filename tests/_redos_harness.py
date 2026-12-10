@@ -264,11 +264,15 @@ def _check_growth(
         # A passing confirmation still goes on to the escalation below: load can
         # inflate t(2n) of a sparse quadratic that only 4n vs 16n would show.
     # A ratio that looks superlinear passed, usually because the slack absorbed
-    # it: confirm at 4n vs 16n. This does not also require t(n) < slack: for a
-    # quadratic near t(n) = slack, 4 t(n) and 3 t(n) + slack are about equal, so
-    # noise could pass it at n vs 2n while the slack check skipped escalation.
-    # Escalating only on a suspect ratio keeps the extra cost and the extra
-    # chances of a noisy false flag low.
+    # it. Once t(n) reaches the slack, 4 t(n) and 3 t(n) + slack can be about
+    # equal, so noise can pass a quadratic; but 4n vs 16n would then cost about
+    # 256 t(n) and overrun the probe timeout. Re-check n vs 2n on CPU time with
+    # no slack instead: a quadratic shows 4x against a limit of 3x.
+    if t2n >= cfg.suspect * tn and tn >= slack:
+        tight = _Rule(2, cfg.factor, cfg.suspect, cfg.retries, 0.0, time.thread_time, min_span=0.1)
+        ok, tn, t2n = _ratio_check(fn, make, n, tight, tick)
+        return ok, n, 2 * n, tn, t2n
+    # Below the slack, confirm at 4n vs 16n, which stays cheap there.
     if t2n >= cfg.suspect * tn:
         small = cfg.escalate * n
         second = _Rule(
