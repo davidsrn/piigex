@@ -80,17 +80,106 @@ def test_context_defaults_to_empty() -> None:
     assert get_registry()["intl_email"].context == ()
 
 
-@pytest.mark.parametrize("bad", ["", " npi", "npi ", "NPI", "Npi", "x" * 41])
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "",
+        " ",
+        " npi",
+        "npi ",
+        "NPI",
+        "Npi",
+        "x" * 41,
+        "nhs  number",
+        "nhs\tnumber",
+        "nhs\nnumber",
+        "nhs\u00a0number",
+        "npi\t",
+    ],
+)
 def test_invalid_keyword_raises(monkeypatch: pytest.MonkeyPatch, bad: str) -> None:
     monkeypatch.setattr(type(get_registry()["us_npi"]), "context", ("npi", bad))
     with pytest.raises(ValueError, match="us_npi"):
         Scrubber()
 
 
-def test_context_must_be_a_tuple(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(type(get_registry()["us_npi"]), "context", "npi")
+@pytest.mark.parametrize("bad", ["npi", ["npi"], {"npi"}])
+def test_context_must_be_a_tuple(monkeypatch: pytest.MonkeyPatch, bad: object) -> None:
+    monkeypatch.setattr(type(get_registry()["us_npi"]), "context", bad)
     with pytest.raises(ValueError, match="us_npi"):
         Scrubber()
+
+
+# Abbreviations that are everyday words in English chat or in another covered
+# language. They may appear inside a phrase ("btw nummer", "numer nip") but
+# never as a keyword on their own.
+CHAT_WORDS = {
+    "btw",
+    "nip",
+    "cpr",
+    "aba",
+    "pnr",
+    "eid",
+    "cui",
+    "dic",
+    "naf",
+    "kimlik",
+    "matična",
+    "maticna",
+    "contribuinte",
+    "kaartnummer",
+    "identifikationsnummer",
+}
+# Single words kept although they are ordinary English words. "vat" is the
+# standard English name of the tax and only ties inside the VAT family.
+# "siren" and "routing" are how the French company number and the US routing
+# number are written in practice; both only tie on 9-digit values.
+ALLOWED_SINGLE_WORDS = {"vat", "siren", "routing"}
+
+
+def test_single_word_keywords_are_not_common_words() -> None:
+    from piigex.transcript import lexicon
+
+    singles = {kw for d in get_registry().values() for kw in d.context if " " not in kw}
+    assert "npi" in singles
+    flagged = sorted(
+        kw
+        for kw in singles - ALLOWED_SINGLE_WORDS
+        if kw in CHAT_WORDS or lexicon.is_common_like(kw)
+    )
+    assert flagged == []
+    assert lexicon.is_common_like("the") and lexicon.is_common_like("numero")
+
+
+@pytest.mark.parametrize(
+    ("prefer", "text", "label"),
+    [
+        (["us"], "Patient got CPR in the ambulance, ref 1003000126", "us_npi"),
+        (["us"], "btw, here is the provider number 0100000070", "us_npi"),
+        (None, "Can you nip over and check 8032056031", "bg_egn"),
+        (["us"], "Use the ABA guidelines for 011000015", "us_rtn"),
+        (None, "Kimlik bilgisi 57490335624", "pt_niss"),
+    ],
+)
+def test_everyday_words_do_not_relabel(prefer: list[str] | None, text: str, label: str) -> None:
+    assert _labels(Scrubber(prefer=prefer), text) == [label]
+
+
+@pytest.mark.parametrize(
+    ("text", "label"),
+    [
+        ("BTW-nummer 0100000070", "be_vat"),
+        ("numer NIP 8032056031", "pl_nip"),
+        ("NIP nr. 8032056031", "pl_nip"),
+        ("CPR-nr. 1003000126", "dk_cpr"),
+        ("ABA routing 011000015", "us_rtn"),
+        ("Kimlik No: 57490335624", "tr_tckimlik"),
+        ("r.č. 1212121218", "cz_rc"),
+        ("RČ 1212121218", "cz_rc"),
+    ],
+)
+def test_phrase_keywords_still_label(text: str, label: str) -> None:
+    assert _labels(Scrubber(prefer=["us"]), text) == [label]
 
 
 def test_forty_character_keyword_is_accepted(monkeypatch: pytest.MonkeyPatch) -> None:
