@@ -682,6 +682,15 @@ _ADVERSARIAL = [
     "scp " + "~" * 50_000 + " a@b:",
     "C:\\Users\\Bob" + " Then" * 12_500,
     "C:\\Users\\Ana" + " Links" * 12_500,
+    "`scp " * 10_000,
+    "&& scp " * 7_142,
+    "1. scp " * 7_142 + "a@b:",
+    "sudo " * 10_000 + "scp a@b:",
+    "scp" + " a.b" * 12_500 + " c@d:",
+    "scp" + " e.g." * 10_000 + " c@d:",
+    "scp " + "a." * 25_000 + " c@d:",
+    "$" * 50_000 + " scp a@b:",
+    "(" * 50_000 + "scp",
 ]
 
 
@@ -910,6 +919,10 @@ def _capture_time(text: str) -> float:
         "rsync is slow, ask jo@box later\n",
         "C:\\Users\\Bob Then Alice ran it\n",
         "Thanks Bob Great!\n",
+        "cd /tmp && scp f.txt jo@box:/tmp\n",
+        "`rsync -av src/ jo@box:/dst` ok\n",
+        "scp e.g. jo@box now\n",
+        "Regards,\nJo Read\n",
     ],
 )
 def test_particle_and_profile_capture_scales_linearly(unit: str) -> None:
@@ -1340,4 +1353,72 @@ def test_profile_extra_words_must_be_uncommon_or_surnames(line: str, account: st
     ],
 )
 def test_weak_middle_exception_is_weekdays_and_months_only(text: str, expected: list[str]) -> None:
+    assert names(text) == expected
+
+
+# --- M3.9 review round 2 -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "run `scp f.txt mnunez@workbox:/tmp` first",
+        "`rsync -av src/ mnunez@workbox:/dst`",
+        "cd /tmp && scp f.txt mnunez@workbox:/tmp",
+        "sudo rsync -av src/ mnunez@workbox:/dst",
+        "1. scp f.txt mnunez@workbox:/tmp",
+        "- rsync -av src/ mnunez@workbox:/dst",
+        "(venv) $ scp f.txt mnunez@workbox:/tmp",
+        "ana@Anas-MacBook-Pro ~ % scp f.txt mnunez@workbox:/tmp",
+        "C:\\repo>scp f.txt mnunez@workbox:/tmp",
+        "x || scp f.txt mnunez@workbox:/tmp",
+        "make; scp f.txt mnunez@workbox:/tmp",
+        "cat x | rsync -av src/ mnunez@workbox:/dst",
+        "(scp f.txt mnunez@workbox:/tmp)",
+        "* scp f.txt mnunez@workbox:/tmp",
+        "+ scp f.txt mnunez@workbox:/tmp",
+        "2) scp f.txt mnunez@workbox:/tmp",
+        "> scp f.txt mnunez@workbox:/tmp",
+        "# scp a.b mnunez@workbox now",
+    ],
+)
+def test_copy_command_after_shell_separators_and_prompts(line: str) -> None:
+    assert "mnunez" in accounts(line)
+    assert "workbox" in hosts(line)
+
+
+def test_copy_command_after_zsh_prompt_keeps_prompt_too() -> None:
+    line = "ana@Anas-MacBook-Pro ~ % scp f.txt mnunez@workbox:/tmp"
+    assert accounts(line) == ["ana", "mnunez"]
+    assert hosts(line) == ["Anas-MacBook-Pro", "workbox"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "scp e.g. bob@workbox now",
+        "# scp vs. bob@workbox later",
+        "scp etc. bob@workbox:/x",
+        "scp is ok but bob@workbox: hi",
+        "If scp fails, email jdoe@example.com\nThen jdoe can help.",
+        "rsync is slow, ask bob@workbox later",
+        "sftp access: mail jo@box now",
+        "costs 5% scp is ok but bob@workbox: hi",
+    ],
+)
+def test_copy_command_abbreviations_and_prose_capture_nothing(text: str) -> None:
+    assert accounts(text) == []
+    assert hosts(text) == []
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Thanks Ana Bravo!", ["Ana Bravo"]),
+        ("Regards,\nJo Read", ["Jo Read"]),
+        ("Hallo Jo Winter,", ["Jo Winter"]),
+        ("Hi Jo Park,", ["Jo Park"]),
+    ],
+)
+def test_no_alias_surnames_still_register_the_name(text: str, expected: list[str]) -> None:
     assert names(text) == expected

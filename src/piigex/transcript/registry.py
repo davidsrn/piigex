@@ -464,6 +464,8 @@ class Registry:
             last = " ".join(toks[last_at:])
             core = toks[-1] if last_at < len(toks) - 1 else last
             for w in dict.fromkeys((first, last, core)):
+                if not p.seed and lx.is_noalias_surname(w):
+                    continue
                 seedish = p.seed or (p.cap_common and lx.is_common_surname(w))
                 if w not in base and w != full and self._word_variants(w, seedish, variants):
                     base.append(w)

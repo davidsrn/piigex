@@ -561,16 +561,21 @@ PROMPTS: tuple[re.Pattern[str], ...] = (
     ),
 )
 
-# scp, sftp and rsync count only as the first word of a line (after an optional indent and
-# prompt), and only options or path-like arguments may come before the target.
+# scp, sftp and rsync count only where a command starts: at the start of a line (after an
+# optional indent and list marker), or after a prompt character ($ % # >), a backtick, a shell
+# separator (&& || ; | or an opening parenthesis), optionally followed by sudo. Only options or
+# path-like arguments may come before the target.
 _COPY_START = (
-    r"^[ \t]{0,8}(?:(?:\[[^\]\n]{1,200}\]|PS[ \t][^\n>]{1,200}|[^\s]{0,200})[$%#>][ \t]{1,4})?"
-    r"(?:scp|sftp|rsync)"
+    r"(?:^[ \t]{0,8}(?:(?:[-*+]|\d{1,3}[.)])[ \t]{1,4})?|(?<=[`;|(&$%#>])[ \t]{0,4})"
+    r"(?:sudo[ \t]{1,4})?(?:scp|sftp|rsync)"
 )
+# A path-like argument holds `/`, a backslash or `~`, has a dot inside a word (`f.txt`, not
+# `e.g.` or `etc.`), or ends with `:`.
 _COPY_ARG = (
     r"(?:-[pPioeFlJc][ \t]{1,4}[^\s@-][^\s@]{0,200}"
     r"|-[A-Za-z0-9-]{1,30}(?=[ \t])"
-    r"|(?=[^\s@]{0,200}[/\\~.])[^\s@]{1,200}(?=[ \t])"
+    r"|(?=[^\s@]{0,200}[/\\~])[^\s@]{1,200}(?=[ \t])"
+    r"|[^\s@./\\~]{1,100}(?:\.[^\s@./\\~]{1,100}){1,10}(?=[ \t])"
     r"|[^\s@]{0,199}:(?=[ \t]))"
 )
 _COPY_ARGS = r"(?:[ \t]{1,4}" + _COPY_ARG + r"){0,6}"
@@ -691,7 +696,7 @@ def _folder_at(words: Sequence[str], i: int) -> bool:
 
 
 def _profile_joins(word: str) -> bool:
-    if lx.is_windows_folder(word) or lx.is_common_surname(word):
+    if lx.is_windows_folder(word) or lx.is_known_surname(word):
         return True
     return not lx.is_common(word) or word.casefold() in lx.PARTICLES
 
@@ -800,6 +805,8 @@ def _add_name(
 ) -> bool:
     if parsed is None or not min_words <= len(parsed.words) <= max_words:
         return False
+    if strength == "weak" and len(parsed.words) == 1 and lx.is_noalias_surname(parsed.words[0]):
+        return False
     if not acceptable(
         parsed.words,
         lexicon=lexicon,
@@ -819,10 +826,10 @@ def _common_tail(words: Sequence[str], max_words: int) -> bool:
     if not _uncommon_name(words[0]) or lx.is_function_word(words[0]):
         return False
     rest = words[1:]
-    if not any(lx.is_common_surname(w) for w in rest):
+    if not any(lx.is_known_surname(w) for w in rest):
         return False
     return all(
-        lx.is_common_surname(w)
+        lx.is_known_surname(w)
         or (_uncommon_name(w) and not lx.is_label_stop(w) and not lx.is_mailbox_stop(w))
         for w in rest
     )

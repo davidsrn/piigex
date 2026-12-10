@@ -575,23 +575,31 @@ EXCLUDED_HOSTS = frozenset(
     }
 )
 
-# Frequent surnames that are also common words. Only these may follow an uncommon first word
-# in a salutation, signature or honorific, and they get capitalized-only aliases.
+# Frequent surnames that are also common words. A word from either set may follow an uncommon
+# first word in a salutation, signature or honorific. COMMON_SURNAMES get a capitalized-only
+# single-word alias; NOALIAS_SURNAMES (interjections, tool and language names, sentence-initial
+# verbs and adjectives, and German nouns, which are always capitalized) get none, so only the
+# full name is redacted.
 COMMON_SURNAMES = _words(
     """
-    park lane brown white young king hill wood green black rose bell cook long little moore ford
-    price fox hunt stone marsh field fields ward bush rich read grant banks mills lake page hall
-    wells shaw holmes burns rivers baker turner carter walker hunter archer mason porter fisher
-    cooper miller taylor webb butler bishop knight marshall woods brooks gray grey reed cross
-    glass mann sharp swift strong short hart rice ball wall
-    sierra prieto mayor calvo leal rubio blanco rojo delgado bravo alegre santos cano pastor
-    herrero molina castillo romero serrano campos montes vega iglesias rey cruz duque conde
-    lobo rico prado cuesta toro campo rosa paz luz sol valle rio río monte torre fuente olmo
-    blanc petit roux brun fontaine chevalier boucher mercier bonnet marchand berger moulin
-    lebrun lacroix roy leroy bois
-    klein lang jung fuchs weiss schwarz braun wolf koch bauer becker wagner weber meyer
-    neumann krause schneider fischer hahn vogel roth kaiser könig graf berg stein busch
-    engel kraft sommer winter
+    park lane king hill wood bell moore fox stone marsh field fields ward bush banks mills lake
+    hall wells shaw holmes rivers baker turner carter walker hunter archer mason porter fisher
+    cooper miller taylor webb butler bishop knight marshall woods brooks reed glass hart rice wall
+    sierra prieto calvo leal rubio blanco rojo delgado alegre santos cano pastor herrero molina
+    castillo romero serrano campos montes vega iglesias rey cruz duque conde lobo rico prado toro
+    campo rosa paz luz sol valle rio río monte torre fuente olmo
+    blanc roux brun fontaine chevalier mercier bonnet marchand berger moulin lebrun lacroix roy
+    leroy
+    becker wagner meyer neumann krause roth
+    """
+)
+
+NOALIAS_SURNAMES = _words(
+    """
+    bravo read swift price page grant long short little strong rich sharp mayor brown white
+    young green black gray grey cook hunt cross ford burns rose ball cuesta petit bois boucher
+    winter sommer wolf koch bauer weber fischer schneider hahn vogel kaiser könig graf berg
+    stein busch engel kraft fuchs klein lang jung weiss schwarz braun mann
     """
 )
 
@@ -651,6 +659,8 @@ _HARD_STOP_KEYS = frozenset(
 _CALENDAR_KEYS = frozenset(key(w) for w in WEEKDAYS | MONTHS | NATIONALITIES)
 _DATE_KEYS = frozenset(key(w) for w in WEEKDAYS | MONTHS)
 _COMMON_SURNAME_KEYS = frozenset(key(w) for w in COMMON_SURNAMES)
+_NOALIAS_SURNAME_KEYS = frozenset(key(w) for w in NOALIAS_SURNAMES)
+_KNOWN_SURNAME_KEYS = _COMMON_SURNAME_KEYS | _NOALIAS_SURNAME_KEYS
 _LABEL_STOP_KEYS = frozenset(key(w) for w in LABEL_STOPLIST)
 _MAILBOX_STOP_KEYS = frozenset(key(w) for w in MAILBOX_STOPLIST)
 
@@ -704,6 +714,14 @@ def is_date_word(word: str) -> bool:
 
 def is_common_surname(word: str) -> bool:
     return key(word) in _COMMON_SURNAME_KEYS
+
+
+def is_noalias_surname(word: str) -> bool:
+    return key(word) in _NOALIAS_SURNAME_KEYS
+
+
+def is_known_surname(word: str) -> bool:
+    return key(word) in _KNOWN_SURNAME_KEYS
 
 
 def is_windows_folder(name: str) -> bool:

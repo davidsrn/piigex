@@ -1464,8 +1464,8 @@ def test_evaluative_words_get_no_alias() -> None:
 
 
 def test_curated_surname_alias_only_for_listed_words() -> None:
-    run = Run(build(["Regards,\nBob Brown"]))
-    assert run("Brown agreed, brown bag") == "{{PERSON_1}} agreed, brown bag"
+    run = Run(build(["Regards,\nBob Porter"]))
+    assert run("Porter agreed, porter bag") == "{{PERSON_1}} agreed, porter bag"
 
 
 @pytest.mark.parametrize("escape", ["\\007", "\\033", "\\177", "\\012"])
@@ -1479,3 +1479,57 @@ def test_profile_does_not_join_capitalized_prose() -> None:
     reg = build([line], zone="machine")
     assert [a.value for a in reg.accounts] == ["Bob"]
     assert Run(reg)(line) == "C:\\Users\\{{USER_1}} Then Alice ran it again today ok"
+
+
+# --- M3.9 review round 2 -----------------------------------------------------------------
+
+
+def test_single_no_alias_surname_salutation_registers_nothing() -> None:
+    reg = build(["Hallo Winter,", "Thanks Bravo!"])
+    assert reg.persons == []
+
+
+@pytest.mark.parametrize(
+    ("text", "full", "prose"),
+    [
+        ("Thanks Ana Bravo!", "Ana Bravo", "Bravo! bravo"),
+        ("Regards,\nJo Read", "Jo Read", "Read the file. Read(file_path)"),
+        ("Hallo Jo Winter,", "Jo Winter", "Im Winter ist es kalt. Der Winter kommt."),
+        ("Hi Jo Long,", "Jo Long", "Long story short, it works."),
+        ("Hola Ana Cuesta,", "Ana Cuesta", "Cuesta mucho dinero."),
+        ("Bonjour Ana Petit,", "Ana Petit", "Petit à petit on avance."),
+        ("Hi Ana Green,", "Ana Green", "Green means go."),
+    ],
+)
+def test_no_alias_surname_redacts_full_name_only(text: str, full: str, prose: str) -> None:
+    reg = build([text])
+    assert person_names(reg) == [full]
+    run = Run(reg)
+    assert run(prose) == prose
+    assert run(f"{full} said") == "{{PERSON_1}} said"
+
+
+def test_alias_surname_keeps_capitalized_alias() -> None:
+    run = Run(build(["Hi Jo Park,"]))
+    assert run("Park agreed in the park") == "{{PERSON_1}} agreed in the park"
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "cd /tmp && scp f.txt mnunez@workbox:/tmp",
+        "run `scp f.txt mnunez@workbox:/tmp` first",
+        "C:\\repo>scp f.txt mnunez@workbox:/tmp",
+    ],
+)
+def test_copy_command_forms_redact(line: str) -> None:
+    reg = build([line], zone="machine")
+    out = Run(reg, Scrubber(detectors=[]))(line)
+    assert "mnunez" not in out
+    assert "workbox" not in out
+    assert "{{USER_1}}@{{HOST_1}}" in out
+
+
+def test_copy_command_abbreviation_registers_nothing() -> None:
+    reg = build(["scp e.g. bob@workbox now", "# scp vs. bob@workbox later"])
+    assert (reg.accounts, reg.hosts) == ([], [])
