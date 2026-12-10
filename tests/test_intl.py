@@ -28,8 +28,19 @@ VALID_BICS = _valid_bics()
 
 @pytest.mark.parametrize("v", VALID_BICS)
 def test_bic_valid(bic_scrubber: Scrubber, v: str) -> None:
-    matches = bic_scrubber.scan(v)
+    matches = bic_scrubber.scan(f"BIC {v}")
     assert len(matches) == 1 and matches[0].valid
+
+
+@pytest.mark.parametrize("v", VALID_BICS)
+def test_bic_all_letters_needs_keyword(bic_scrubber: Scrubber, v: str) -> None:
+    # A BIC made only of letters reads like a code word (DATABASE), so bare it
+    # is not a candidate; one with a digit (CITIUS33) still matches bare.
+    matches = bic_scrubber.scan(v)
+    if v.isalpha():
+        assert matches == []
+    else:
+        assert len(matches) == 1 and matches[0].valid
 
 
 def test_bic_invalid(bic_scrubber: Scrubber) -> None:
@@ -55,9 +66,9 @@ def test_bic_8char_and_11char(bic_scrubber: Scrubber) -> None:
     bic8 = next((b for b in VALID_BICS if len(b) == 8), None)
     bic11 = next((b for b in VALID_BICS if len(b) == 11), None)
     if bic8:
-        assert bic_scrubber.scan(bic8)[0].valid
+        assert bic_scrubber.scan(f"SWIFT: {bic8}")[0].valid
     if bic11:
-        assert bic_scrubber.scan(bic11)[0].valid
+        assert bic_scrubber.scan(f"SWIFT: {bic11}")[0].valid
 
 
 # ---------------------------------------------------------------------------
@@ -175,16 +186,23 @@ def ipv4_scrubber() -> Scrubber:
 VALID_IPV4S = [
     "192.168.1.1",
     "10.0.0.1",
-    "255.255.255.255",
-    "0.0.0.0",
     "172.16.254.1",
 ]
+
+# Addresses that never name a host: matched, but not redacted.
+SKIPPED_IPV4S = ["255.255.255.255", "0.0.0.0", "127.0.0.1", "255.255.255.0", "224.0.0.251"]
 
 
 @pytest.mark.parametrize("v", VALID_IPV4S)
 def test_ipv4_valid(ipv4_scrubber: Scrubber, v: str) -> None:
     matches = ipv4_scrubber.scan(v)
     assert len(matches) == 1 and matches[0].valid
+
+
+@pytest.mark.parametrize("v", SKIPPED_IPV4S)
+def test_ipv4_skipped(ipv4_scrubber: Scrubber, v: str) -> None:
+    matches = ipv4_scrubber.scan(v)
+    assert len(matches) == 1 and not matches[0].valid
 
 
 def test_ipv4_embedded(ipv4_scrubber: Scrubber) -> None:

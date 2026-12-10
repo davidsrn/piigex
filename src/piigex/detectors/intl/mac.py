@@ -32,6 +32,8 @@ class MacDetector(Detector):
 
     def validate(self, candidate: str) -> bool:
         normalized = re.sub(r"[:\-.]", "", candidate)
+        if normalized.lower() in ("000000000000", "ffffffffffff"):
+            return False
         return len(normalized) == 12 and all(c in "0123456789ABCDEFabcdef" for c in normalized)
 
     def normalize(self, candidate: str) -> str:

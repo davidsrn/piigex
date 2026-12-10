@@ -39,7 +39,7 @@ DEFAULT_VECTORS = [
     ("hr_oib", "33392005961"),
     ("hu_anum", "12892312"),
     ("ie_pps", "1234567FA"),
-    ("intl_bic", "DEUTDEFF"),
+    ("intl_bic", "CITIUS33"),
     ("intl_credit_card", "4111111111111111"),
     ("intl_email", "alice@example.com"),
     ("intl_eu_vat", "ESA78304516"),
