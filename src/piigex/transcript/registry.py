@@ -573,6 +573,7 @@ class Registry:
             twin = Person(p.index, " ".join(toks), toks, words, p.seed, cap_common=cap_common)
             for v, insensitive in self._person_aliases(twin)[0].items():
                 _put(variants, (v,), insensitive)
+        _apostrophes(variants)
         return variants, base
 
     def _compile(self) -> None:
@@ -739,12 +740,17 @@ class Registry:
         n = len(text)
         occ = sorted(occupied)
         person_ctx, other_ctx = self._context_hits(text)
-        if self._alias_re is not None:
-            for h in person_ctx:
-                h.end = self._suffix_end(self._alias_re, text, h.start, h.end)
+        # An account hit for a person that stops before a case suffix or possessive in the
+        # same folder name ("C:\\Users\\Yılmaz’dır", "D’arvenne’s") takes it too: the whole
+        # folder name is the account, as it is when no person owns it.
+        for h in person_ctx:
+            sm = _SUFFIX.match(text, h.end)
+            if sm is not None and sm.group()[1:].islower():
+                h.end = sm.end()
         found = _accept(person_ctx, _SpanSet(occ))
         clean: set[tuple[int, int]] = set()
         self._fill(text, _gaps(sorted(occ + _spans(found)), n), found, spread=False, clean=clean)
+        _widen_to_accounts(text, found, other_ctx)
         taken = sorted(occ + _spans(found))
         others = _accept(other_ctx, _SpanSet(taken))
         found.extend(others)
@@ -894,6 +900,21 @@ def _accept(hits: Iterable[_Hit], taken: _SpanSet) -> list[_Hit]:
     return out
 
 
+# A person hit that starts where a longer account hit starts and stops at an apostrophe in it
+# ("D’arvenne" in "C:\\Users\\D’arvenne’s\\") takes the rest of the account, which would
+# otherwise be dropped for overlapping it, so the whole folder name stays redacted.
+def _widen_to_accounts(text: str, found: list[_Hit], accounts: Sequence[_Hit]) -> None:
+    by_start = {h.start: h for h in found}
+    starts = sorted(by_start)
+    for acc in accounts:
+        h = by_start.get(acc.start)
+        if h is None or acc.kind != "user" or acc.end <= h.end or text[h.end] not in "'’":
+            continue
+        i = bisect.bisect_right(starts, acc.start)
+        if i == len(starts) or starts[i] >= acc.end:
+            h.end = acc.end
+
+
 def _gaps(spans: Sequence[tuple[int, int]], n: int) -> list[tuple[int, int]]:
     out: list[tuple[int, int]] = []
     pos = 0
@@ -912,6 +933,15 @@ def _weak_core(word: str) -> bool:
 
 def _group_uncut(group: Sequence[NameCandidate]) -> tuple[str, ...]:
     return tuple(dict.fromkeys(u for c in group for u in c.uncut))
+
+
+# A variant with an apostrophe is also matched with the other spelling ("Yılmaz'dır" and
+# "Yılmaz’dır"), so a suffix written either way extends a hit (_suffix_end).
+def _apostrophes(variants: dict[str, bool]) -> None:
+    for v, insensitive in list(variants.items()):
+        if "'" in v or "’" in v:
+            for other in (v.replace("’", "'"), v.replace("'", "’")):
+                _put(variants, (other,), insensitive)
 
 
 def _group_twins(group: Sequence[NameCandidate]) -> tuple[Twin, ...]:

@@ -447,6 +447,8 @@ def test_localized_role_labels_count_as_distinct(user: str, assistant: str) -> N
         ("Hi Can Demir,\nDemir came.", "Hi {{PERSON_1}},\n{{PERSON_1}} came."),
         ("Mr Mark Demir came. Demir left.", "Mr {{PERSON_1}} came. {{PERSON_1}} left."),
         ("Sayın Ali Demir", "Sayın {{PERSON_1}}"),
+        ("Hej Ville Tuomi,\nTuomi kom.", "Hej {{PERSON_1}},\n{{PERSON_1}} kom."),
+        ("Hei Ole Hansen,\nHansen kom.", "Hei {{PERSON_1}},\n{{PERSON_1}} kom."),
     ],
 )
 def test_common_word_given_name_with_a_second_name_word(text: str, expected: str) -> None:
@@ -506,6 +508,17 @@ def test_common_word_given_name_gets_no_alias_of_its_own() -> None:
         "Sayın Yetkili Kişi,",
         "Sayın Proje Yöneticisi,",
         "Pan Dyrektor Generalny przyszedł.",
+        # Pack words that are never rejected but are no given names.
+        "Hi Into Darkness,",
+        "Hola Lo Siento!",
+        "Hello Lo Fi!",
+        "Hi Dom Perignon,",
+        # A title written after the name is no surname.
+        "Merhaba Ali Bey!",
+        "Sayın Ali Bey,",
+        "Sayın Can Bey,",
+        "Merhaba Ali Hanım!",
+        "Sayın Can Efendi,",
     ],
 )
 def test_common_head_false_positives(text: str) -> None:
@@ -519,6 +532,8 @@ def test_common_head_false_positives(text: str) -> None:
         "Hello Docker Desktop!\nOpen C:\\Users\\Public\\Desktop and the desktop app.",
         "Hi Rust Analyzer,\nthe analyzer is slow.",
         "Sayın Proje Yöneticisi,\nproje yöneticisi geldi.",
+        "Merhaba Ali Bey!\nMehmet Bey geldi.",
+        "Sayın Ali Bey,\nBey geldi.",
     ],
 )
 def test_common_head_false_positives_leave_prose_alone(text: str) -> None:

@@ -604,6 +604,22 @@ def test_tr_suffix_after_each_existing_cue_kind(text: str, expected: str) -> Non
             "my name is Ayşe Yılmaz'dır. cd /home/Yılmaz'dır/src",
             "my name is {{PERSON_1}}. cd /home/{{PERSON_1}}/src",
         ),
+        (
+            "my name is Ayşe Yılmaz'dır. C:\\Users\\Yılmaz’dır\\file",
+            "my name is {{PERSON_1}}. C:\\Users\\{{PERSON_1}}\\file",
+        ),
+        (
+            "Hi Sol Nielsen'dır,\nC:\\Users\\Nielsen’dır\\x",
+            "Hi {{PERSON_1}},\nC:\\Users\\{{PERSON_1}}\\x",
+        ),
+        (
+            "my name is Ayşe Yılmaz’dır. Yılmaz'dır geldi.",
+            "my name is {{PERSON_1}}. {{PERSON_1}} geldi.",
+        ),
+        (
+            "Dear Ana D'arvenne,\nSee C:\\Users\\D’arvenne’s\\file.txt",
+            "Dear {{PERSON_1}},\nSee C:\\Users\\{{PERSON_1}}\\file.txt",
+        ),
     ],
 )
 def test_tr_suffix_in_a_path_is_redacted_whole(text: str, expected: str) -> None:

@@ -1182,9 +1182,17 @@ _ADDRESS_HEADS = _keys(lx.ADDRESS_HEADS) | _keys(
     for w in p.split()
 )
 _ADDRESS_NOUNS = _keys(lx.ADDRESS_NOUNS)
+# A few pack words that are never rejected are not given names, and do not start one here.
+_NOT_HEADS = _keys(["into", "lo", "dom", "asia", "jos", "tai", "oli"])
 # Given names that are also common words, global and from every pack. The list does not
 # follow _PACKS, so the existing cues give the same candidates with the packs off.
-_NAME_HEADS = _keys(lx.AMBIGUOUS_NAMES) | _keys(a for p in _packs.PACKS for a in p.ambiguous)
+_NAME_HEADS = (
+    _keys(lx.AMBIGUOUS_NAMES) | _keys(a for p in _packs.PACKS for a in p.ambiguous)
+) - _NOT_HEADS
+# Titles written after the name ("Ali Bey", "Ayşe Hanım"). They are no surname.
+_POSTPOSED_TITLES = _keys(
+    ["bey", "beyefendi", "hanım", "hanim", "hanımefendi", "hanimefendi", "efendi"]
+)
 
 
 # A 2-3 word name whose first word is a given name that is also a common word, while no later
@@ -1213,6 +1221,7 @@ def _common_head(words: Sequence[str], max_words: int, scope: _Scope | None = No
         and not lx.is_label_stop(w)
         and not lx.is_function_word(w)
         and lx.key(w) not in _ADDRESS_NOUNS
+        and lx.key(w) not in _POSTPOSED_TITLES
         for w in words[1:]
     )
 

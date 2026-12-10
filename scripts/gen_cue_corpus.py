@@ -80,6 +80,7 @@ MENTIONS = [
     "{w}'ın dosyası",
     "{lw} said",
     "See C:\\Users\\{w}\\file.txt",
+    "See C:\\Users\\{cw}\\file.txt",
     "cd /home/{lw}/src",
     "open /Users/{w}/notes",
     "https://github.com/{lw}/repo",
@@ -155,7 +156,8 @@ def _mention(rng: random.Random) -> str:
     word = rng.choice(LAST + FIRST + APOSTROPHE_NAMES)
     if rng.random() < 0.4:
         word += rng.choice(SUFFIXES)
-    return rng.choice(MENTIONS).format(w=word, lw=word.lower())
+    curly = word.replace("'", "’")
+    return rng.choice(MENTIONS).format(w=word, lw=word.lower(), cw=curly)
 
 
 def _cue_line(rng: random.Random, srng: random.Random | None = None) -> str:
