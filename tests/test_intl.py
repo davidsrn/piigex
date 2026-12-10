@@ -242,10 +242,6 @@ def test_ipv4_before_a_full_stop(ipv4_scrubber: Scrubber, text: str, expected: s
     assert ipv4_scrubber.clean(text) == expected
 
 
-def test_mac_before_a_full_stop() -> None:
-    assert Scrubber(detectors=["intl_mac"]).clean("mac 0011.2233.4455.") == "mac {{MAC}}."
-
-
 @pytest.mark.parametrize(
     "text",
     [
@@ -351,6 +347,7 @@ def test_mac_valid(mac_scrubber: Scrubber, v: str) -> None:
     [
         ("MAC 00:11:22:33:44:55.", "MAC {{MAC}}."),
         ("MAC 0011.2233.4455.", "MAC {{MAC}}."),
+        ("mac 0011.2233.4455.", "mac {{MAC}}."),
         ("MAC 00-11-22-33-44-55.\n", "MAC {{MAC}}.\n"),
     ],
 )
