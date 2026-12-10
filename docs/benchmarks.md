@@ -49,13 +49,11 @@ text, and every value in them is fictional.
 
 ## Results
 
-All runs below were measured on a slow Windows 11 virtual machine with Python 3.13.
-Expect a faster figure on your own machine.
-
 ### 0.9.0, 10 MB corpus
 
-Measured on 2026-12-10. `python scripts/bench.py` was run three times with its
-default settings: the 10 MB mixed corpus of 64,465 lines, 3 timed runs per case.
+Measured on 2026-12-10 on a slow Windows 11 virtual machine, Python 3.13.
+`python scripts/bench.py` was run three times with its default settings: the 10 MB
+mixed corpus of 64,465 lines, 3 timed runs per case.
 Each run column is that run's median MB/s, and the last column is the median of
 the three. The default Scrubber has 93 detectors and finds 35,482 valid matches
 in the corpus. With every detector on there are 127.
@@ -69,7 +67,8 @@ in the corpus. With every detector on there are 127.
 
 ### After the engine speed-up, 2 MB (older run)
 
-Measured on 2026-12-09, with other test runs sharing the machine.
+Measured on 2026-12-09 on a dev laptop, Windows 11, Python 3.13, with other
+test runs sharing the machine.
 `--mb 2 --runs 5` on the mixed corpus: 12,860 lines, five runs per case. The
 default Scrubber finds 7,111 valid matches in it, the same as before the
 speed-up.
