@@ -551,7 +551,7 @@ class Registry:
         # the rest of the name in clear. When the stem is a weak word ("Deniz" is a TR word),
         # the whole word is matched capitalized only, as the stem would be.
         for word in dict.fromkeys(p.uncut):
-            if (weak or _weak_core)(capture._cut_suffix(word)):
+            if (weak or _weak_core)(capture.cut_suffix(word)):
                 self._word_variants(word, True, variants, lambda _w: True)
             else:
                 self._word_variants(word, p.seed, variants, weak)
@@ -699,7 +699,7 @@ class Registry:
             if pos < ge:
                 work.append((pos, ge))
 
-    def _registry_hits(self, text: str, occupied: Sequence[tuple[int, int]]) -> list[_Hit]:
+    def registry_hits(self, text: str, occupied: Sequence[tuple[int, int]]) -> list[_Hit]:
         n = len(text)
         occ = sorted(occupied)
         person_ctx, other_ctx = self._context_hits(text)
@@ -769,7 +769,7 @@ class Registry:
             values.record(tok, m.name, m.value)
             spans.append((m.start, m.end, tok))
         occupied = existing + [(s, e) for s, e, _ in spans]
-        hits = sorted(self._registry_hits(text, occupied), key=lambda h: h.start)
+        hits = sorted(self.registry_hits(text, occupied), key=lambda h: h.start)
         for h in hits:
             spans.append((h.start, h.end, self._token_for(h, text, token_map, values)))
         spans.sort()
@@ -818,7 +818,7 @@ class Registry:
         for m in sc.scan(text):
             if m.valid and not free.overlaps(m.start, m.end):
                 spans.append((m.start, m.end))
-        spans.extend((h.start, h.end) for h in self._registry_hits(text, tokens))
+        spans.extend((h.start, h.end) for h in self.registry_hits(text, tokens))
         count = 0
         last_end = -1
         for s, e in sorted(spans):

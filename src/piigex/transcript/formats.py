@@ -137,8 +137,12 @@ def _is_base64_blob(value: str) -> bool:
     )
 
 
+def is_opaque_id(value: str) -> bool:
+    return _UUID.fullmatch(value) is not None or _ISO_TS.fullmatch(value) is not None
+
+
 def is_opaque(value: str) -> bool:
-    if _UUID.fullmatch(value) or _ISO_TS.fullmatch(value):
+    if is_opaque_id(value):
         return True
     if _is_base64_blob(value):
         return True

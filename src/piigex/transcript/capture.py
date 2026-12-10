@@ -340,7 +340,7 @@ class ParsedName:
                 self.ends[k - 1],
                 self.cuts[:k],
                 self.ends[:k],
-                tuple(u for u in self.uncut if _cut_suffix(u) in self.words[:k]),
+                tuple(u for u in self.uncut if cut_suffix(u) in self.words[:k]),
             )
 
 
@@ -1195,7 +1195,7 @@ def _plain_common(word: str) -> bool:
     return lx.is_common_like(word) and lx.key(word) not in lx.AMBIGUOUS_NAMES
 
 
-def _cut_suffix(word: str) -> str:
+def cut_suffix(word: str) -> str:
     m = _TR_SUFFIX.search(word)
     if m is None or not m.group()[1:].islower():
         return word
@@ -1208,8 +1208,8 @@ def _cut_suffix(word: str) -> str:
 def _pack_parsed(parsed: ParsedName | None, scope: _Scope) -> ParsedName | None:
     if parsed is None or not scope.suffixes:
         return parsed
-    tokens = tuple(_cut_suffix(t) for t in parsed.tokens)
-    words = tuple(_cut_suffix(w) for w in parsed.words)
+    tokens = tuple(cut_suffix(t) for t in parsed.tokens)
+    words = tuple(cut_suffix(w) for w in parsed.words)
     uncut = tuple(w for w, c in zip(parsed.words, words, strict=True) if w != c)
     return ParsedName(tokens, words, parsed.end, parsed.cuts, parsed.ends, uncut)
 
