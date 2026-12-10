@@ -18,6 +18,7 @@ class GrAmkaDetector(Detector):
     region = "gr"
     feasibility = "high"
     default_enabled = True
+    context = ("amka", "αμκα")
 
     pattern = re.compile(r"(?<!\d)\d{11}(?!\d)", re.ASCII)
 

@@ -20,6 +20,7 @@ class NissDetector(Detector):
     region = "pt"
     feasibility = "high"
     default_enabled = True
+    context = ("niss", "segurança social", "seguranca social")
 
     pattern = re.compile(r"(?<!\d)[125678]\d{10}(?!\d)", re.ASCII)
 

@@ -16,6 +16,7 @@ class BsnDetector(Detector):
     region = "nl"
     feasibility = "high"
     default_enabled = True
+    context = ("bsn", "burgerservicenummer", "sofinummer")
 
     pattern = re.compile(r"(?<!\d)\d{9}(?!\d)", re.ASCII)
 

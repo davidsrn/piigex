@@ -17,6 +17,7 @@ class ItinDetector(Detector):
     region = "us"
     feasibility = "high"
     default_enabled = True
+    context = ("itin",)
 
     pattern = re.compile(
         r"(?<![A-Za-z0-9])(?:9\d{2}-\d{2}-\d{4}|9\d{8})(?![A-Za-z0-9])",

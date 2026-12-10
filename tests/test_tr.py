@@ -60,7 +60,10 @@ def test_tck_default_label() -> None:
 
 
 def test_tck_shared_value_prefer() -> None:
-    # 10000000528 is also a valid hr_oib; hr sorts first unless tr is preferred.
-    text = "TCKN 10000000528"
+    # 10000000528 is also a valid hr_oib; hr sorts first unless tr is preferred
+    # or a tr_tckimlik keyword comes before the value.
+    text = "value 10000000528"
     assert [m.name for m in Scrubber().scan(text) if m.valid] == ["hr_oib"]
     assert [m.name for m in Scrubber(prefer=["tr"]).scan(text) if m.valid] == ["tr_tckimlik"]
+    keyed = "TCKN 10000000528"
+    assert [m.name for m in Scrubber().scan(keyed) if m.valid] == ["tr_tckimlik"]

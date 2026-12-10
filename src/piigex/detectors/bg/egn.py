@@ -18,6 +18,7 @@ class BgEgnDetector(Detector):
     region = "bg"
     feasibility = "high"
     default_enabled = True
+    context = ("egn", "егн", "единен граждански номер")
 
     pattern = re.compile(r"(?<!\d)\d{10}(?!\d)", re.ASCII)
 

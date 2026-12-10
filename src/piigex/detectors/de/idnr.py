@@ -17,6 +17,14 @@ class IdnrDetector(Detector):
     region = "de"
     feasibility = "high"
     default_enabled = True
+    context = (
+        "idnr",
+        "steuer id",
+        "steuer idnr",
+        "steuerid",
+        "steueridentifikationsnummer",
+        "steuerliche identifikationsnummer",
+    )
 
     pattern = re.compile(r"(?<!\d)[1-9]\d{10}(?!\d)", re.ASCII)
 

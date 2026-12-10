@@ -2,7 +2,9 @@
 
 It runs on a live Scrubber's detector lists and settings, so the equivalence
 test can compare the current engine with this one on the same configuration.
-Do not optimise this file: it is the behavioural reference.
+Do not optimise this file: it is the behavioural reference. The context keyword
+step from M2.1 is written here the plain way: every candidate is validated, and
+every keyword pattern runs on every tie.
 """
 
 from __future__ import annotations
@@ -13,6 +15,22 @@ from bisect import bisect_left, bisect_right
 from piigex import Scrubber
 from piigex.detectors.base import Detector
 from piigex.types import Match
+
+WINDOW = 48
+
+
+def keyword_regex(keywords: tuple[str, ...]) -> re.Pattern[str]:
+    alternatives = sorted(keywords, key=len, reverse=True)
+    body = "|".join(r"[ \-_.]+".join(re.escape(w) for w in k.split(" ")) for k in alternatives)
+    return re.compile(r"(?<![^\W_])(?:" + body + r")(?![^\W\d_])", re.IGNORECASE)
+
+
+def keyword_distance(pattern: re.Pattern[str], text: str, start: int) -> float:
+    lo = start
+    while lo > 0 and start - lo < WINDOW and text[lo - 1] not in "\r\n":
+        lo -= 1
+    hits = [m for m in pattern.finditer(text, lo, min(len(text), start + 1)) if m.end() <= start]
+    return start - hits[-1].end() if hits else float("inf")
 
 
 def _merge_invalid(valid: list[Match], invalid: list[Match]) -> list[Match]:
@@ -40,11 +58,17 @@ class ReferenceEngine:
         self._prefer_rank: dict[str, int] = scrubber._prefer_rank
         self._main: list[Detector] = scrubber._main
         self._grouped: list[Detector] = scrubber._grouped
+        self._init_context()
         if self._main:
             parts = [f"(?P<{d.name}>{d.pattern.pattern})" for d in self._main]
             self._pattern = re.compile("|".join(parts), re.ASCII)
         else:
             self._pattern = re.compile(r"(?!)")
+
+    def _init_context(self) -> None:
+        self._keywords: dict[str, re.Pattern[str]] = {
+            d.name: keyword_regex(tuple(d.context)) for d in self._main if d.context
+        }
 
     def scan(self, text: str) -> list[Match]:
         results = self._scan_main(text)
@@ -160,8 +184,7 @@ class ReferenceEngine:
                 if valid_candidates:
                     candidates = valid_candidates
             best = max(candidates, key=lambda c: c[1])
-            if self._prefer_rank:
-                best = self._pick_preferred(candidates, best[1])
+            best = self._pick(text, start, candidates, best[1])
             det, end, value, valid = best
             match = Match(
                 name=det.name,
@@ -181,8 +204,15 @@ class ReferenceEngine:
             results = _merge_invalid(results, invalid)
         return results
 
-    def _pick_preferred(
-        self, candidates: list[tuple[Detector, int, str, bool]], end: int
+    def _pick(
+        self, text: str, start: int, candidates: list[tuple[Detector, int, str, bool]], end: int
     ) -> tuple[Detector, int, str, bool]:
+        # Nearest keyword, then prefer rank; min() keeps registry order on ties.
         longest = [c for c in candidates if c[1] == end]
-        return min(longest, key=lambda c: self._prefer_rank[c[0].name])
+
+        def key(c: tuple[Detector, int, str, bool]) -> tuple[float, int]:
+            pattern = self._keywords.get(c[0].name)
+            dist = keyword_distance(pattern, text, start) if pattern else float("inf")
+            return dist, self._prefer_rank.get(c[0].name, 0)
+
+        return min(longest, key=key)

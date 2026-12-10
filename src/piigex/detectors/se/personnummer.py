@@ -19,6 +19,7 @@ class SePersonnummerDetector(Detector):
     region = "se"
     feasibility = "high"
     default_enabled = True
+    context = ("personnummer", "personnr")
 
     pattern = re.compile(
         r"(?<!\d)\d{6}[-+]\d{4}(?!\d)"

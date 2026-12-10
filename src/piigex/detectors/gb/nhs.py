@@ -15,6 +15,7 @@ class NhsDetector(Detector):
     region = "gb"
     feasibility = "high"
     default_enabled = True
+    context = ("nhs", "nhs number", "nhs no")
 
     pattern = re.compile(r"(?<![A-Za-z0-9])\d{10}(?![A-Za-z0-9])", re.ASCII)
 
