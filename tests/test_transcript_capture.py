@@ -622,6 +622,11 @@ def test_account_contexts_negative(text: str) -> None:
         ("(venv) mnunez@workbox:/srv/app# ls", "mnunez", "workbox"),
         ("[mnunez@workbox repo]$ ls", "mnunez", "workbox"),
         ("ana@Anas-MacBook-Pro ~ % ls", "ana", "Anas-MacBook-Pro"),
+        ("ana@Anas-MacBook-Pro ~ % git status", "ana", "Anas-MacBook-Pro"),
+        ("ana@Anas-MacBook-Pro project % git status", "ana", "Anas-MacBook-Pro"),
+        ("ana@Anas-MacBook-Pro my-app.v2 % ls", "ana", "Anas-MacBook-Pro"),
+        ("ana@build01 project $ ls", "ana", "build01"),
+        ("[ana@build01 project]$ ls", "ana", "build01"),
         ("mnunez@DESKTOP-AB12CD3 MINGW64 ~/repo", "mnunez", "DESKTOP-AB12CD3"),
     ],
 )
@@ -629,6 +634,28 @@ def test_shell_prompts(line: str, user: str, host: str) -> None:
     hits = list(iter_contexts("output\n" + line))
     assert ("user", user) in [(h.kind, h.value) for h in hits]
     assert ("host", host) in [(h.kind, h.value) for h in hits]
+
+
+def test_zsh_prompt_outside_home_is_redacted() -> None:
+    out = red("ana@Anas-MacBook-Pro project % git status\nOn branch main")
+    assert "Anas-MacBook-Pro" not in out
+    assert "ana@" not in out
+    assert "project % git status" in out
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "ana@example.com project % done",
+        "ana@example.com is 50% done",
+        "ana@example.com and then some words",
+        "write to ana@example.com project files today",
+        "ana@workbox two words % done",
+        "ana@workbox project and more",
+    ],
+)
+def test_email_followed_by_words_is_not_a_prompt(text: str) -> None:
+    assert list(iter_contexts("output\n" + text)) == []
 
 
 @pytest.mark.parametrize(
@@ -867,10 +894,10 @@ def test_capture_patterns_are_linear(pattern: object) -> None:
 
     assert isinstance(pattern, re.Pattern)
     for text in _ADVERSARIAL:
-        start = time.perf_counter()
+        start = time.thread_time()
         for _ in pattern.finditer(text):
             pass
-        assert time.perf_counter() - start < 1.0, text[:20]
+        assert time.thread_time() - start < 1.0, text[:20]
 
 
 def test_capture_whole_pass_is_fast_on_adversarial_input() -> None:
