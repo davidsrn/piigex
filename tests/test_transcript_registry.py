@@ -1614,3 +1614,76 @@ def _red(text: str, **kwargs: Any) -> str:
 def test_copy_target_at_a_crlf_line_end(text: str, expected: str) -> None:
     assert _red(text) == expected
     assert _red(text.replace("\r\n", "\n")) == expected.replace("\r\n", "\n")
+
+
+# E: the first label of a dotted host.
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "The export on build-07.example.internal crashed.\nbuild-07 is down\n",
+            "The export on {{HOST_1}} crashed.\n{{HOST_1}} is down\n",
+        ),
+        (
+            "ssh deploy@build-07.example.internal 'journalctl'\n"
+            "Nov 12 07:58:01 build-07 refund-worker[2211]: starting\n",
+            "ssh {{EMAIL_1}} 'journalctl'\nNov 12 07:58:01 {{HOST_1}} refund-worker[2211]: starting\n",
+        ),
+        (
+            "mysql8.internal is up; mysql8 is the engine.\n",
+            "{{HOST_1}} is up; {{HOST_1}} is the engine.\n",
+        ),
+    ],
+)
+def test_host_label_with_a_digit_and_a_letter_is_redacted(text: str, expected: str) -> None:
+    assert _red(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "The printer.lan is down. Fix the printer.\n",
+            "The {{HOST_1}} is down. Fix the printer.\n",
+        ),
+        (
+            "db.example.internal and api.corp; the db and the api.\n",
+            "{{HOST_1}} and {{HOST_2}}; the db and the api.\n",
+        ),
+        (
+            "The export on docker-compose.local failed; docker-compose is down.\n",
+            "The export on {{HOST_1}} failed; docker-compose is down.\n",
+        ),
+        ("The 2024.lan share; 2024 was a year.\n", "The {{HOST_1}} share; 2024 was a year.\n"),
+        (
+            "Nov 12 07:58:01 build-07 refund-worker[2211]: starting\n",
+            "Nov 12 07:58:01 build-07 refund-worker[2211]: starting\n",
+        ),
+    ],
+)
+def test_host_label_without_a_digit_and_a_letter_as_on_dev(text: str, expected: str) -> None:
+    assert _red(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("host", "text", "expected"),
+    [
+        (
+            "workbox.example.com",
+            "ssh to workbox now; workbox.example.com is up\n",
+            "ssh to {{HOST_1}} now; {{HOST_1}} is up\n",
+        ),
+        (
+            "workbox.local",
+            "ping workbox; workbox.local answers\n",
+            "ping {{HOST_1}}; {{HOST_1}} answers\n",
+        ),
+    ],
+)
+def test_self_host_label_is_redacted(
+    monkeypatch: pytest.MonkeyPatch, host: str, text: str, expected: str
+) -> None:
+    monkeypatch.setattr(capture, "read_self_identity", lambda: SelfIdentity(None, None, host, ()))
+    assert _red(text, self_identity=True) == expected

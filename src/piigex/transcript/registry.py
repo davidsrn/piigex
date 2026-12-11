@@ -302,8 +302,10 @@ class Registry:
         reg._refresh_lookups()
         if any(a.rule == "encoded" and reg._encoded_match(a.tail) is None for a in ordered):
             reg.notes.append(ENCODED_ONLY_NOTE)
-        for host in sorted(cand.hosts, key=lambda h: h.order):
+        hosts = sorted(cand.hosts, key=lambda h: h.order)
+        for host in hosts:
             reg._add_host(host.value, host.always_spread)
+        reg._add_host_labels(hosts)
         reg._alias_suffix_hosts()
         reg._add_remotes(caps.remotes, redact_remotes)
         reg._link_accounts()
@@ -512,6 +514,20 @@ class Registry:
         host = Host(len(self.hosts), value, always)
         self.hosts.append(host)
         self._hosts_by_key[host.key] = host
+
+    # The first label of a dotted host names the machine too ("build-07" for
+    # build-07.example.internal). It is added for the --self host always, and for any other
+    # host only when it holds a digit and a letter: a word label ("printer.lan") would redact
+    # the word in prose, and a digit-only label ("2024.lan") a year.
+    def _add_host_labels(self, hosts: Sequence[HostCandidate]) -> None:
+        for host in hosts:
+            if "." not in host.value:
+                continue
+            label = host.value.split(".", 1)[0]
+            if host.rule == "self" or (
+                any(ch.isdigit() for ch in label) and any(ch.isalpha() for ch in label)
+            ):
+                self._add_host(label, False)
 
     def _alias_suffix_hosts(self) -> None:
         for host in list(self.hosts):
