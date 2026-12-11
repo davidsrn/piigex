@@ -54,7 +54,7 @@ def _read_scrub_input(path: str, *, as_json: bool, suffix: str) -> tuple[str, st
     # The text to scan and the encoding to write it back in. Text is decoded as the
     # transcript command decodes it; JSON is UTF-8, or UTF-16 or UTF-32 with a BOM.
     # Line endings are kept as they are.
-    from piigex._encoding import BOMS, bom_run, decode_input
+    from piigex._encoding import BOMS, bom_run, decode_bytes, decode_input
 
     try:
         if path == "-" and getattr(sys.stdin, "buffer", None) is None:
@@ -63,8 +63,12 @@ def _read_scrub_input(path: str, *, as_json: bool, suffix: str) -> tuple[str, st
             data = _read_input(path)
             if not as_json:
                 return decode_input(data)
-            codec = next((enc for bom, enc, _ in BOMS if data.startswith(bom)), "utf-8")
-            text, encoding = data.decode(codec), "utf-8"
+            if any(data.startswith(bom) for bom, _, _ in BOMS):
+                # UTF-16 or UTF-32, with the transcript messages for a bad length.
+                text = decode_bytes(data)[0]
+            else:
+                text = data.decode("utf-8")
+            encoding = "utf-8"
     except OSError as exc:
         raise _InputError(f"cannot read {path}: {exc.strerror or exc}") from None
     except UnicodeDecodeError:

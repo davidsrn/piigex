@@ -312,6 +312,20 @@ def test_scrub_json_map_has_no_source_encoding(cli: Any, tmp_path: Path) -> None
     assert "source_encoding" not in json.loads(mp.read_text(encoding="utf-8"))
 
 
+@pytest.mark.parametrize("codec", ["utf-16-le", "utf-16-be"])
+def test_json_odd_length_utf16_names_the_length(cli: Any, codec: str) -> None:
+    bom = codecs.BOM_UTF16_LE if codec == "utf-16-le" else codecs.BOM_UTF16_BE
+    data = bom + json.dumps(PAYLOAD).encode(codec) + b"x"
+    message = (
+        f"input starts with a {codec.upper()} byte order mark but its length is not a "
+        "multiple of 2 bytes"
+    )
+    r = cli(["scrub", "--json"], data)
+    assert (r.code, r.err) == (2, f"piigex: {message}; nothing written\n")
+    r = cli(["scan", "--json"], data)
+    assert (r.code, r.err) == (2, f"piigex: {message}\n")
+
+
 def test_scrub_does_not_load_the_transcript_package() -> None:
     code = (
         "import io, sys\n"
