@@ -1094,7 +1094,7 @@ def test_typed_code_annotation_without_spaces(text: str, expected: str) -> None:
             'The password: hunter22 was in "quotes" later',
             f'The password: {SA} was in "quotes" later',
         ),
-        ('password: hunter22 is "wrong" now', f'password: {SA} is "wrong" now'),
+        ('password: hunter22 is "wrong" now', f'password: {SA} is "{SA}" now'),
         ('password: hunter22 - see "docs"', f'password: {SA} - see "docs"'),
         ('the password: hunter22 or "other one"', f'the password: {SA} or "{SA}"'),
         ('I set password: "hunter22" (see docs)', f'I set password: "{SA}" (see docs)'),

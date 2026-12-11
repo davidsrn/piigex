@@ -151,12 +151,11 @@ def _cut(text: str, s: int, e: int, lines: _Lines) -> int:
     return e
 
 
-# Expression values (docs/specs/secrets-typed-code.md). _read walks one value
-# from v: string literals, brackets, and at depth 0 the operands and operators,
-# so prose ("hunter22 was in ...") is told from code. It stops at ;, a , or
-# closer with no partner, " #" or " //", the line end or 4096 characters.
+# Expression values (docs/specs/secrets-typed-code.md): _read walks one value
+# once, _decide picks the spans.
 _TOKEN = re.compile(r"[\"'`()\[\]{},;\r\n]|[ \t](?:#|//)")
 _QUOTE_CH = re.compile(r"[\"'`\r\n]")
+_EOL = re.compile(r"[\r\n]")
 _ITEM = re.compile(r"[A-Za-z0-9_$@.\\']+|[-+*/%<>=!&|^~?:]+|\S")
 _BODY = {
     q: re.compile(r"(?:(?!" + re.escape(q) + r")(?:[^\r\n\\]|\\[^\r\n]))*")
@@ -171,13 +170,12 @@ _OPWORDS = frozenset(
     {"or", "and", "not", "in", "is", "if", "else", "for", "lambda", "await", "new"}
     | {"typeof", "instanceof", "void", "delete", "yield", "as"}
 )
-# A plain word before one of these keeps its own redaction: in prose,
-# "password: hunter22 or ..." names the secret first.
-_KEEP = frozenset({"or", "and", "not", "in", "is", "if", "else", "-"})
 _LOOKUP = frozenset({"get", "getenv", "fetch", "read", "getpass", "input", "prompt"})
 _PREFIX = frozenset("bBrRuUfF")
 _CLOSER = {"(": ")", "[": "]", "{": "}"}
 _CAP = 4096
+
+_Spans = list[tuple[int, int, bool, bool]]
 
 
 class _Frame:
@@ -189,30 +187,47 @@ class _Frame:
         self.lookup = lookup
         self.arg = arg
         self.first = True
-        self.lits: list[int] = []
+        self.lits: list[_Lit] = []
         self.other = False
 
 
+class _Lit:
+    __slots__ = ("key", "quote", "start")
+
+    def __init__(self, start: int, quote: int) -> None:
+        self.start = start
+        self.quote = quote
+        self.key = False
+
+
 class _Value:
-    # lits: [start, quote, end, key, closed] per literal; end where the value
-    # stops; fail when it must be redacted whole; prose when depth 0 is not an
-    # expression.
+    __slots__ = ("capped", "end", "fail", "first", "items", "lits", "plain", "prose", "seen")
+
     def __init__(self) -> None:
-        self.lits: list[list[Any]] = []
+        self.lits: list[_Lit] = []
         self.end = 0
         self.fail = False
         self.capped = False
         self.prose = False
+        self.seen = False
+        self.plain = False
         self.items = 0
         self.first = ""
-        self.keep = False
 
 
 def _word(c: str) -> bool:
     return c in _WORD
 
 
+def _line_end(text: str, i: int, limit: int) -> int:
+    e = _EOL.search(text, i, limit)
+    return limit if e is None else e.start()
+
+
 def _read(text: str, v: int, limit: int, grammar: bool) -> _Value:
+    # Depth 0 must read as operands joined by operators; prose marks where it
+    # does not. fail: a quote or bracket still open at the line end or the
+    # cap, or a mismatched closer (end then runs to the line end or the cap).
     r = _Value()
     n = len(text)
     limit = min(limit, n)
@@ -222,12 +237,10 @@ def _read(text: str, v: int, limit: int, grammar: bool) -> _Value:
     expect = True
     last_lit = False
     last_end = -1
-    plain = False
     first_op = ""
 
     def gap(lo: int, hi: int) -> bool:
-        # Depth 0 must read as operands joined by operators; False for prose.
-        nonlocal expect, last_lit, last_end, plain, first_op
+        nonlocal expect, last_lit, last_end, first_op
         if lo >= hi:
             return True
         if frames:
@@ -240,9 +253,8 @@ def _read(text: str, v: int, limit: int, grammar: bool) -> _Value:
             w = it.group()
             r.items += 1
             if w[0] in "-+*/%<>=!&|^~?:" or w in _OPWORDS:
-                if not first_op:
-                    first_op = w
-                    r.keep = plain and w in _KEEP
+                first_op = first_op or w
+                r.seen = True
                 expect = True
                 last_lit = False
             elif expect or it.start() != last_end:
@@ -252,11 +264,11 @@ def _read(text: str, v: int, limit: int, grammar: bool) -> _Value:
                 last_lit = False
                 if not r.first:
                     r.first = "word"
-                    plain = True
+                    r.plain = True
             last_end = it.end()
         return True
 
-    def stop(end: int, fail: bool, prose: bool = False) -> _Value:
+    def stop(end: int, fail: bool = False, prose: bool = False) -> _Value:
         r.end = end
         r.fail = fail
         r.prose = prose
@@ -267,7 +279,7 @@ def _read(text: str, v: int, limit: int, grammar: bool) -> _Value:
         if t is None:
             end = max(pos, limit)
             if not gap(pos, end):
-                return stop(end, False, True)
+                return stop(end, prose=True)
             r.capped = end < n and text[end] not in "\r\n"
             return stop(end, bool(frames))
         p = t.start()
@@ -285,46 +297,44 @@ def _read(text: str, v: int, limit: int, grammar: bool) -> _Value:
                 esc = True
             elif ch == "'" and p > v and _word(text[p - 1]):
                 if not gap(pos, p):
-                    return stop(p, False, True)
+                    return stop(p, prose=True)
                 if not frames:
                     last_end = p + 1
                 pos = p + 1
                 continue
         if not gap(pos, start):
-            return stop(start, False, True)
+            return stop(start, prose=True)
         if ch in "\"'`":
             delim = "\\" + ch if esc else ch
             bm = _BODY[delim].match(text, p + 1)
             be = bm.end() if bm else p + 1
             closed = text.startswith(delim, be)
             end = be + len(delim) if closed else be
-            key = False
+            lit = _Lit(start, start if esc else p)
             if frames:
                 f = frames[-1]
                 if f.kind == "{" and not text[f.arg : start].strip():
                     k = end
                     while k < n and text[k] in " \t":
                         k += 1
-                    key = k < n and text[k] == ":"
+                    lit.key = k < n and text[k] == ":"
                 elif f.lookup and f.first and not _KWARG.fullmatch(text, f.arg, start):
-                    key = True
+                    lit.key = True
                     f.first = False
-                f.lits.append(len(lits))
+                f.lits.append(lit)
             else:
                 r.items += 1
                 if not r.first:
                     r.first = "tick" if ch == "`" and start == v else "lit"
                 elif grammar and not expect and not last_lit:
-                    return stop(start, False, True)
+                    return stop(start, prose=True)
                 expect = False
                 last_lit = True
                 last_end = end
-            lits.append([start, start if esc else p, end, key, closed])
+            lits.append(lit)
+            r.seen = True
             if not closed:
-                k = be
-                while k < n and text[k] not in "\r\n":
-                    k += 1
-                return stop(k, True)
+                return stop(_line_end(text, be, n), True)
             pos = end
             continue
         if ch in "([{":
@@ -333,9 +343,10 @@ def _read(text: str, v: int, limit: int, grammar: bool) -> _Value:
             else:
                 r.items += 1
                 if p == last_end and not expect:
-                    plain = False
+                    if ch != "{" and not first_op and r.first == "word":
+                        r.plain = False
                 elif grammar and not expect:
-                    return stop(p, False, True)
+                    return stop(p, prose=True)
                 else:
                     expect = False
                     last_lit = False
@@ -354,11 +365,13 @@ def _read(text: str, v: int, limit: int, grammar: bool) -> _Value:
             pos = p + 1
             continue
         if ch in ")]}":
-            if not frames or frames[-1].closer != ch:
-                return stop(p, bool(frames))
+            if not frames:
+                return stop(p)
+            if frames[-1].closer != ch:
+                return stop(_line_end(text, p, limit), True)
             f = frames.pop()
             if f.kind == "sub" and len(f.lits) == 1 and not f.other:
-                lits[f.lits[0]][3] = True
+                f.lits[0].key = True
             if frames:
                 frames[-1].other = True
             else:
@@ -375,14 +388,12 @@ def _read(text: str, v: int, limit: int, grammar: bool) -> _Value:
         return stop(p, bool(frames) and ch in "\r\n")
 
 
-def _judge(
-    text: str, lits: list[list[Any]], check: Callable[[str], bool], skip: int
-) -> list[tuple[int, int, bool, bool]]:
-    out: list[tuple[int, int, bool, bool]] = []
+def _judge(text: str, lits: list[_Lit], check: Callable[[str], bool], skip: int) -> _Spans:
+    out: _Spans = []
     for lit in lits[skip:]:
-        if lit[3]:
+        if lit.key:
             continue
-        lm = _LITERAL.match(text, lit[1])
+        lm = _LITERAL.match(text, lit.quote)
         if lm is not None:
             s, e = lm.span("v")
             out.append((s, e, check(text[s:e]), True))
@@ -391,28 +402,29 @@ def _judge(
 
 def _expression(
     text: str, v: int, check: Callable[[str], bool], memo: dict[str, Any]
-) -> tuple[list[tuple[int, int, bool, bool]], bool]:
-    # (spans, today): today keeps the R4 output of the match as well.
-    # A value read before is not read again: the same start reuses the result
+) -> tuple[_Spans, bool]:
+    # (spans, today): today keeps the 0.9.0 output of the match as well. A
+    # value read before is not read again: the same start reuses the result
     # (key: SecretStr = ... has SecretStr as a key too), a key inside it keeps
-    # its R4 output, and past the cap only the new text is read.
+    # its 0.9.0 output, and past the cap only the new text is read.
     cover = memo.get("cover")
     if cover is not None and cover[0] <= v < cover[1]:
         if v == cover[0]:
-            same: tuple[list[tuple[int, int, bool, bool]], bool] = cover[3]
+            same: tuple[_Spans, bool] = cover[3]
             return same
         if not cover[2] or v + _CAP <= cover[1]:
             return [], True
         r = _read(text, cover[1], v + _CAP, False)
         memo["cover"] = (cover[0], max(r.end, cover[1] + 1), r.capped, cover[3])
-        if r.fail:
+        if r.fail and (r.lits or r.capped):
             return [(cover[1], r.end, True, True)], True
         return _judge(text, r.lits, check, 0), True
+    n = len(text)
     q = _QUOTE_CH.search(text, v, v + _CAP)
-    if q is None or text[q.start()] in "\r\n":
-        end = min(v + _CAP, len(text)) if q is None else q.start()
-        result: tuple[list[tuple[int, int, bool, bool]], bool] = ([], True)
-        memo["cover"] = (v, max(end, v + 1), q is None and end < len(text), result)
+    if q is not None and text[q.start()] in "\r\n" or q is None and v + _CAP >= n:
+        end = n if q is None else q.start()
+        result: tuple[_Spans, bool] = ([], True)
+        memo["cover"] = (v, max(end, v + 1), False, result)
         return result
     r = _read(text, v, v + _CAP, True)
     result = _decide(text, v, r, check)
@@ -420,20 +432,21 @@ def _expression(
     return result
 
 
-def _decide(
-    text: str, v: int, r: _Value, check: Callable[[str], bool]
-) -> tuple[list[tuple[int, int, bool, bool]], bool]:
+def _decide(text: str, v: int, r: _Value, check: Callable[[str], bool]) -> tuple[_Spans, bool]:
     lits = r.lits
-    if r.prose or not lits:
-        return [], True
-    first = lits[0]
-    if r.items == 1 and first[0] == v and not _word(text[v]):
-        return [], True
-    if r.fail:
+    if r.prose:
+        return (_judge(text, lits, check, 0) if r.seen else []), True
+    if r.fail and (lits or r.capped):
+        if lits and r.items == 1 and lits[0].start == v and not _word(text[v]):
+            return [], True
         return [(v, r.end, True, True)], False
-    if r.first == "tick" and first[0] == v:
+    if not lits:
+        return [], True
+    if r.items == 1 and lits[0].start == v and not _word(text[v]):
+        return [], True
+    if r.first == "tick" and lits[0].start == v:
         return _judge(text, lits, check, 1), True
-    return _judge(text, lits, check, 0), r.keep
+    return _judge(text, lits, check, 0), r.first == "word" and r.plain
 
 
 class AssignmentDetector(Detector):
