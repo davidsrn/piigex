@@ -123,9 +123,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Transcripts: an accented name next to its own ASCII email stayed partly in clear.
   `Ayşe Yılmaz <ayse.yilmaz@example.com>` became `Ayşe {{PERSON_1}} <{{EMAIL_1}}>`, and a
   later "Ayşe" or "José" was not redacted, because the person was spelled from the
-  email's local part. The person now takes the spelling written in the text, the ASCII
-  spelling stays a variant, and a second spelling (`Núñez` and `Nuñez`) is a variant
-  too. The map and `restore` give `Ayşe Yılmaz`. An all-caps name
+  email's local part. The person now takes its spelling from the text: from the first
+  name found with the same two words, or else the spelling seen most often for each
+  word. When that name, or the most frequent spelling, is ASCII, the email's spelling is
+  kept, as before. The ASCII spelling stays a variant, and other spellings (`Núñez` and
+  `Nuñez`) are variants too. The map and `restore` give `Ayşe Yılmaz`. An all-caps name
   (`AYŞE YILMAZ <ayse.yilmaz@example.com>`) takes a mixed-case spelling seen elsewhere,
   or is title-cased, the Turkish way when the name holds a Turkish letter.
 - Transcripts: a shortlog or identity line inside a JSON string inside a JSON value was

@@ -552,6 +552,12 @@ only after the map.
   from that identity line: `Ay\u015fe Y\u0131lmaz <ay@example.com>` in a tool
   output that is itself a JSON document registers nothing. The name is still redacted
   when another line names the person.
+- A person found from an email address (`jose.gomez@example.com`) is also matched in
+  every other spelling of its words seen in the text, even where that spelling belongs to
+  someone else. After `José Ruiz wrote.` and `Jose Gomez <jose.gomez@example.com>`, the
+  first line becomes `{{PERSON_1}} Ruiz wrote.`: "José" gets Jose Gomez's token, and
+  "Ruiz", which has no anchor, stays in clear as before. Nothing redacted before is left
+  in clear; only the token is shared.
 - Some identity lines name a place or a list instead of a person: a block of tab-separated
   counts such as `12<TAB>San Francisco` then `9<TAB>New York`, a two-field CSV row with a
   place and an email, or a mailing list with a person-like display name. These are
