@@ -71,6 +71,35 @@ def _read_scrub_input(path: str, *, as_json: bool, suffix: str) -> tuple[str, st
     return text, encoding
 
 
+def _is_dir(path: str) -> bool:
+    try:
+        return Path(path).is_dir()
+    except (OSError, ValueError):
+        return False
+
+
+def _path_error(
+    *,
+    read: str | None = None,
+    read_map: str | None = None,
+    write: str | None = None,
+    write_map: str | None = None,
+) -> str | None:
+    # Checked before anything is read or staged, so the message names the path
+    # instead of a bare "Permission denied" (what Windows says for a directory).
+    for what, path in (("", read), ("map ", read_map)):
+        if path and path != "-" and _is_dir(path):
+            return f"cannot read {what}{path}: is a directory"
+    for what, path in (("", write), ("map ", write_map)):
+        if not path or path == "-":
+            continue
+        if _is_dir(path):
+            return f"cannot write {what}{path}: is a directory; nothing written"
+        if not _is_dir(os.path.dirname(os.path.abspath(path))):
+            return f"cannot write {what}{path}: no such directory; nothing written"
+    return None
+
+
 def _load_json(text: str) -> tuple[Any, str | None]:
     # The parsed value, or None and the error for "piigex: invalid JSON input".
     try:
@@ -132,6 +161,10 @@ def _cmd_scrub(args: argparse.Namespace) -> int:
         scrubber = _build_scrubber(args)
     except SelectionError as exc:
         _err(exc.cli)
+        return 2
+    path_error = _path_error(read=args.input, write=args.output, write_map=args.map_path)
+    if path_error:
+        _err(path_error)
         return 2
     try:
         text, encoding = _read_scrub_input(
@@ -216,6 +249,10 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         scrubber = _build_scrubber(args)
     except SelectionError as exc:
         _err(exc.cli)
+        return 2
+    path_error = _path_error(read=args.input)
+    if path_error:
+        _err(path_error)
         return 2
     try:
         text, _ = _read_scrub_input(args.input, as_json=args.json, suffix="")
@@ -447,6 +484,10 @@ def _cmd_transcript(args: argparse.Namespace) -> int:
     if _same_file(args.map_path, args.output):
         _err("the map and the output must be different files")
         return 2
+    path_error = _path_error(read=args.input, write=args.output, write_map=args.map_path)
+    if path_error:
+        _err(path_error)
+        return 2
     refusal = _list_file_refusal(args)
     if refusal:
         _err(f"{refusal}; nothing written")
@@ -555,15 +596,24 @@ def _cmd_restore(args: argparse.Namespace) -> int:
     if _same_file(args.output, args.map_path):
         _err("refusing to write the output over the map")
         return 2
+    path_error = _path_error(read=args.input, read_map=args.map_path, write=args.output)
+    if path_error:
+        _err(path_error)
+        return 2
     try:
         raw_map = Path(args.map_path).read_bytes().decode("utf-8-sig", errors="surrogateescape")
-        token_map = json.loads(raw_map)
-        data = _read_input(args.input)
     except OSError as exc:
-        _err(f"cannot read: {exc.strerror or exc}")
+        _err(f"cannot read map {args.map_path}: {exc.strerror or exc}")
         return 2
+    try:
+        token_map = json.loads(raw_map)
     except ValueError as exc:
         _err(f"the map is not valid JSON: {exc}")
+        return 2
+    try:
+        data = _read_input(args.input)
+    except OSError as exc:
+        _err(f"cannot read {args.input}: {exc.strerror or exc}")
         return 2
     try:
         source = token_map.get("source_encoding") if isinstance(token_map, dict) else None

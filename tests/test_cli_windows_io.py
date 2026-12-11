@@ -347,6 +347,77 @@ def test_scrub_missing_input(cli: Any, tmp_path: Path) -> None:
 # --- messages that name the path ------------------------------------------------------------
 
 
+def test_messages_name_the_path(cli: Any, tmp_path: Path) -> None:
+    src = tmp_path / "in.txt"
+    src.write_bytes(TEXT.encode())
+    d = tmp_path / "d"
+    d.mkdir()
+    gone = tmp_path / "no" / "x.txt"
+    mp = tmp_path / "m.json"
+    mp.write_text(json.dumps({"piigex_map": 1, "tokens": {}}), encoding="utf-8")
+    cases: list[tuple[list[str], str]] = [
+        (["scrub", str(d)], f"cannot read {d}: is a directory"),
+        (["scrub", str(src), "-o", str(d)], f"cannot write {d}: is a directory; nothing written"),
+        (
+            ["scrub", str(src), "-o", str(gone)],
+            f"cannot write {gone}: no such directory; nothing written",
+        ),
+        (
+            ["scrub", str(src), "--map", str(d)],
+            f"cannot write map {d}: is a directory; nothing written",
+        ),
+        (
+            ["scrub", str(src), "--map", str(gone)],
+            f"cannot write map {gone}: no such directory; nothing written",
+        ),
+        (["scan", str(d)], f"cannot read {d}: is a directory"),
+        (["transcript", str(d)], f"cannot read {d}: is a directory"),
+        (
+            ["transcript", str(src), "-o", str(d)],
+            f"cannot write {d}: is a directory; nothing written",
+        ),
+        (
+            ["transcript", str(src), "-o", str(gone)],
+            f"cannot write {gone}: no such directory; nothing written",
+        ),
+        (
+            ["transcript", str(src), "--map", str(d)],
+            f"cannot write map {d}: is a directory; nothing written",
+        ),
+        (
+            ["transcript", str(src), "--map", str(gone)],
+            f"cannot write map {gone}: no such directory; nothing written",
+        ),
+        (["restore", str(d), "--map", str(mp)], f"cannot read {d}: is a directory"),
+        (["restore", str(src), "--map", str(d)], f"cannot read map {d}: is a directory"),
+        (
+            ["restore", str(src), "--map", str(gone)],
+            f"cannot read map {gone}: No such file or directory",
+        ),
+        (
+            ["restore", str(src), "--map", str(mp), "-o", str(d)],
+            f"cannot write {d}: is a directory; nothing written",
+        ),
+        (
+            ["restore", str(src), "--map", str(mp), "-o", str(gone)],
+            f"cannot write {gone}: no such directory; nothing written",
+        ),
+    ]
+    for args, message in cases:
+        r = cli(args)
+        assert (r.code, r.out, r.err) == (2, b"", f"piigex: {message}\n"), args
+        assert listing(tmp_path) == ["d", "in.txt", "m.json"], args
+        assert listing(d) == [], args
+
+
+def test_restore_missing_input_names_it(cli: Any, tmp_path: Path) -> None:
+    mp = tmp_path / "m.json"
+    mp.write_text(json.dumps({"piigex_map": 1, "tokens": {}}), encoding="utf-8")
+    missing = tmp_path / "reply.txt"
+    r = cli(["restore", str(missing), "--map", str(mp)])
+    assert (r.code, r.err) == (2, f"piigex: cannot read {missing}: No such file or directory\n")
+
+
 # --- an empty selection ---------------------------------------------------------------------
 
 
