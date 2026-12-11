@@ -477,6 +477,13 @@ only after the map.
   "day". After a greeting ("Hei Dag Hansen,") it is found.
 - A surname spelled like a title, as in "Pan Jan Pan przyszedł", is redacted in the full
   name only. "Pan" alone stays, since it is also the title.
+- A name made only of titles (`Mr`, `Dr`, `Frau`, `Domnul` and the other common titles)
+  is never registered, and a title that leads a name ("Mr Popescu") is no alias on its
+  own, so a later "Mr" stays. A person whose surname is "Herr" or "Frau" is therefore not
+  found from the title alone; pass them with `--name`. A title inside a longer name
+  ("Dear Mr Rose,") still counts as part of that name.
+- A few dotted titles after a greeting leave the surname in clear: `Dear Mx. Popescu,`,
+  `Bonjour Mme. Popescu,` and `Dear Mr. Rose,`. Pass the name with `--name`.
 - The Turkish titles written after the name, "Hanım" and "Bey", are not covered.
 - The Nordic one-line sign-off "Mvh Ingrid" is not covered. The name has to be on the
   line after "Mvh".

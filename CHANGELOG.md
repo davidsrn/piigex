@@ -15,6 +15,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   unknown names first. The CLI message for unknown detectors now names its flag,
   `--detectors`. A `min_feasibility` that is not a string raises a `TypeError`.
 
+### Fixed
+
+- Transcripts: a title on its own is no longer registered as a person. `Dear Mr.
+  Popescu,` in a JSON message or an unlabelled text line registered "Mr", so every
+  later "Mr" became a token. A name found from titles alone (`Mr`, `Mrs`, `Ms`, `Mx`,
+  `Dr`, `Prof`, `Sir`, `Madam`, `Herr`, `Frau`, `Sr`, `Sra`, `Srta`, `Mme`, `Mlle`,
+  `Dott`, `Sig`, `Dl`, `Dna`, `Dhr`, `Mevr`, `Domnul`, `Doamna`) is now skipped, and a
+  title that leads a longer name (`Dear Mr Popescu,`) is no alias of its own. Titles
+  that are also names in some language (`Pan`, `Pani`, `Sayın`, `Dona`, `Doña`) are
+  not on the list, and a name you pass with `--name` always registers. Known limits:
+  a surname that is "Herr" or "Frau" is not found from a title alone, so pass it with
+  `--name`; `Dear Mx. Popescu,`, `Bonjour Mme. Popescu,` and `Dear Mr. Rose,` still
+  leave the surname in clear.
+
 ## [0.9.0] - 2026-12-10
 
 ### Added

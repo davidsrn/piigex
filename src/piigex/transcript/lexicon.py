@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unicodedata
+from collections.abc import Iterable
 from functools import lru_cache
 
 
@@ -454,6 +455,17 @@ ADDRESSEES = _words(
     """
 )
 
+# Titles that are never a name of their own. A candidate made only of them is no person, and
+# none of them is a single-word alias of a longer name it leads. They match exactly, with a
+# trailing dot stripped; a title that is also a name in some pack ("Pan", "Sayın", "Dona",
+# and "Doña", which key() folds to "dona") is not listed.
+CORE_TITLES = _words(
+    """
+    Mr Mrs Ms Mx Dr Prof Sir Madam Herr Frau Sr Sra Srta Mme Mlle Dott Sig Dl Dna Dhr Mevr
+    Domnul Doamna
+    """
+)
+
 LABEL_STOPLIST = (
     _words(
         """
@@ -798,6 +810,15 @@ def is_function_word(word: str) -> bool:
 
 def is_stop(word: str) -> bool:
     return key(word) in _STOP_KEYS
+
+
+def is_core_title(word: str) -> bool:
+    return (word[:-1] if word.endswith(".") else word) in CORE_TITLES
+
+
+def is_title_only(words: Iterable[str]) -> bool:
+    words = tuple(words)
+    return bool(words) and all(is_core_title(w) for w in words)
 
 
 def is_hard_stop(word: str) -> bool:
