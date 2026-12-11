@@ -1,0 +1,23 @@
+{
+  "piigex_map": 1,
+  "source_encoding": "cp1252",
+  "tokens": {
+    "{{CREDIT_CARD_1}}": {
+      "kind": "intl_credit_card",
+      "value": "4111111111111111"
+    },
+    "{{EMAIL_1}}": {
+      "kind": "intl_email",
+      "value": "marta.nunez@example.com"
+    },
+    "{{PERSON_1}}": {
+      "aliases": [
+        "Marta",
+        "Núñez"
+      ],
+      "kind": "person",
+      "value": "Marta Núñez"
+    }
+  },
+  "warning": "Contains the original values. Keep it local."
+}

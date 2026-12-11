@@ -11,6 +11,7 @@ from urllib.parse import quote, quote_plus
 
 from piigex._fold import fold_text
 from piigex._valuemap import MAP_WARNING, TOKEN_RE
+from piigex._version import PIIGEX_VERSION
 from piigex.core import Scrubber
 from piigex.detectors import get_registry
 from piigex.detectors.base import Detector
@@ -92,7 +93,12 @@ class ValueStore:
             if entry.kind == "person":
                 item["aliases"] = list(entry.aliases)
             tokens[tok] = item
-        return {"piigex_map": 1, "warning": MAP_WARNING, "tokens": tokens}
+        return {
+            "piigex_map": 1,
+            "piigex_version": PIIGEX_VERSION,
+            "warning": MAP_WARNING,
+            "tokens": tokens,
+        }
 
 
 @dataclass
@@ -346,6 +352,9 @@ class Registry:
 
     def _merge(self, names: Sequence[NameCandidate], keep: Iterable[str] = ()) -> None:
         kept = {k for k in map(name_key, keep) if k}
+        # A candidate made only of core titles ("Mr", "Frau Dr") is no person, unless it is a
+        # seed. A candidate holding any other word is left as it is, so no name word is lost.
+        names = [c for c in names if c.strength == "seed" or not lx.is_title_only(c.words)]
         groups: dict[str, list[NameCandidate]] = {}
         for c in sorted(names, key=lambda c: c.order):
             groups.setdefault(_norm(c.name), []).append(c)
@@ -569,7 +578,13 @@ class Registry:
                 last_at -= 1
             last = " ".join(toks[last_at:])
             core = toks[-1] if last_at < len(toks) - 1 else last
+            # A core title that leads the name ("Mr Popescu") is no alias of its own, so a later
+            # "Mr Ion" keeps its "Mr". In the surname place ("Ion Frau") it is a name word, and
+            # a seed keeps every alias it had.
+            leads = (first,) if not p.seed and lx.is_core_title(first) else ()
             for w in dict.fromkeys((first, last, core)):
+                if w in leads:
+                    continue
                 # Only a person found through the common-surname exception loses the
                 # single-word alias; anyone else keeps the alias they had before it.
                 if (

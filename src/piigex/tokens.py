@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from piigex._valuemap import MAP_WARNING
+from piigex._version import PIIGEX_VERSION
 
 
 class TokenMap:
@@ -47,7 +48,12 @@ class TokenMap:
             tok: {"kind": name, "value": value}
             for tok, (name, _normalized, value) in sorted(self._values.items())
         }
-        return {"piigex_map": 1, "warning": MAP_WARNING, "tokens": tokens}
+        return {
+            "piigex_map": 1,
+            "piigex_version": PIIGEX_VERSION,
+            "warning": MAP_WARNING,
+            "tokens": tokens,
+        }
 
     def reset(self) -> None:
         self._counters.clear()

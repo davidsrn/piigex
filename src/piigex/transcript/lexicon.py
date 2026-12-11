@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unicodedata
+from collections.abc import Iterable
 from functools import lru_cache
 
 
@@ -447,10 +448,32 @@ LABEL_ROLE_WORDS = _words(
     """
 )
 
+# Assistants whose name is no person's name. They count only as role labels, matched
+# with casefold() and no accent folding: a speaker label or a greeting made of them
+# registers no person. Assistant names that people also have (Siri, Alexa, Bard, which
+# folds to Bård) are left out, since a leak is worse than a lost label.
+ASSISTANT_NAMES = _words(
+    """
+    perplexity cursor qwen
+    """
+)
+
 ADDRESSEES = _words(
     """
     all everyone team guys folks there world sir madam customer friend todos equipo tous alle
     tutti pessoal allemaal
+    """
+)
+
+# Titles that are never a name of their own. A candidate made only of them is no person, and
+# none of them is a single-word alias of a longer name it leads, unless that name is a seed.
+# They match exactly, with a trailing dot stripped. A title that is also a name is not
+# listed: a pack name ("Pan", "Sayın", "Dona", and "Doña", which key() folds to "dona") or a
+# given name ("Sig", as in Sigurd or Sigrid).
+CORE_TITLES = _words(
+    """
+    Mr Mrs Ms Mx Dr Prof Sir Madam Herr Frau Sr Sra Srta Mme Mlle Dott Dl Dna Dhr Mevr
+    Domnul Doamna
     """
 )
 
@@ -760,6 +783,7 @@ _NOALIAS_SURNAME_KEYS = frozenset(key(w) for w in NOALIAS_SURNAMES)
 _KNOWN_SURNAME_KEYS = _COMMON_SURNAME_KEYS | _NOALIAS_SURNAME_KEYS
 _LABEL_STOP_KEYS = frozenset(key(w) for w in LABEL_STOPLIST)
 _ROLE_KEYS = frozenset(key(w) for w in ROLE_WORDS | LABEL_ROLE_WORDS)
+_ASSISTANT_FOLDS = frozenset(w.casefold() for w in ASSISTANT_NAMES)
 _MAILBOX_STOP_KEYS = frozenset(key(w) for w in MAILBOX_STOPLIST)
 _ORG_KEYS = frozenset(key(w) for w in ORG_WORDS - _ORG_SHORT)
 _PLACEHOLDER_KEYS = frozenset(key(w) for w in PLACEHOLDER_NAMES)
@@ -800,6 +824,15 @@ def is_stop(word: str) -> bool:
     return key(word) in _STOP_KEYS
 
 
+def is_core_title(word: str) -> bool:
+    return (word[:-1] if word.endswith(".") else word) in CORE_TITLES
+
+
+def is_title_only(words: Iterable[str]) -> bool:
+    words = tuple(words)
+    return bool(words) and all(is_core_title(w) for w in words)
+
+
 def is_hard_stop(word: str) -> bool:
     return key(word) in _HARD_STOP_KEYS
 
@@ -829,7 +862,7 @@ def is_windows_folder(name: str) -> bool:
 
 
 def is_role_label(word: str) -> bool:
-    return key(word) in _ROLE_KEYS
+    return key(word) in _ROLE_KEYS or word.casefold() in _ASSISTANT_FOLDS
 
 
 def is_label_stop(word: str) -> bool:

@@ -3,6 +3,7 @@ from __future__ import annotations
 import bisect
 import csv
 import getpass
+import heapq
 import re
 import socket
 import subprocess
@@ -773,6 +774,20 @@ PACK_SALUTATION = re.compile(
     + r"))(?:[ \t]{0,3},)?[ \t]{1,3}",
     re.MULTILINE,
 )
+# After a greeting of a pack with greeting titles (pl, cs), a title and one surname name the
+# surname alone: "Cześć Pani Kowalska," registers "Kowalska" and the title stays in clear.
+_GREETING_TITLE = re.compile(
+    r"(?i:"
+    + "|".join(
+        re.escape(t)
+        for t in sorted(
+            {t for p in _packs.PACKS for t in p.greeting_titles}, key=lambda t: (-len(t), t)
+        )
+    )
+    + r")[ \t]{1,3}"
+)
+_TITLED_PACKS = frozenset(p.code for p in _packs.PACKS if p.greeting_titles)
+_TITLE_STOPS = frozenset(lx.key(w) for p in _packs.PACKS for w in p.title_stops)
 _TR_SUFFIX = re.compile(r"(?<=[^\W\d_]{2})['’][^\W\d_]{1,9}\Z")
 
 
@@ -780,6 +795,17 @@ LABEL_TIMESTAMP = re.compile(r"\[[0-9][0-9:.APMapm ]{0,20}\][ \t]{0,3}")
 LABEL_BOLD = re.compile(r"\*\*([^*:\n]{1,60}):\*\*")
 LABEL_HEADING = re.compile(r"#{1,6}[ \t]{1,3}([^\n#]{1,60})$")
 LABEL_COLON = re.compile(r"([^:\n]{1,60}):(?:[ \t]|$)")
+# A speaker label that a greeting may follow on its line ("User: Dear Ion Popescu,"): one
+# to three words of letters, ".", "'" or "-" that start with a letter, the last of which
+# may be one to three digits after a word ("Speaker 1").
+_LABEL_WORD = r"[^\W\d_](?:[^\W\d_]|[.'’-])*"
+LABEL_WORDS = re.compile(
+    _LABEL_WORD + r"(?:[ \t]+" + _LABEL_WORD + r")?(?:[ \t]+(?:" + _LABEL_WORD + r"|[0-9]{1,3}))?"
+)
+# The greeting readers at the end of such a label: the same patterns without the "^",
+# which with MULTILINE does not match at a position in the middle of a line.
+LABEL_SALUTATION = re.compile(SALUTATION.pattern.removeprefix("^"))
+LABEL_PACK_SALUTATION = re.compile(PACK_SALUTATION.pattern.removeprefix("^"))
 
 GIT_IDENTITY = re.compile(
     r"^[ \t]{0,8}(?i:author|co-authored-by|signed-off-by|committer):[ \t]{0,12}([^<\n]{1,100})<",
@@ -858,6 +884,8 @@ PROMPTS: tuple[re.Pattern[str], ...] = (
         _ESC + r"\][012];" + _PU + "@" + _PH + r"(?:[: \t][^\x07\x1b\\\n]{0,200})?" + _OSC_END
     ),
 )
+# zsh shows only the last folder outside the home directory: `ana@Anas-MacBook-Pro project %`.
+WORD_PROMPT = re.compile(_PFX + _AT + r"[ \t]" + _C + r"[\w.+-]{1,100}[ \t][%$#]", re.MULTILINE)
 
 # scp, sftp and rsync count only where a command starts: at the start of a line (after an
 # optional indent and list marker), or after a prompt character ($ % # >), a backtick, a shell
@@ -1055,6 +1083,10 @@ PATTERNS: tuple[re.Pattern[str], ...] = (
     TEXT_PAIR,
     _BRACKET,
     _QUOTED,
+    WORD_PROMPT,
+    LABEL_WORDS,
+    LABEL_SALUTATION,
+    LABEL_PACK_SALUTATION,
 )
 
 
@@ -1151,7 +1183,7 @@ def iter_contexts(text: str) -> Iterator[ContextHit]:
                     idx == _ENCODED,
                     soft,
                 )
-    prompts = PROMPTS if "@" in text else ()
+    prompts = (*PROMPTS, WORD_PROMPT) if "@" in text else ()
     for pat in prompts:
         for m in pat.finditer(text):
             u, h = m.group("u"), m.group("h")
@@ -1545,7 +1577,7 @@ def _pack_honorific(
     _add_weak(out, parsed, order, "honorific", max_words=3, scope=scope)
 
 
-def _pack_cue_names(seg: Segment, out: list[NameCandidate]) -> None:
+def _pack_cue_names(seg: Segment, out: list[NameCandidate], labels: Sequence[int]) -> None:
     if not _PACKS:
         return
     text = seg.text
@@ -1618,12 +1650,14 @@ def _pack_cue_names(seg: Segment, out: list[NameCandidate]) -> None:
             if same != split:
                 _pack_honorific(toks[:same], cue, scope, order, found, exempt=False)
         out.extend(replace(c, order=order) for c in found)
-    for m in PACK_SALUTATION.finditer(text):
+    for m in _greetings(PACK_SALUTATION, LABEL_PACK_SALUTATION, text, labels):
         scope = _scope("salutations", m.group("c"))
         if scope is None:
             continue
+        if scope.codes & _TITLED_PACKS:
+            _greeting_title(text, m.end(), scope, _order(seg, m.end()), out)
         parsed = parse_name(read_tokens(text, m.end()), strict=True)
-        if parsed is None:
+        if parsed is None or _to_role(parsed):
             continue
         q = parsed.end
         while q < len(text) and text[q] in " \t":
@@ -1632,6 +1666,78 @@ def _pack_cue_names(seg: Segment, out: list[NameCandidate]) -> None:
             continue
         parsed = _pack_parsed(parsed, scope)
         _add_weak(out, parsed, _order(seg, m.end()), "salutation", max_words=3, scope=scope)
+
+
+# "Cześć Pani Kowalska," and "Dobrý den, pane Novák,": one capitalised word after the title,
+# then ",", "!", "." or the line end, as for the other greetings. A stop word or a role
+# ("Panie Dyrektorze") is no name; the pack's ambiguous names ("Róża") are.
+def _greeting_title(
+    text: str, pos: int, scope: _Scope, order: Order, out: list[NameCandidate]
+) -> None:
+    t = _GREETING_TITLE.match(text, pos)
+    if t is None:
+        return
+    toks = read_tokens(text, t.end(), limit=1)
+    if not toks:
+        return
+    word, _start, end = toks[0]
+    q = end
+    while q < len(text) and text[q] in " \t":
+        q += 1
+    if q < len(text) and text[q] not in ",!.\r\n":
+        return
+    k = lx.key(word)
+    if (
+        not is_name_word(word, strict=True)
+        or lx.is_stop(word)
+        or lx.is_common(word)
+        or scope.is_hard(word)
+        or scope.is_common(word)
+        or k in scope.calendar
+        or k in _TITLE_STOPS
+    ):
+        return
+    parsed = _pack_parsed(parse_name(toks, strict=True), scope)
+    _add_weak(out, parsed, order, "salutation", max_words=1, scope=scope)
+
+
+# Where the message starts on each line that opens with a speaker label, as _label_of
+# reads it but without headings and only for labels of LABEL_WORDS. Each line is read once.
+def _label_end(line: str) -> int | None:
+    t = LABEL_TIMESTAMP.match(line)
+    start = t.end() if t else 0
+    m = LABEL_BOLD.match(line, start)
+    if m is None:
+        if LABEL_HEADING.match(line, start):
+            return None
+        m = LABEL_COLON.match(line, start)
+    if m is None or not LABEL_WORDS.fullmatch(m.group(1).strip()):
+        return None
+    return m.end()
+
+
+def _label_ends(text: str) -> list[int]:
+    if ":" not in text:
+        return []
+    ends = []
+    for off, line in _lines(text):
+        end = _label_end(line)
+        if end is not None:
+            ends.append(off + end)
+    return ends
+
+
+# The greetings at line start and those right after a speaker label, in text order.
+def _greetings(
+    at_line: re.Pattern[str], after_label: re.Pattern[str], text: str, labels: Sequence[int]
+) -> Iterator[re.Match[str]]:
+    labelled = (m for m in (after_label.match(text, pos) for pos in labels) if m)
+    return heapq.merge(at_line.finditer(text), labelled, key=lambda m: m.start())
+
+
+# A greeting to an assistant ("Hi Qwen,") names no person.
+def _to_role(parsed: ParsedName) -> bool:
+    return all(lx.is_role_label(w) for w in parsed.words)
 
 
 def _cue_names(seg: Segment, out: list[NameCandidate]) -> None:
@@ -1685,9 +1791,10 @@ def _cue_names(seg: Segment, out: list[NameCandidate]) -> None:
             parsed,
             partial(_add_weak, order=order, rule="honorific", max_words=3),
         )
-    for m in SALUTATION.finditer(text):
+    labels = _label_ends(text)
+    for m in _greetings(SALUTATION, LABEL_SALUTATION, text, labels):
         parsed = parse_name(read_tokens(text, m.end()), strict=True)
-        if parsed is None:
+        if parsed is None or _to_role(parsed):
             continue
         q = parsed.end
         while q < len(text) and text[q] in " \t":
@@ -1707,7 +1814,7 @@ def _cue_names(seg: Segment, out: list[NameCandidate]) -> None:
         c = _identity_check(parsed, _order(seg, m.end()), "intro_from")
         if c is not None:
             out.append(c)
-    _pack_cue_names(seg, out)
+    _pack_cue_names(seg, out, labels)
 
 
 def _lines(text: str) -> Iterator[tuple[int, str]]:
@@ -1798,7 +1905,11 @@ def _speaker_labels(segments: Sequence[Segment], out: list[NameCandidate]) -> No
     if len(stats) < 2:
         return
     for stat in stats.values():
-        if stat.count >= 2 and acceptable(stat.parsed.words, lexicon=True, plurals=True):
+        if (
+            stat.count >= 2
+            and not _to_role(stat.parsed)
+            and acceptable(stat.parsed.words, lexicon=True, plurals=True)
+        ):
             _add_name(out, stat.parsed, "strong", stat.order, "label", lexicon=True)
 
 

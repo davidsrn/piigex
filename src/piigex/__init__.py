@@ -1,9 +1,9 @@
 """Detect and redact structured PII with regex and checksum validation."""
 
-from importlib.metadata import PackageNotFoundError, version
 from typing import TYPE_CHECKING, Any
 
 from piigex._valuemap import restore
+from piigex._version import PIIGEX_VERSION
 from piigex.core import Scrubber, clean, clean_json, scan, scan_json
 from piigex.tokens import TokenMap
 from piigex.types import Match
@@ -43,7 +43,4 @@ def __dir__() -> list[str]:
     return sorted(set(globals()) | _LAZY)
 
 
-try:
-    __version__ = version("piigex")
-except PackageNotFoundError:  # pragma: no cover
-    __version__ = "0.0.0+unknown"
+__version__ = PIIGEX_VERSION

@@ -1,1 +1,2 @@
 tests/fixtures/transcripts/** -text
+tests/fixtures/maps_090/** -text

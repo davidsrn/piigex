@@ -53,7 +53,7 @@ objects and returns them in `result.data`. See
 | Format | Detected when | Examples |
 |---|---|---|
 | `jsonl` | the file ends in `.jsonl`, or most non-blank lines are JSON objects | Claude Code sessions, Codex CLI sessions |
-| `json` | the whole input is one JSON object or array | ChatGPT `conversations.json`, Claude.ai exports, a list of `{"role", "content"}` messages |
+| `json` | the whole input is one JSON object or array | ChatGPT `conversations.json`, Claude.ai exports, a list of `{"role", "content"}` messages, where `content` is a string or a list of `text`, `input_text` or `output_text` blocks |
 | `text` | anything else | plain chat logs, markdown exports |
 
 JSON is edited in place: only string values that change are rewritten, so key order,
@@ -64,12 +64,19 @@ counted in the report.
 
 ### Encodings
 
+These rules apply to every command: `transcript`, `restore`, `scrub` and `scan`. The
+differences for `scrub` and `scan` are in the last item.
+
 - Input is read as UTF-8, with or without a byte order mark. UTF-16 and UTF-32 are read
   when the file starts with their byte order mark (Windows PowerShell 5 writes UTF-16
   this way). The output is written in the same encoding, with the same mark.
+- A leading run of byte order marks, such as the two U+FEFF that Windows PowerShell 5
+  can put in front of piped UTF-8, counts as one mark. It is kept in the output byte
+  for byte and skipped before the format is detected and the input parsed, so the
+  first JSONL line still parses. A U+FEFF anywhere else is left alone.
 - A file that is not valid UTF-8 is scored. When it decodes cleanly as Windows-1252
   and has more bytes that are invalid in UTF-8 than valid UTF-8 multi-byte characters
-  (a leading UTF-8 byte order mark does not count), it is read as Windows-1252, which
+  (leading UTF-8 byte order marks do not count), it is read as Windows-1252, which
   is common for older Windows logs. A few valid-looking pairs such as "É" before a
   no-break space or a curly quote do not change that. The note "input read as
   Windows-1252" is printed and the output is written as Windows-1252, after the byte
@@ -101,6 +108,14 @@ counted in the report.
   written. This is usually UTF-16 or UTF-32 without a byte order mark, or a binary
   file. A UTF-16 or UTF-32 file whose length does not fit the encoding is refused
   the same way.
+- `scrub` and `scan` decode their input with the same rules, and `scrub` writes it
+  back the same way and records `source_encoding` in its map. They have no leak
+  audit, so stray bytes are kept without the `stray_bytes` check. They keep NUL
+  characters and refuse only input of at least 8 bytes without a UTF-16 or UTF-32
+  byte order mark where more than half of the bytes at one position in every 2 or
+  every 4 are NUL, as in UTF-16 or UTF-32 without a mark. Leading UTF-8 byte order
+  marks are skipped before this check. With `--json` they take UTF-8, with or without a byte
+  order mark, or UTF-16 or UTF-32 with one, and write UTF-8.
 
 ## What is redacted
 
@@ -108,9 +123,10 @@ counted in the report.
   name alone, any case, with accents removed, ALL CAPS, joined by `_`, `-` or `.`
   (`Marta_Nunez_CV.pdf`), and inside JSON or URL escapes.
 - Account names in `C:\Users\<name>\`, `/home/<name>/`, `/Users/<name>/`, shell prompts
-  such as `mnunez@workbox:~$` and GitHub noreply addresses, and in Claude Code project
-  folder names (`C--Users-mnunez-repo`) once the account is known. An account that matches a person (`mnunez` for Marta
-  Núñez) gets that person's token.
+  such as `mnunez@workbox:~$` or `ana@Anas-MacBook-Pro project %` and GitHub noreply
+  addresses, and in Claude Code project folder names (`C--Users-mnunez-repo`) once the
+  account is known. An account that matches a person (`mnunez` for Marta Núñez) gets
+  that person's token.
 - Host names from shell prompts, Windows default names (`DESKTOP-AB12CD3`) and names
   ending in `.local`, `.lan`, `.internal`, `.corp` or `.home.arpa`.
   `ssh`, `mosh`, `scp`, `sftp` and `rsync` targets give `{{USER_n}}@{{HOST_n}}`:
@@ -205,9 +221,16 @@ languages, an "I am" form needs at least two name words, so "Jestem Anna" regist
 nothing. Turkish has no "I am" cue because "ben" is also an English given name, and the
 bare Turkish "adım" counts only at the start of a line or after `.`, `!`, `?`, `,` or `:`,
 since it also means "step". "Pan" and "Pani" need two name words, which keeps "the Pan
-Pacific" out. A name after one of these titles ends where a title of any language starts a
-new name, so "Pan Jan Nowak Domnul Ion Popescu" gives two people. A title with no name word
-after it is read as a surname: "Pan Jan Pan przyszedł" registers "Jan Pan".
+Pacific" out. Right after a Polish or Czech greeting one surname is enough: "Cześć Pani
+Kowalska,", "Dzień dobry, Panie Nowak," and "Dobrý den, pane Novák," register the surname,
+the title stays in clear, and a later "Kowalska" is redacted too. The surname has to be
+capitalised and followed by `,`, `!`, `.` or the line end. A listed role, the cities Warszawa,
+Kraków, Praha and Brno, or a common word after the title ("Szanowny Panie Dyrektorze,",
+"Szanowna Pani Senator,", "Cześć Pani Doktor,") registers nothing. Other place names
+register as a surname ("Cześć Pani Gdańsk," redacts "Gdańsk"). A name after one of
+these titles ends where a title of any language starts a new name, so "Pan Jan Nowak
+Domnul Ion Popescu" gives two people. A title with no name word after it is read as a
+surname: "Pan Jan Pan przyszedł" registers "Jan Pan".
 
 Each of these languages has its own weekdays, months, nationalities, words for "everyone"
 and "world", polite pronouns and about 300 common words. They are checked only after that
@@ -226,13 +249,17 @@ without the ending.
 Speaker labels that are the word for "user" or "assistant" in one of these languages
 ("Użytkownik:", "Asystent:", "Kullanıcı:", "Käyttäjä:", "Användare:", "Bruker:",
 "Utilizator:", also written without diacritics) count as role labels, like "User:". They
-never register as people.
+never register as people. So do the assistant names Perplexity, Cursor and Qwen:
+"Qwen:" stays in clear, and a greeting to one of them ("Hi Qwen,") registers nothing.
+Assistant names that people also have, such as Siri, Alexa or Bard, are read as names,
+so a "Siri:" label can become a token.
 
 ## What is not redacted
 
 - Names with no anchor. A name is found from a self-introduction ("my name is", "me
   llamo", "je m'appelle" and so on in fifteen languages, see [Languages](#languages)), a
-  greeting or sign-off, an honorific, a speaker label in a plain-text log, a git `Author:`
+  greeting at the start of a line or right after a speaker label (`User: Hi Ion,`), a
+  sign-off, an honorific, a speaker label in a plain-text log, a git `Author:`
   line, a name field in JSON, an identity line (see [Identity lines](#identity-lines)), or
   `--name`. A name that is only mentioned ("Ana Ruiz asked me") is not found
   unless you pass it with `--name`. Finding names without an anchor needs a language
@@ -408,6 +435,7 @@ With `--map FILE` (or `result.token_map` in Python) you get a JSON file like thi
 ```json
 {
   "piigex_map": 1,
+  "piigex_version": "1.0.0",
   "tokens": {
     "{{ES_DNI_1}}": {"kind": "es_dni", "value": "12345678Z"},
     "{{PERSON_1}}": {"kind": "person", "value": "Marta Núñez", "aliases": ["Marta", "Núñez"]},
@@ -429,8 +457,10 @@ was redacted before), their numbers are reserved: the first new person is
 `{{PERSON_2}}` when `{{PERSON_1}}` is already in the text, and `restore` leaves the old
 literal alone.
 
-When the input was not plain UTF-8 the map also has a `source_encoding` key (see
-[Encodings](#encodings)).
+`piigex_version` is the version that wrote the map. Maps from 0.9.0 have no such key, and
+`restore` reads them the same way. When the input was not plain UTF-8 the map also has a
+`source_encoding` key (see [Encodings](#encodings)). `restore` ignores keys it does not
+know. See [stability.md](stability.md) for what stays the same across 1.x.
 
 Without `--map`, no map is written and piigex says on stderr that the output cannot be
 restored.
@@ -456,7 +486,8 @@ pass the names you know with `--name` or `--names-file`.
 Audit warnings are never fatal. They count known names found in JSON keys or inside
 opaque blobs, valid identifiers inside blobs, and common-word names or short accounts
 that were deliberately left in place. `--report` prints the full report as JSON on
-stderr. It holds counts and kinds only, never the values.
+stderr. It holds counts and kinds only, never the values. `piigex_version` and
+`stdnum_version` in the report say which versions of piigex and python-stdnum ran.
 
 ## Command-line reference
 
@@ -523,16 +554,40 @@ only after the map.
   revisited with the transcript precision profile.
 - Names need an anchor (see above). Pass people who are only mentioned with `--name`
   or a names file.
-- A greeting or sign-off after a speaker label on the same line is not read
-  (`User: Hi Jo Park, thanks.`); put the name on its own line or pass it with `--name`.
+- A greeting is read at the start of a line or right after a speaker label of one to
+  three words (`User: Hi Jo Park,`, `**Assistant:** Dear Ana Ruiz,`, `[10:42] Ana:
+  Cześć Pani Kowalska,`, `Speaker 1: Hi Ion,`). It is not read after a label with no
+  space after the colon (`User:Hi Ion,`), after a `> ` quote marker or a list bullet,
+  after a WhatsApp-style `12/03/2026, 10:42 - Ana Ruiz:` prefix, or in the middle of a
+  sentence (`Thanks, and hi Ion,`). Put the name on its own line or pass it with
+  `--name`. A label holding `/`, `@`, `=` or another sign is no label here, but file
+  and host names with a dot (`app.py:`, `workbox.local:`) can count as one.
+- Greetings use first names and labels use full names, so in `Ana Ruiz: Hi Ion,` and
+  `Ion Popescu: Hi Ana,` with each label seen once, only "Ion" and "Ana" register and
+  the surnames stay in clear. In a plain-text log, a label seen at least twice, next to
+  another label, registers in full. Labels inside JSON messages never register, so
+  `Marta Núñez: Hi Ion,` in a JSON message leaves "Núñez" in clear however often it
+  appears.
 - Inflected later mentions are not found. After "Nazywam się Anna Kowalska", the forms
   "Kowalskiej" and the vocative "Anno" stay; after "Olen Aino Virtanen", so does
-  "Virtasen".
+  "Virtasen". A greeting in the vocative works the other way round: "Dobrý den, pane
+  Nováku," registers "Nováku", and a later "Novák" stays; "Cześć Pani Basiu," registers
+  "Basiu", and a later "Basia" stays.
 - A first name that is a common word in one of the first seven languages stays missed
   after an "I am" cue: "Jeg er Dag Hansen" registers nothing, because "dag" is Dutch for
   "day". After a greeting ("Hei Dag Hansen,") it is found.
 - A surname spelled like a title, as in "Pan Jan Pan przyszedł", is redacted in the full
   name only. "Pan" alone stays, since it is also the title.
+- A name made only of titles (`Mr`, `Dr`, `Frau`, `Domnul` and the other common titles)
+  is never registered, and a title that leads a name ("Mr Popescu") is no alias on its
+  own, so a later "Mr" stays. A person whose surname is "Herr" or "Frau", or whose given
+  name is "Herr", is therefore not found from the title alone; pass them with `--name`.
+  Names from `--name` and `--self` keep every alias. A title inside a longer name ("Dear
+  Mr Rose,") still counts as part of that name. "Sig" is left off the list on purpose,
+  since it is also a given name (Sigurd, Sigrid), so "Caro Sig. Popescu," still redacts
+  "Sig".
+- A few dotted titles after a greeting leave the surname in clear: `Dear Mx. Popescu,`,
+  `Bonjour Mme. Popescu,` and `Dear Mr. Rose,`. Pass the name with `--name`.
 - The Turkish titles written after the name, "Hanım" and "Bey", are not covered.
 - The Nordic one-line sign-off "Mvh Ingrid" is not covered. The name has to be on the
   line after "Mvh".
@@ -589,3 +644,10 @@ only after the map.
   first, or redact UTF-8 input.
 - `restore` works on text. Restoring a value that contains quotes or backslashes into a
   JSON file can make the JSON invalid.
+- In a generic message list, only the `text` of `text`, `input_text` and `output_text`
+  blocks and bare strings directly under `content` are read as conversation. Some other
+  chat shapes are read as machine text, so a self-introduction in them registers nothing:
+  LangChain `type`/`data` dumps (they have no `role`), Gemini `parts`, an Anthropic
+  top-level `system` field, OpenAI Assistants `{"type": "text", "text": {"value": ...}}`
+  objects, and image and file blocks. Identifiers and known names in them are still
+  redacted. Pass people named there with `--name`.

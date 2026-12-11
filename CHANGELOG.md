@@ -7,6 +7,73 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Stability policy.** [docs/stability.md](docs/stability.md) says what stays the same
+  across 1.x: the public API, detector and token names, the token format, the map format
+  from 0.9.0, and the documented CLI flags and report keys. It also lists what may change
+  in a minor release, the deprecation rule and the supported Python versions. Python 3.10
+  reached its end of life in October 2026 and is still supported in 1.0.
+- **`piigex --version`** prints the piigex and python-stdnum versions, for example
+  `piigex 1.0.0 (python-stdnum 2.2)`.
+- **Versions in maps and reports.** Maps from `scrub --map`, `TokenMap.to_map()` and the
+  transcript redactor now hold `piigex_version`. The transcript report holds
+  `piigex_version` and `stdnum_version`. The new field does not change which token a
+  value gets. `restore` reads maps with or without it, including maps written by 0.9.0,
+  and ignores fields it does not know.
+- **A file argument for `scrub` and `scan`.** `piigex scrub IN` and `piigex scan IN`
+  read the file instead of standard input; `-` or no argument still reads standard
+  input. In Windows PowerShell 5, which has no `<` and re-encodes piped text as ASCII,
+  this is the way to pass a file without losing accents. `scrub` refuses `-o` or
+  `--map` when it is the input, as `transcript` does.
+
+### Changed
+
+- With `validate=False`, `secrets_assignment` no longer redacts the code around the
+  strings of an expression value (`os.getenv(` in `password = os.getenv("PW")`); the
+  strings themselves are judged as described under Fixed.
+- The python-stdnum requirement is now `>=1.20,<3`, so a future python-stdnum 3 with
+  breaking changes is not installed by accident.
+- Python 3.14 is supported and listed in the classifiers.
+- CI runs the tests on Ubuntu, macOS and Windows with Python 3.10 to 3.14, plus one run
+  with the oldest supported python-stdnum (1.20). Lint, format check and mypy run once
+  with pinned versions, and the coverage report is kept as an XML artifact. A release
+  runs the same CI, checks that the tag matches the version in pyproject.toml, and
+  installs the built wheel in a fresh environment for a scrub, transcript and restore
+  round trip before it publishes.
+- The pseudonym note in docs/api.md now matches the stability policy. A `Hash` digest
+  stays the same across 1.x for the same matched text and digest form on the same
+  Python minor version, instead of being tied to one piigex version.
+
+- Selection errors are tidier. Spellings that differ only in case are listed once,
+  using the first spelling given. A selection with several problems, such as an
+  unknown region next to an opt-in-only region, reports them all in one message,
+  unknown names first. The CLI message for unknown detectors now names its flag,
+  `--detectors`. A `min_feasibility` that is not a string raises a `TypeError`.
+- `scrub` and `scan` decode their input as `transcript` does: UTF-16 and UTF-32 by
+  byte order mark, then UTF-8, then the Windows-1252 scoring. A file that reads as
+  Windows-1252 is read that way, so accented names match, with the note "input read
+  as Windows-1252", and `scrub` writes it back as Windows-1252 with the same bytes.
+  `scrub` writes UTF-16 and UTF-32 back in the same encoding, and `scrub --map`
+  records `source_encoding` for any input that is not plain UTF-8, so `restore`
+  gives back the original bytes. Plain UTF-8 input gives the same output as before.
+- `scrub` keeps a UTF-8 byte order mark in its output instead of dropping it. `scan`
+  offsets still count from after the mark.
+- `scrub --json` and `scan --json` also take UTF-16 or UTF-32 with a byte order mark.
+  The output of `scrub --json` is still UTF-8 without a mark.
+- Read and write errors name the path. A path that is a directory, or an output or
+  map whose directory does not exist, exits with status 2 before anything is read or
+  written, with messages such as `piigex: cannot write OUT: no such directory;
+  nothing written` and `piigex: cannot read map MAP: No such file or directory`, for
+  `scrub`, `scan`, `transcript` and `restore`. On Windows a directory used to give a
+  bare "Permission denied".
+- `--detectors ,` (a list made only of empty entries) now exits with status 2 and
+  `piigex: no detectors selected` for `scrub`, `scan` and `transcript` instead of
+  running the default set. `--detectors ""` still counts as not given.
+- File modes on POSIX. An output that is replaced keeps its mode instead of taking
+  the umask, and a rollback puts the previous file back with its previous mode
+  instead of 0600.
+
 ### Fixed
 
 - **Secrets in typed code.** `secrets_assignment` left a secret in clear when the
@@ -37,10 +104,79 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     redacts the value from its start to the end of the line or the limit.
   - Accepted limits: a `;` ends the value even inside an open bracket, and a string
     longer than 4096 characters is not judged.
-  - With `validate=False`, the code part of such a value (`os.getenv(` in
-    `password = os.getenv("PW")`) is no longer redacted.
   - The engine's crash fallback for a `value_group` hook skips empty groups; when only
     empty groups took part, it redacts from there to the end of the line.
+- **Chat JSON with content blocks.** In a generic message list, a `user`, `human` or
+  `assistant` message whose `content` is a list of blocks was read as machine text, so
+  "My name is Ana Ruiz." in a `text` block registered nothing and the name stayed in
+  clear. The `text` of `text`, `input_text` and `output_text` blocks and bare strings in
+  the list are now conversation, the shape the OpenAI and Anthropic message APIs use.
+  Injected tags such as `<system-reminder>` are checked block by block, as for Claude
+  Code. Tool results, images and messages from other roles (`system`, `tool`) stay
+  machine.
+- **zsh prompts outside the home directory.** A prompt was read only when the folder
+  after the host started with `~` or `/`, so the default macOS zsh prompt in any other
+  folder (`ana@Anas-MacBook-Pro project % git status`) left the account and host name in
+  clear. A prompt at the start of a line of the form `user@host folder %` or
+  `user@host folder $`, where the folder is one word, now registers both. An email
+  address followed by words is still not a prompt, since its host holds a dot.
+
+- Transcripts: a title on its own is no longer registered as a person. `Dear Mr.
+  Popescu,` in a JSON message or an unlabelled text line registered "Mr", so every
+  later "Mr" became a token. A name found from titles alone (`Mr`, `Mrs`, `Ms`, `Mx`,
+  `Dr`, `Prof`, `Sir`, `Madam`, `Herr`, `Frau`, `Sr`, `Sra`, `Srta`, `Mme`, `Mlle`,
+  `Dott`, `Dl`, `Dna`, `Dhr`, `Mevr`, `Domnul`, `Doamna`) is now skipped, and a title
+  that leads a longer name (`Dear Mr Popescu,`) is no alias of its own. Titles that are
+  also names are not on the list: `Pan`, `Pani`, `Sayın`, `Dona` and `Doña` in some
+  language, and `Sig`, a given name (Sigurd, Sigrid), so `Caro Sig. Popescu,` still
+  redacts "Sig". Names from `--name` and `--self` are exempt: they register even when
+  they are only a title, and keep every alias they had. Known limits: a person called
+  "Herr" or "Frau" as a surname, or "Herr" as a given name, is not found from the
+  title alone, so pass them with `--name`; `Dear Mx. Popescu,`, `Bonjour Mme.
+  Popescu,` and `Dear Mr. Rose,` still leave the surname in clear.
+- Transcripts: a Polish or Czech greeting with a title and one surname (`Cześć Pani
+  Kowalska,`, `Dzień dobry, Panie Nowak,`, `Ahoj Paní Nováková,`, `Dobrý den, pane
+  Novák,`) left the surname in clear. The surname now registers, the title stays
+  outside the token, and later mentions of the surname are redacted. A listed role after
+  the title (`Szanowny Panie Dyrektorze,`, `Szanowna Pani Senator,`, `Vážený pane
+  doktore,`), the cities Warszawa, Kraków, Praha and Brno, or a common word registers nothing;
+  other place names register as a surname.
+  Known limit: a vocative registers as written, so after `pane Nováku` a later "Novák"
+  stays in clear, and after `Pani Basiu` a later "Basia" does.
+- Transcripts: a greeting after a speaker label on the same line was not read, so
+  `User: Dear Ion Popescu,`, `User: Hi Ion,`, `**Assistant:** Dear Ana Ruiz,` and
+  `[10:42] Ana: Cześć Pani Kowalska,` left the name in clear in a pasted text chat. The
+  greeting readers now also run right after a label of one to three words, with an
+  optional `[10:42]` timestamp and a bold `**Name:**` form. The last word may be one to
+  three digits (`Speaker 1:`). A label that holds any other character (`key=value:`,
+  an email address, `> User:`, `- name:`) is no label here, and the rules after the
+  label are the same as at line start. File and host names with a dot (`app.py:`)
+  can count as a label. The assistant names Perplexity, Cursor and Qwen are now role
+  labels: `Hi Qwen,` registered "Qwen" before, so every `Qwen:` label became a token,
+  and now it registers nothing. Siri, Alexa, Bard and other assistant names that
+  people also have are still read as names. Known limits: `User:Hi Ion,` with no
+  space after the colon, quote markers, list bullets and WhatsApp-style prefixes are
+  not read. A full-name label (`Ana Ruiz:`) seen once in a text log, or found in a
+  JSON message at all, leaves the surname in clear when only a first-name greeting
+  (`Hi Ana,`) names her.
+
+- **UTF-16 input to `scrub` and `scan`.** A file written by Windows PowerShell 5 `>`
+  or `Out-File` (UTF-16 with a byte order mark) was read as UTF-8, so nothing was
+  redacted and `scan` returned `[]`, with exit status 0. UTF-16 and UTF-32 with a byte
+  order mark are now read and written back as such. Input without a UTF-16 or UTF-32
+  mark where more than half of the bytes at one position in every 2 or every 4 are
+  NUL (UTF-16 or UTF-32 without a mark, ASCII-only text included, also after a UTF-8
+  mark) now exits with status 2 instead of passing through unredacted. Input shorter
+  than 8 bytes is not checked.
+- **Two byte order marks.** A transcript that starts with two U+FEFF, as Windows
+  PowerShell 5 writes when it pipes UTF-8, lost its first JSONL line to the text
+  reader. A name in that line stayed in clear and a session UUID was cut into tokens,
+  while the audit reported no failure. A leading run of byte order marks now counts as
+  one mark, is kept in the output and is skipped before parsing.
+- **Paths that differ only in case.** On macOS and other case-insensitive file systems
+  outside Windows, `-o out.json --map OUT.json` wrote the map and the output to one
+  file when neither existed yet. Such paths are now refused as the same file. In a
+  case-sensitive directory they are still two files.
 
 ## [0.9.0] - 2026-12-10
 

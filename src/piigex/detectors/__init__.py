@@ -49,7 +49,10 @@ def _lower(values: list[str] | None) -> list[str] | None:
 
 
 def _sorted_unique(values: Iterable[str]) -> list[str]:
-    return sorted(set(values), key=lambda v: (v.lower(), v))
+    first: dict[str, str] = {}
+    for v in values:
+        first.setdefault(v.lower(), v)
+    return [first[k] for k in sorted(first)]
 
 
 def _unknown(values: list[str] | None, known: set[str]) -> str | None:
@@ -59,22 +62,39 @@ def _unknown(values: list[str] | None, known: set[str]) -> str | None:
     return ", ".join(map(repr, bad)) if bad else None
 
 
+def _opt_in_only(regions: list[str], covered: Iterable[str]) -> str | None:
+    skip = {c.lower() for c in covered}
+    found: list[str] = []
+    for code in _sorted_unique(regions):
+        if code.lower() in skip:
+            continue
+        dets = [d for d in _REGISTRY.values() if d.region == code.lower()]
+        if dets and not any(d.default_enabled for d in dets):
+            found.append(f"{code!r} ({', '.join(d.name for d in dets)})")
+    return ", ".join(found) if found else None
+
+
 def check_selection(
     *,
     detectors: list[str] | None = None,
     regions: list[str] | None = None,
     exclude: list[str] | None = None,
     prefer: list[str] | None = None,
+    covered: Iterable[str] | None = None,
+    problems: tuple[list[str], list[str]] | None = None,
 ) -> None:
-    """Raise SelectionError naming every entry that is not a known detector name or region code.
+    """Raise one SelectionError naming every problem with the selection.
 
     ``detectors`` and ``exclude`` take detector names, ``regions`` region codes and
-    ``prefer`` either. Case does not matter.
+    ``prefer`` either. Case does not matter. Unknown entries come first, then
+    ``problems`` (earlier messages in Python terms and CLI terms). With ``covered``
+    given (possibly empty) and no ``detectors``, every region in ``regions`` whose
+    detectors are all opt-in is named too, unless it is in ``covered``.
     """
     names = set(_REGISTRY)
     codes = {d.region for d in _REGISTRY.values()}
     checks = [
-        ("unknown detector name(s)", "unknown detector name(s)", detectors, names),
+        ("unknown detector name(s)", "unknown detector name(s) in --detectors", detectors, names),
         (
             "unknown detector name(s) in exclude",
             "unknown detector name(s) in --exclude",
@@ -96,6 +116,15 @@ def check_selection(
         if bad:
             api.append(f"{api_label}: {bad}")
             cli.append(f"{cli_label}: {bad}")
+    if problems:
+        api.extend(problems[0])
+        cli.extend(problems[1])
+    if covered is not None and detectors is None and regions is not None:
+        listed = _opt_in_only(regions, covered)
+        if listed:
+            head = f"region(s) with only opt-in detectors: {listed}; name them with"
+            api.append(f"{head} detectors=[...]")
+            cli.append(f"{head} --detectors ...")
     if api:
         raise SelectionError("; ".join(api), "; ".join(cli))
 
@@ -105,43 +134,13 @@ def check_active(
     *,
     detectors: list[str] | None = None,
     regions: list[str] | None = None,
-    covered: Iterable[str] = (),
-    problems: tuple[list[str], list[str]] | None = None,
 ) -> None:
-    """Raise SelectionError when an explicit selection selects less than it names.
+    """Raise SelectionError when an explicit selection leaves no detector.
 
-    With ``regions`` (and no ``detectors``), every region whose detectors are all
-    opt-in is named, unless it is in ``covered``. A selection that leaves no detector
-    raises too. ``detectors=[]`` is an explicit empty set and stays valid.
-    ``problems`` holds earlier messages (Python terms, CLI terms) to report first.
+    ``detectors=[]`` is an explicit empty set and stays valid.
     """
-    api, cli = (list(problems[0]), list(problems[1])) if problems else ([], [])
-    if detectors is None and regions is not None:
-        skip = {c.lower() for c in covered}
-        opt_in: list[str] = []
-        for code in _sorted_unique(regions):
-            if code.lower() in skip:
-                continue
-            dets = [d for d in _REGISTRY.values() if d.region == code.lower()]
-            if dets and not any(d.default_enabled for d in dets):
-                opt_in.append(f"{code!r} ({', '.join(d.name for d in dets)})")
-        if opt_in:
-            listed = ", ".join(opt_in)
-            api.append(
-                f"region(s) with only opt-in detectors: {listed}; name them with detectors=[...]"
-            )
-            cli.append(
-                f"region(s) with only opt-in detectors: {listed}; name them with --detectors ..."
-            )
-    if (
-        not api
-        and not active
-        and (bool(detectors) if detectors is not None else regions is not None)
-    ):
-        api.append("no detectors selected")
-        cli.append("no detectors selected")
-    if api:
-        raise SelectionError("; ".join(api), "; ".join(cli))
+    if not active and (bool(detectors) if detectors is not None else regions is not None):
+        raise SelectionError("no detectors selected")
 
 
 def get_detectors(
@@ -155,7 +154,9 @@ def get_detectors(
     region_list = as_list(regions, "regions")
     exclude_list = as_list(exclude, "exclude")
     check_selection(detectors=name_list, regions=region_list, exclude=exclude_list)
-    level = min_feasibility.lower() if isinstance(min_feasibility, str) else min_feasibility
+    if not isinstance(min_feasibility, str):
+        raise TypeError(f"min_feasibility must be str, not {type(min_feasibility).__name__}")
+    level = min_feasibility.lower()
     if level not in _FEASIBILITY_RANK:
         raise SelectionError(
             f"unknown min_feasibility {min_feasibility!r}: use 'high', 'medium' or 'low'"

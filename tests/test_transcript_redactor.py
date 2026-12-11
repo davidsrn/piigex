@@ -152,9 +152,9 @@ def test_reservation_maps_token_kind_to_detector_name() -> None:
 
 
 def test_reservation_of_huge_number_is_fast_and_unknown_kinds_ignored() -> None:
-    start = time.perf_counter()
+    start = time.thread_time()
     res = red(f"{{{{IBAN_999999999}}}} {{{{NOT_A_KIND_4}}}} {IBAN}")
-    assert time.perf_counter() - start < 5
+    assert time.thread_time() - start < 5
     assert res.text == "{{IBAN_999999999}} {{NOT_A_KIND_4}} {{IBAN_1000000000}}"
     assert res.report["reserved"] == {"IBAN": 999999999}
 
@@ -361,7 +361,12 @@ def test_unknown_format_rejected() -> None:
 def test_empty_input() -> None:
     res = red("")
     assert res.text == ""
-    assert res.token_map == {"piigex_map": 1, "warning": MAP_WARNING, "tokens": {}}
+    assert res.token_map == {
+        "piigex_map": 1,
+        "piigex_version": piigex.__version__,
+        "warning": MAP_WARNING,
+        "tokens": {},
+    }
     assert res.report["segments"] == 0
 
 
@@ -445,6 +450,64 @@ def test_decode_bytes() -> None:
     assert decode_bytes(b"\xfe\xff\x00a") == ("\ufeffa", "utf-16-be")
     assert decode_bytes("ñ".encode()) == ("ñ", "utf-8")
     assert decode_bytes(b"\xef\xbb\xbfx") == ("\ufeffx", "utf-8")
+
+
+def _chat(role: str, content: Any) -> dict[str, Any]:
+    return {"role": role, "content": content}
+
+
+def _block(kind: str = "text", text: str = "My name is Ion Popescu.") -> dict[str, Any]:
+    return {"type": kind, "text": text}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        json.dumps({"messages": [_chat("user", [_block()])]}),
+        json.dumps({"messages": [_chat("assistant", [_block()])]}),
+        json.dumps({"messages": [_chat("human", [_block()])]}),
+        json.dumps({"messages": [_chat("user", [_block("input_text")])]}),
+        json.dumps({"messages": [_chat("assistant", [_block("output_text")])]}),
+        json.dumps([_chat("user", [_block()]), _chat("assistant", [_block("text", "Hi.")])]),
+        json.dumps(_chat("user", [_block()])) + "\n" + json.dumps(_chat("assistant", ["Ok."])),
+        json.dumps({"messages": [_chat("user", ["Hello.", _block(), "My name is Ion Popescu."])]}),
+        json.dumps({"messages": [_chat("user", [_block()])]}, indent=2),
+    ],
+    ids=["user", "assistant", "human", "input", "output", "array", "jsonl", "mixed", "indent"],
+)
+def test_chat_content_blocks_register_names(text: str) -> None:
+    res = red(text)
+    assert res.text == text.replace("Ion Popescu", "{{PERSON_1}}")
+    assert "Ion" not in res.text and "Popescu" not in res.text
+    assert res.token_map["tokens"]["{{PERSON_1}}"]["value"] == "Ion Popescu"
+    assert res.report["audit"]["failures"] == 0
+
+
+def test_chat_content_blocks_in_system_message_register_nothing() -> None:
+    text = json.dumps({"messages": [_chat("system", [_block(), "My name is Ion Popescu."])]})
+    res = red(text)
+    assert res.text == text
+    assert res.report["tokens"] == {}
+
+
+def test_chat_content_blocks_check_injected_tags_per_block() -> None:
+    reminder = "<system-reminder>The user is Ion Popescu. My name is Ion Popescu.</system-reminder>"
+    blocks = [_block("text", reminder), _block("text", "My name is Ana Ruiz.")]
+    res = red(json.dumps({"messages": [_chat("user", blocks)]}))
+    assert "Ion Popescu" in res.text
+    assert "Ana" not in res.text and "Ruiz" not in res.text
+    values = {t["value"] for t in res.token_map["tokens"].values()}
+    assert values == {"Ana Ruiz"}
+
+
+def test_chat_tool_result_blocks_stay_machine_but_identity_lines_redact() -> None:
+    tool = {"type": "tool_result", "content": [_block()]}
+    res = red(json.dumps({"messages": [_chat("user", [tool])]}))
+    assert "Ion Popescu" in res.text
+    assert res.report["tokens"] == {}
+    tool = {"type": "tool_result", "content": [_block("text", "Ion Popescu <ip@example.com>")]}
+    res = red(json.dumps({"messages": [_chat("user", [tool])]}))
+    assert "Ion" not in res.text and "Popescu" not in res.text and "ip@example.com" not in res.text
 
 
 # --- value map and restore -----------------------------------------------------------------
@@ -537,6 +600,8 @@ def test_report_never_contains_values() -> None:
         "unparsed_lines",
         "reserved",
         "notes",
+        "piigex_version",
+        "stdnum_version",
     }
 
 
