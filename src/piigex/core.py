@@ -173,12 +173,12 @@ def _checked_spans(
     memo: dict[str, Any],
 ) -> list[tuple[int, int, bool, bool]]:
     # A value_spans hook that raises falls back to one redacted span over every
-    # named group that took part (in key: T = value, T and the value), so a
-    # crash never leaves a value in clear.
+    # named group that took part and is not empty (in key: T = value, T and the
+    # value), so a crash never leaves a value in clear.
     try:
         return det._value_spans(text, m, check, memo)
     except Exception:
-        spans = [m.span(g) for g in m.re.groupindex if m.start(g) >= 0]
+        spans = [m.span(g) for g in m.re.groupindex if m.start(g) >= 0 and m.end(g) > m.start(g)]
         if not spans:
             return []
         return [(min(s for s, _ in spans), max(e for _, e in spans), True, True)]
