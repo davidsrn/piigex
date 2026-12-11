@@ -128,7 +128,10 @@ differences for `scrub` and `scan` are in the last item.
   account is known. An account that matches a person (`mnunez` for Marta Núñez) keeps
   its own `{{USER_n}}` token, and the map links it to that person with a `"person"`
   field. Inside a path, prompt or folder name the account wins over the person's name,
-  so `C:\Users\marta\` becomes `C:\Users\{{USER_1}}\` and restores to `marta`.
+  so `C:\Users\marta\` becomes `C:\Users\{{USER_1}}\` and restores to `marta`. Where
+  a longer form of the person's name runs past the account (`/home/Yılmaz'dır/src`), or
+  the account is cut off at a letter the path reader does not take (`/home/m.núñez/x`),
+  the person token stays in the path and restores to the name.
 - Host names from shell prompts, Windows default names (`DESKTOP-AB12CD3`) and names
   ending in `.local`, `.lan`, `.internal`, `.corp` or `.home.arpa`. The first label of a
   dotted host name is redacted too, with the same token, when it holds a digit and a

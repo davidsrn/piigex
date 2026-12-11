@@ -88,8 +88,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   or folder name the account also wins over a person's name at the same place, so
   `C:\Users\marta\` gives `{{USER_1}}` too. The map links the account to the person:
   its USER entry has `"person": "{{PERSON_1}}"` when that token is in the map, and
-  `restore` ignores the field. The redacted spans are the same as before; only token
-  names change.
+  `restore` ignores the field. No redacted span gets shorter. A span can get longer when
+  an account holds a person's name: `C:\Users\marta.nunez2\x` and `/home/m.nunez/x`
+  now become one `{{USER_1}}` where the person token covered only part of the folder
+  name and the rest stayed in clear.
 
 ### Fixed
 
