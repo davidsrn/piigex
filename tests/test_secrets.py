@@ -1206,3 +1206,63 @@ def test_rule7_hook_crash_with_only_empty_groups(monkeypatch: pytest.MonkeyPatch
     monkeypatch.setattr(type(get_registry()["secrets_assignment"]), "_value_spans", boom)
     s = Scrubber(detectors=["secrets_assignment"])
     assert s.clean('password = ("hunter22")\nx') == f"password = {SA}\nx"
+
+
+# Review round 2 (spec rule 8): a read that breaks into prose ends at the item
+# that broke it, so a secret key after it is read on its own.
+RULE8_ROWS = [
+    (
+        'Use password: "hunter22" with api_key = os.getenv("K") or "sk_live_abc123def456"',
+        f'Use password: "{SA}" with api_key = os.getenv("K") or "{SA}"',
+        'api_key = os.getenv("K") or "sk_live_abc123def456"',
+    ),
+    (
+        'password: hunter22 token = SecretStr("abcd5678efgh")',
+        f'password: {SA} token = SecretStr("{SA}")',
+        'token = SecretStr("abcd5678efgh")',
+    ),
+    (
+        'password = "hunter22" token = os.getenv("T") or "abcd5678efgh"',
+        f'password = "{SA}" token = os.getenv("T") or "{SA}"',
+        'token = os.getenv("T") or "abcd5678efgh"',
+    ),
+    (
+        'password: see below. token = os.getenv("T") or "abcd5678efgh"',
+        f'password: see below. token = os.getenv("T") or "{SA}"',
+        'token = os.getenv("T") or "abcd5678efgh"',
+    ),
+    (
+        'password: hunter22 then token: PREFIX + "abcd5678efgh"',
+        f'password: {SA} then token: {SA} + "{SA}"',
+        'token: PREFIX + "abcd5678efgh"',
+    ),
+    (
+        'password = a + "hunter22" token = b + "abcd5678efgh"',
+        f'password = a + "{SA}" token = b + "{SA}"',
+        'token = b + "abcd5678efgh"',
+    ),
+    (
+        'PASSWORD="hunter22" TOKEN=PREFIX+"abcd5678efgh"',
+        f'PASSWORD="{SA}" TOKEN={SA}"{SA}"',
+        'TOKEN=PREFIX+"abcd5678efgh"',
+    ),
+]
+
+
+@pytest.mark.parametrize("text,expected,alone", RULE8_ROWS, ids=lambda t: str(t)[:32])
+def test_rule8_key_after_prose_is_read_on_its_own(text: str, expected: str, alone: str) -> None:
+    s = Scrubber(detectors=["secrets_assignment"])
+    assert s.clean(text) == expected
+    assert expected.endswith(s.clean(alone))
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        ('password: hunter22[0] + "abcd5678"', f'password: {SA} + "{SA}"'),
+        ('password = cfg["db"] + "abcd5678"', f'password = cfg["db"] + "{SA}"'),
+        ('password = cfg.prefix + "abcd5678"', f'password = {SA} + "{SA}"'),
+    ],
+)
+def test_rule7_bare_word_with_subscript(text: str, expected: str) -> None:
+    assert Scrubber(detectors=["secrets_assignment"]).clean(text) == expected
