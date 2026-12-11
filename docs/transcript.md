@@ -325,6 +325,54 @@ keeps its `)`.
 
 `password` is no longer a placeholder here: `password=password` is redacted.
 
+A value that is an expression rather than one quoted string is read string by string.
+Each quoted string in it is judged as if it stood alone after the key, and the code
+around the strings stays as written.
+`password = os.getenv("PW") or "hunter22"` becomes
+`password = os.getenv("PW") or "{{SECRETS_ASSIGNMENT_1}}"`, and the same holds for calls
+(`SecretStr("hunter22")`), lists, dicts, `or`, `??` and `||` chains, `a if c else b`
+and `c ? a : b`.
+
+- A string keeps its quotes and any one- or two-letter prefix from `bBrRuUfF`:
+  `SECRET_KEY = b"hunter22"` becomes `SECRET_KEY = b"{{SECRETS_ASSIGNMENT_1}}"`. An
+  f-string or a template literal inside an expression is one span.
+- `key: T=value` without spaces reads like `key: T = value` when a quote follows `=`,
+  on any line, so `f(password: str="hunter22")` and the continuation line of a
+  multi-line `def` keep `str`. Inside an argument list the same holds when a letter, `[`,
+  `(` or `{` follows `=`. With `=`, a closer, `,` or a space after it, nothing changes:
+  `f(token: YWJjZGVmZ2hpams=)` is read as base64 padding.
+- Names stay: a string followed by `:` in a dict, the only string in a subscript
+  (`os.environ["DB_PASSWORD"]`, `request.headers["Authorization"]`), and a string in
+  the first argument of a lookup call, one named `get`, `getenv`, `fetch`, `read`,
+  `getpass`, `input` or `prompt`, or starting with `get_`. A later argument is judged:
+  `os.getenv("PW", "hunter22")` keeps `PW` and redacts `hunter22`.
+- Empty strings, strings under four characters and placeholders such as `changeme`
+  stay, as they do after `key=`.
+- The value ends at `;`, at a `,` or closing bracket with no partner, at ` #` or ` //`,
+  at the end of the line, or 4096 characters after it starts. A `;` ends it even inside
+  an open bracket.
+- The whole value, from its start to the end of the line or to that 4096-character limit,
+  is redacted when a quote opened in it never closes, when a bracket opened in it is
+  still open at the end of the line (once a string has been read) or at the limit, or
+  when a closing bracket does not match the open one: `password = f("a"] "hunter22")`
+  becomes `password = {{SECRETS_ASSIGNMENT_1}}`.
+- A plain word at the start of the value, one not followed by `(`, or by `[` holding a
+  quoted string, keeps the redaction it had before this change, whatever follows it.
+  In prose that word is often the secret, so `password: hunter22 -> "new pass"` redacts
+  both, `password: hunter22[0] + "abcd5678"` redacts `hunter22[0]` and the string, and
+  `password = PREFIX + "hunter22"` becomes
+  `password = {{SECRETS_ASSIGNMENT_1}} + "{{SECRETS_ASSIGNMENT_2}}"`. A lookup such as
+  `cfg["db"] + "abcd5678"` keeps `cfg["db"]` and redacts only the string.
+- When the line turns into prose after part of an expression has been read, the
+  strings read up to that point are still judged:
+  `password: "hunter22" or "abcd5678" (I forget which)` redacts both strings. If the
+  prose starts before any operator or string, the earlier output is kept: in
+  `The password: hunter22 was in "quotes"`, only `hunter22` is redacted. The value
+  stops at the word where the prose starts, so a credential key after it is read on
+  its own: `PASSWORD="hunter22" TOKEN=PREFIX+"abcd5678efgh"` redacts the second string
+  just as `TOKEN=PREFIX+"abcd5678efgh"` on its own line does.
+- A string longer than 4096 characters is not judged, the same limit as after `key=`.
+
 Some code is still redacted on purpose, because a Markdown-quoted password
 (`` password: `S3cretP4ss` ``) looks the same as a command, and a password can be any
 word:
@@ -334,6 +382,19 @@ word:
 - ``secret = `cat key.txt` `` loses `` `cat ``.
 - `api_key=api_key`, `auth: AuthConfig` and `def f(api_key=api_key):` lose the value
   after the key, `api_key):` included in the last one.
+- A string passed by keyword to a call is judged like any other, so
+  `Field(..., description="Your password")` loses `Your password`, and
+  `getpass(prompt="Password: ")` loses `Password: `.
+
+Strings on the lines after an open bracket are not read. In
+
+```python
+api_key: SecretStr = Field(
+    default="hunter22",
+)
+```
+
+`hunter22` stays, because `default` does not name a credential.
 
 ## Names you know and names to keep
 
