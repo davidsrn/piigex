@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Secrets in typed code.** `secrets_assignment` left a secret in clear when the
+  assignment had a type annotation or the value was an expression, as in
+  `f(password: str="hunter22")`, `password: SecretStr = SecretStr("hunter22")`,
+  `password: List[str] = ['hunter22']` and
+  `api_key: str = os.environ["X"] or "sk_live_abc123def456"`. Each quoted string in an
+  expression value (calls, subscripts, lists, dicts, groups, and strings joined by `or`,
+  `and`, `??`, `||`, `+` or a ternary) is judged as if it stood alone after the key.
+  Strings with a `b`, `r`, `u` or `f` prefix are read too. The code around the strings,
+  types from the existing list, call names, dict keys, subscript keys and the first
+  argument of a lookup call (`os.getenv("PW")`, `config.get("api_key")`, `input(...)`)
+  stay as written. `key: T=value` without spaces reads like `key: T = value` when a quote
+  follows `=`, and inside an argument list when a letter or an opening bracket does. A
+  value whose bracket or quote is still open at the end of the line is redacted whole.
+  - Accepted over-redaction: a string passed by keyword is judged, so
+    `Field(..., description="Your password")` loses `Your password`.
+  - Accepted leak: strings on the lines after an open bracket are not read, so
+    `default="hunter22"` on the line after `Field(` stays.
+  - A line that reads as prose keeps its earlier output, and a word before `or`, `is`,
+    `-` and similar words stays redacted.
+  - With `validate=False`, the code part of such a value (`os.getenv(` in
+    `password = os.getenv("PW")`) is no longer redacted.
+  - The engine's crash fallback for a `value_group` hook skips empty groups.
+
 ## [0.9.0] - 2026-12-10
 
 ### Added
