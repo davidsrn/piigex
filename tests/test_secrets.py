@@ -917,10 +917,10 @@ TYPED_CODE_REDACTED = [
     ),
     (
         'const password = prod ? "hunter22" : "devpass1"',
-        f'const password = prod ? "{SA}" : "{SA}"',
+        f'const password = {SA} ? "{SA}" : "{SA}"',
     ),
     ('password = "hunter22" or "fallback1"', f'password = "{SA}" or "{SA}"'),
-    ('password = PREFIX + "hunter22"', f'password = PREFIX + "{SA}"'),
+    ('password = PREFIX + "hunter22"', f'password = {SA} + "{SA}"'),
     ('SECRET_KEY = b"hunter22"', f'SECRET_KEY = b"{SA}"'),
     ('    password: str="hunter22",', f'    password: str="{SA}",'),
     (
@@ -991,7 +991,7 @@ def test_typed_code_scan_values() -> None:
         ('SECRET_KEY = r"hunter22"', f'SECRET_KEY = r"{SA}"'),
         ('SECRET_KEY = rb"hunter22"', f'SECRET_KEY = rb"{SA}"'),
         ('password = f"{user}:hunter22"', f'password = f"{SA}"'),
-        ("password = prefix + `hunter22`", f"password = prefix + `{SA}`"),
+        ("password = prefix + `hunter22`", f"password = {SA} + `{SA}`"),
         ("password = ['hunter22', 'devpass1']", f"password = ['{SA}', '{SA}']"),
         ('password = ("hunter22")', f'password = ("{SA}")'),
         ('password = a and "hunter22"', f'password = a and "{SA}"'),
@@ -1136,3 +1136,73 @@ def test_typed_code_cost_is_linear(shape: str) -> None:
     small = min(cpu_per_call(s.scan, shape * n) for _ in range(3))
     large = min(cpu_per_call(s.scan, shape * (4 * n)) for _ in range(3))
     assert large < 7 * small, f"{large:.3f}s against {small:.3f}s"
+
+
+# Review round 1 (spec rule 7): a bare word at the value start keeps its 0.9.0
+# output, literals before a break into prose are judged, and a mismatched closer
+# or a bracket open at the cap fails closed.
+RULE7_ROWS = [
+    ('password: hunter22 / user: "ana"', f'password: {SA} / user: "ana"', ["hunter22"]),
+    ('password: hunter22 -> "new pass"', f'password: {SA} -> "{SA}"', ["hunter22"]),
+    ('password: hunter22 for "admin"', f'password: {SA} for "{SA}"', ["hunter22"]),
+    ('password: hunter22 as "root"', f'password: {SA} as "{SA}"', ["hunter22"]),
+    ('password: hunter22 ? "yes"', f'password: {SA} ? "yes"', ["hunter22"]),
+    ('password: hunter22 ?? "fallback1"', f'password: {SA} ?? "{SA}"', ["hunter22"]),
+    ('password: hunter22 || "fallback1"', f'password: {SA} || "{SA}"', ["hunter22"]),
+    ('password: hunter22 > "file.txt"', f'password: {SA} > "{SA}"', ["hunter22"]),
+    ('password: hunter22 * "x"', f'password: {SA} * "x"', ["hunter22"]),
+    ('password: hunter22! "x"', f'password: {SA} "x"', ["hunter22!"]),
+    ('password: hunter22:"x"', f'password: {SA}"x"', ["hunter22:"]),
+    ('password: hunter22{"x"}', f'password: {SA}"x"}}', ["hunter22{"]),
+    ('password: P@ssw0rd! + "x"', f'password: {SA} + "x"', ["P@ssw0rd!"]),
+    ('password: s3cr3t+pass + "x"', f'password: {SA} + "x"', ["s3cr3t+pass"]),
+    ('password: pa$$word + "x"', f'password: {SA} + "x"', ["pa$$word"]),
+    ('password = hunter22 + "suffix99"', f'password = {SA} + "{SA}"', ["hunter22", "suffix99"]),
+    (
+        'password = os.getenv("PW") or "hunter22" for local dev',
+        f'password = os.getenv("PW") or "{SA}" for local dev',
+        ["hunter22"],
+    ),
+    (
+        'password: "hunter22" or "abcd5678" (I forget which)',
+        f'password: "{SA}" or "{SA}" (I forget which)',
+        ["hunter22", "abcd5678"],
+    ),
+    (
+        'api_key = "sk_live_abc123def456" + suffix if prod else "abcd5678" (prod only)',
+        f'api_key = "{SA}" + suffix if prod else "{SA}" (prod only)',
+        ["sk_live_abc123def456", "abcd5678"],
+    ),
+    ('password = f("a"] "hunter22")', f"password = {SA}", ["hunter22"]),
+]
+
+
+@pytest.mark.parametrize("text,expected,secrets", RULE7_ROWS, ids=lambda t: str(t)[:32])
+def test_rule7_no_regression(text: str, expected: str, secrets: list[str]) -> None:
+    s = Scrubber(detectors=["secrets_assignment"])
+    out = s.clean(text)
+    assert out == expected
+    for secret in secrets:
+        assert secret not in out
+
+
+def test_rule7_bracket_open_at_cap_without_quote() -> None:
+    s = Scrubber(detectors=["secrets_assignment"])
+    text = "password = f(" + "a, " * 2000 + "b)"
+    out = s.clean(text)
+    assert out.startswith(f"password = {SA}")
+    assert len(out) <= len(text) - 4096 + len(SA)
+
+
+def test_rule7_mismatched_closer_runs_to_line_end() -> None:
+    s = Scrubber(detectors=["secrets_assignment"])
+    assert s.clean('password = f("a"] "hunter22")\nuser = ana') == f"password = {SA}\nuser = ana"
+
+
+def test_rule7_hook_crash_with_only_empty_groups(monkeypatch: pytest.MonkeyPatch) -> None:
+    def boom(*_args: object) -> list[tuple[int, int, bool, bool]]:
+        raise RuntimeError("hook failed")
+
+    monkeypatch.setattr(type(get_registry()["secrets_assignment"]), "_value_spans", boom)
+    s = Scrubber(detectors=["secrets_assignment"])
+    assert s.clean('password = ("hunter22")\nx') == f"password = {SA}\nx"
