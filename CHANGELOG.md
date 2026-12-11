@@ -132,6 +132,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   other place names register as a surname.
   Known limit: a vocative registers as written, so after `pane Nováku` a later "Novák"
   stays in clear, and after `Pani Basiu` a later "Basia" does.
+- Transcripts: a greeting after a speaker label on the same line was not read, so
+  `User: Dear Ion Popescu,`, `User: Hi Ion,`, `**Assistant:** Dear Ana Ruiz,` and
+  `[10:42] Ana: Cześć Pani Kowalska,` left the name in clear in a pasted text chat. The
+  greeting readers now also run right after a label of one to three words, with an
+  optional `[10:42]` timestamp and a bold `**Name:**` form. The last word may be one to
+  three digits (`Speaker 1:`). A label that holds any other character (`key=value:`,
+  an email address, `> User:`, `- name:`) is no label here, and the rules after the
+  label are the same as at line start. File and host names with a dot (`app.py:`)
+  can count as a label. The assistant names Perplexity, Cursor and Qwen are now role
+  labels: `Hi Qwen,` registered "Qwen" before, so every `Qwen:` label became a token,
+  and now it registers nothing. Siri, Alexa, Bard and other assistant names that
+  people also have are still read as names. Known limits: `User:Hi Ion,` with no
+  space after the colon, quote markers, list bullets and WhatsApp-style prefixes are
+  not read. A full-name label (`Ana Ruiz:`) seen once in a text log, or found in a
+  JSON message at all, leaves the surname in clear when only a first-name greeting
+  (`Hi Ana,`) names her.
 - Transcripts: an accented name next to its own ASCII email stayed partly in clear.
   `Ayşe Yılmaz <ayse.yilmaz@example.com>` became `Ayşe {{PERSON_1}} <{{EMAIL_1}}>`, and a
   later "Ayşe" or "José" was not redacted, because the person was spelled from the

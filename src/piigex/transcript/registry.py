@@ -357,12 +357,14 @@ class Registry:
         ordered = sorted(names, key=lambda c: c.order)
         sources: dict[tuple[str, str], tuple[str, ...]] = {}
         # A name word not seen in the text (from --name or --self) counts as a spelling too.
-        extra: dict[str, dict[str, int]] = {}
+        extra: dict[str, dict[str, None]] = {}
         for c in ordered:
             if len(c.words) >= 2:
                 sources.setdefault((lx.key(c.words[0]), lx.key(c.words[-1])), c.words)
             for w in c.words:
-                capture.add_spelling(extra, lx.key(w), w, 0)
+                forms = extra.setdefault(lx.key(w), {})
+                if len(forms) <= capture.SPELLINGS:
+                    forms[w] = None
         spellings: dict[str, dict[str, int]] = {}
 
         def spelled(k: str) -> dict[str, int]:
@@ -370,11 +372,21 @@ class Registry:
             if got is None:
                 got = dict(caps.written.get(k, {}))
                 for w in extra.get(k, {}):
-                    if w not in got and len(got) < capture.SPELLINGS:
+                    if w in got:
+                        continue
+                    if capture.is_ascii_case(w):
+                        if not any(capture.is_ascii_case(v) for v in got):
+                            got[w] = 0
+                    elif sum(not capture.is_ascii_case(v) for v in got) < capture.SPELLINGS:
                         got[w] = 0
                 spellings[k] = got
             return got
 
+        # One redaction adds at most _TWIN_BUDGET twins, in the order the mailboxes are
+        # confirmed; past it a mailbox gets no twins, as before, so the person alternation
+        # stays bounded.
+        budget = _TWIN_BUDGET
+        emitted: set[tuple[tuple[str, ...], tuple[str, ...]]] = set()
         out: list[NameCandidate] = []
         for mb in caps.mailboxes:
             if lx.is_mailbox_stop(mb.first) or lx.is_mailbox_stop(mb.last):
@@ -399,6 +411,12 @@ class Registry:
             if tuple(lx.fold(w) for w in words) != local:
                 alts.append(local)
             for alt in dict.fromkeys(alts):
+                if (words, alt) in emitted:
+                    continue
+                if budget <= 0:
+                    break
+                budget -= 1
+                emitted.add((words, alt))
                 out.append(
                     NameCandidate(
                         words, words, "confirm", mb.order, "mailbox", raw_tokens=alt, raw_words=alt
@@ -1094,6 +1112,7 @@ def _apostrophes(variants: dict[str, bool]) -> None:
 
 
 _TR_LETTERS = frozenset("ğĞıİşŞ")
+_TWIN_BUDGET = 64
 
 
 def _tr_title(word: str) -> str:
