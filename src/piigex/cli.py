@@ -40,6 +40,12 @@ def _build_scrubber(args: argparse.Namespace) -> Scrubber:
     )
 
 
+def _no_detectors(args: argparse.Namespace) -> bool:
+    # "--detectors ," names an empty set on purpose; "--detectors ''" is not given.
+    value: str | None = args.detectors
+    return bool(value) and "," in str(value) and _csv(value) is None
+
+
 class _InputError(Exception):
     pass
 
@@ -155,6 +161,9 @@ def _cmd_scrub(args: argparse.Namespace) -> int:
     if refusal:
         _err(f"{refusal}; nothing written")
         return 2
+    if _no_detectors(args):
+        _err("no detectors selected")
+        return 2
     # Built before any read or write: a mistyped or opt-in-only selection must not
     # silently redact less.
     try:
@@ -245,6 +254,9 @@ def _cmd_scrub(args: argparse.Namespace) -> int:
 def _cmd_scan(args: argparse.Namespace) -> int:
     from piigex._encoding import bom_run
 
+    if _no_detectors(args):
+        _err("no detectors selected")
+        return 2
     try:
         scrubber = _build_scrubber(args)
     except SelectionError as exc:
@@ -459,6 +471,9 @@ def _cmd_transcript(args: argparse.Namespace) -> int:
     )
     from piigex.transcript.segments import TranscriptFormatError
 
+    if _no_detectors(args):
+        _err("no detectors selected")
+        return 2
     selection: dict[str, Any] = {
         "detectors": _csv(args.detectors),
         "exclude": _csv(args.exclude),

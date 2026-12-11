@@ -402,6 +402,8 @@ def test_cli_drops_empty_entries(cli: Any, command: str, flags: list[str]) -> No
     assert b"es_dni" in r.out or b"{{ES_DNI}}" in r.out
 
 
-def test_cli_only_commas_is_the_default_set(cli: Any) -> None:
+def test_cli_only_commas_selects_nothing(cli: Any) -> None:
     r = cli(["scrub", "--detectors", ","], TEXT.encode())
+    assert (r.code, r.out, r.err) == (2, b"", "piigex: no detectors selected\n")
+    r = cli(["scrub", "--detectors", ""], TEXT.encode())
     assert (r.code, r.out) == (0, b"Marta N\xc3\xba\xc3\xb1ez, DNI {{ES_DNI}}")

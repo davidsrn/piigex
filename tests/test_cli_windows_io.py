@@ -421,6 +421,40 @@ def test_restore_missing_input_names_it(cli: Any, tmp_path: Path) -> None:
 # --- an empty selection ---------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("command", ["scrub", "scan", "transcript"])
+@pytest.mark.parametrize("value", [",", " , ,"])
+def test_only_empty_detector_entries_exit_2(
+    cli: Any, tmp_path: Path, command: str, value: str
+) -> None:
+    src = tmp_path / "in.txt"
+    src.write_bytes(TEXT.encode())
+    out = tmp_path / "out.txt"
+    args = [command, str(src), "--detectors", value]
+    if command != "scan":
+        args += ["-o", str(out)]
+    r = cli(args)
+    assert (r.code, r.out, r.err) == (2, b"", "piigex: no detectors selected\n")
+    assert listing(tmp_path) == ["in.txt"]
+
+
+@pytest.mark.parametrize("command", ["scrub", "scan", "transcript"])
+def test_trailing_comma_and_empty_string(cli: Any, tmp_path: Path, command: str) -> None:
+    src = tmp_path / "in.txt"
+    src.write_bytes(TEXT.encode())
+    r = cli([command, str(src), "--detectors", "es_dni,"])
+    assert r.code == 0, r.err
+    if command == "scan":
+        assert [m["value"] for m in json.loads(r.out)] == [DNI]
+    else:
+        assert b"{{ES_DNI" in r.out and IBAN.encode() in r.out
+    r = cli([command, str(src), "--detectors", ""])
+    assert r.code == 0, r.err
+    if command == "scan":
+        assert [m["value"] for m in json.loads(r.out)] == [DNI, IBAN]
+    else:
+        assert b"{{IBAN" in r.out and IBAN.encode() not in r.out
+
+
 # --- P3: same file by case ------------------------------------------------------------------
 
 
