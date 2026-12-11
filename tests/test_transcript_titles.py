@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import time
 from typing import Any
 
 import pytest
@@ -9,6 +10,7 @@ from piigex.transcript import _packs, capture
 from piigex.transcript import lexicon as lx
 from piigex.transcript.capture import SelfIdentity
 from piigex.transcript.redactor import TranscriptRedactor, TranscriptResult
+from piigex.transcript.segments import Segment
 
 # All names below are fictional.
 
@@ -514,3 +516,292 @@ def test_pack_greeting_title_needs_the_packs(monkeypatch: pytest.MonkeyPatch) ->
 
 def test_pack_greeting_title_after_another_language_keeps_its_output() -> None:
     _check("Hi Pani Kowalska,", "text", "Hi {{P1}},", ["Pani Kowalska"])
+
+
+# --- M7.20: greetings after a speaker label -------------------------------------------------
+
+_LABELS = [
+    "User: ",
+    "Human: ",
+    "AI: ",
+    "Claude: ",
+    "ChatGPT: ",
+    "Speaker 1: ",
+    "Marta Núñez: ",
+    "**Assistant:** ",
+    "[10:42] Marta: ",
+    "[10:42] **User:**   ",
+]
+
+_LABELLED_ROWS = [
+    ("Dear Ion Popescu,\nIon Popescu called.", "Dear {{P1}},\n{{P1}} called.", ["Ion Popescu"]),
+    ("Hi Ion,\nIon called.", "Hi {{P1}},\n{{P1}} called.", ["Ion"]),
+    ("Dear Ana Ruiz,\nAna Ruiz called.", "Dear {{P1}},\n{{P1}} called.", ["Ana Ruiz"]),
+    (
+        "Cześć Pani Kowalska,\nKowalska dzwoniła.",
+        "Cześć Pani {{P1}},\n{{P1}} dzwoniła.",
+        ["Kowalska"],
+    ),
+    ("Dear Ion Popescu,\nthanks", "Dear {{P1}},\nthanks", ["Ion Popescu"]),
+]
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+@pytest.mark.parametrize("label", _LABELS)
+@pytest.mark.parametrize(("text", "expected", "values"), _LABELLED_ROWS)
+def test_greeting_after_a_label_registers_the_name(
+    fmt: str, label: str, text: str, expected: str, values: list[str]
+) -> None:
+    _check(label + text, fmt, label + expected, values)
+    assert _red(label + text, fmt).report["audit"]["failures"] == 0
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_intent_rows_after_a_label(fmt: str) -> None:
+    _check("User: Dear Ion Popescu,\nthanks", fmt, "User: Dear {{P1}},\nthanks", ["Ion Popescu"])
+    _check("User: Hi Ion,\nIon called.", fmt, "User: Hi {{P1}},\n{{P1}} called.", ["Ion"])
+    _check("**Assistant:** Dear Ana Ruiz,", fmt, "**Assistant:** Dear {{P1}},", ["Ana Ruiz"])
+    _check(
+        "[10:42] Ana: Cześć Pani Kowalska,",
+        fmt,
+        "[10:42] Ana: Cześć Pani {{P1}},",
+        ["Kowalska"],
+    )
+
+
+def test_name_label_keeps_its_label_handling() -> None:
+    _check("Marta Núñez: Hi Ion,", "text", "Marta Núñez: Hi {{P1}},", ["Ion"])
+    _check(
+        "Marta Núñez: Hi Ion,\nUser: ok\nMarta Núñez: Ion called.",
+        "text",
+        "{{P1}}: Hi {{P2}},\nUser: ok\n{{P1}}: {{P2}} called.",
+        ["Marta Núñez", "Ion"],
+    )
+
+
+_ASSISTANTS = ["Perplexity", "Cursor", "Qwen"]
+
+
+@pytest.mark.parametrize("name", _ASSISTANTS)
+def test_assistant_names_are_role_labels(name: str) -> None:
+    assert lx.is_role_label(name)
+    assert lx.is_role_label(name.lower())
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+@pytest.mark.parametrize("name", _ASSISTANTS)
+@pytest.mark.parametrize("lead", ["User: ", ""])
+def test_greeting_to_an_assistant_keeps_its_labels(fmt: str, name: str, lead: str) -> None:
+    text = f"{lead}Hi {name},\n{name}: sure\nUser: ok\n{name}: bye"
+    _check(text, fmt, text, [])
+
+
+@pytest.mark.parametrize("name", _ASSISTANTS)
+def test_assistant_label_alone_registers_nothing(name: str) -> None:
+    text = f"User: hello\n{name}: sure\nUser: ok\n{name}: bye"
+    _check(text, "text", text, [])
+
+
+def test_assistant_name_in_a_longer_name_still_registers() -> None:
+    _check(
+        "Hi Qwen Popescu,\nQwen Popescu called.",
+        "text",
+        "Hi {{P1}},\n{{P1}} called.",
+        ["Qwen Popescu"],
+    )
+
+
+# Assistant names that people also have are no role labels (product owner, review round
+# 1), and the match is casefold() only, so an accented spelling is a name.
+@pytest.mark.parametrize("name", ["Pi", "Bing", "Siri", "Alexa", "Jarvis", "Bard", "Bård", "Qwén"])
+def test_people_named_like_assistants_are_no_role_labels(name: str) -> None:
+    assert not lx.is_role_label(name)
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+@pytest.mark.parametrize(
+    ("text", "expected", "values"),
+    [
+        ("Hi Siri,\nSiri called.", "Hi {{P1}},\n{{P1}} called.", ["Siri"]),
+        ("Hei Bård,\nBård ringte.", "Hei {{P1}},\n{{P1}} ringte.", ["Bård"]),
+        ("Hi Alexa,", "Hi {{P1}},", ["Alexa"]),
+        ("Hej Siri,", "Hej {{P1}},", ["Siri"]),
+        ("Hi Bard,\nBard called.", "Hi {{P1}},\n{{P1}} called.", ["Bard"]),
+        ("Hi Pi,", "Hi {{P1}},", ["Pi"]),
+        ("Hi Bing,", "Hi {{P1}},", ["Bing"]),
+        ("Hi Jarvis,", "Hi {{P1}},", ["Jarvis"]),
+        ("Hi Qwén,", "Hi {{P1}},", ["Qwén"]),
+        ("Hi Siri Hansen,\nSiri Hansen called.", "Hi {{P1}},\n{{P1}} called.", ["Siri Hansen"]),
+        (
+            "Cześć Pani Siri,\nSiri dzwoniła.",
+            "Cześć Pani {{P1}},\n{{P1}} dzwoniła.",
+            ["Siri"],
+        ),
+        ("Dzień dobry Panie Bard,", "Dzień dobry Panie {{P1}},", ["Bard"]),
+        ("Cześć Pani Alexa,", "Cześć Pani {{P1}},", ["Alexa"]),
+    ],
+)
+def test_people_named_like_assistants_keep_dev_output(
+    fmt: str, text: str, expected: str, values: list[str]
+) -> None:
+    _check(text, fmt, expected, values)
+
+
+def test_label_named_like_an_assistant_keeps_dev_output() -> None:
+    _check(
+        "Siri: hello\nUser: hi\nSiri: bye",
+        "text",
+        "{{P1}}: hello\nUser: hi\n{{P1}}: bye",
+        ["Siri"],
+    )
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Note: Dear reader,",
+        "Error: Hi there,",
+        "TODO: Hello World,",
+        "Subject: Hi team,",
+        "src/app.py: Hi Ion,",
+        "ana@example.com: Hi Ion,",
+        "key=value: Hi Ion,",
+        "One Two Three Four: Hi Ion,",
+        "> User: Hi Ion,",
+        "- name: Hi Ion,",
+        "User:Dear Ion,",
+        "[10:42] Hi Ion,",
+        "12/03/2026, 10:42 - Ana Ruiz: Hi Ion,",
+        "## User: Hi Ion,",
+        "Hi Ion: thanks",
+        "User: Hi Ion and Ana, see below",
+        "User: Ok. Hi Ion,",
+        "https://example.com: Hi Ion,",
+    ],
+)
+def test_not_a_label_prefix_registers_nothing(fmt: str, text: str) -> None:
+    _check(text, fmt, text.replace("ana@example.com", "{{EMAIL_1}}"), [])
+
+
+@pytest.mark.parametrize(
+    ("line", "end"),
+    [
+        ("User: Hi", 6),
+        ("User:", 5),
+        ("  User: Hi", 8),
+        ("**Assistant:** Hi", 14),
+        ("[10:42] Ana: Hi", 13),
+        ("[10:42 PM] **User:** Hi", 20),
+        ("Speaker 1: Hi", 11),
+        ("User 22: Hi", 9),
+        ("Error 42: Hi", 10),
+        ("Marta Núñez: Hi", 13),
+        ("Ana María Ruiz: Hi", 16),
+        ("O'Brien-Smith: Hi", 15),
+        ("Dr. Ruiz: Hi", 10),
+        ("User\t2: Hi", 8),
+        ("One Two Three Four: Hi", None),
+        ("Speaker 1234: Hi", None),
+        ("1 User: Hi", None),
+        ("42: Hi", None),
+        ("User 1 2: Hi", None),
+        ("key=value: Hi", None),
+        ("src/app.py: Hi", None),
+        ("ana@example.com: Hi", None),
+        ("> User: Hi", None),
+        ("- name: Hi", None),
+        ("https://example.com", None),
+        ("C:\\Users\\x", None),
+        ("User:Hi", None),
+        ("## User: Hi", None),
+        ("[10:42] Hi Ion,", None),
+        ("12/03/2026, 10:42 - Ana Ruiz: Hi", None),
+        ("_user: Hi", None),
+        ("User_1: Hi", None),
+        ("", None),
+    ],
+)
+def test_label_end(line: str, end: int | None) -> None:
+    assert capture._label_end(line) == end
+
+
+_PARITY_PROBES = (
+    [text for text, _e, _v in _GREETING_PROBES]
+    + [text for text, _e, _v in _SIG_PROBES if not text.startswith("sig@")]
+    + [
+        f"{g} {n},\n{n} {v}."
+        for g, n, v in [
+            ("Cześć Pani", "Kowalska", "dzwoniła"),
+            ("Dzień dobry Panie", "Nowak", "dzwonił"),
+            ("Dzień dobry, Panie", "Nowak", "dzwonił"),
+            ("Szanowna Pani", "Kowalska", "dzwoniła"),
+            ("Ahoj Paní", "Nováková", "volala"),
+            ("Dobrý den, pane", "Novák", "volal"),
+            ("Cześć PANI", "Kowalska", "dzwoniła"),
+        ]
+    ]
+    + [f"Cześć Pani Kowalska{end}" for end in ["!", ".", "", " ,", "\nKowalska dzwoniła."]]
+    + [
+        "Dziękuję Pani!",
+        "Cześć Pani Doktor,",
+        "Szanowny Panie Dyrektorze,",
+        "Cześć Pani kowalska,",
+        "Cześć Pani Kowalska i Jan",
+        "Witam Pana Nowak,",
+        "Szanowna Pani Senator,\nsenator i Senator Nowak przyszli.",
+        "Cześć Pani Warszawa.",
+        "Cześć Pani Anna Kowalska,",
+        "Cześć Pani Basiu,\nBasia dzwoniła.",
+        "Dobrý den, pane Nováku,\nNovák volal.",
+        "Hi Pani Kowalska,",
+        "Dear Mrs Rose,\nRose called.",
+        "Hi, I'm Ana Ruiz. I'm late, sorry.",
+        "Hi, Marta, how are you?",
+        "Bonjour Marta !",
+        "Salut Marta",
+        "Hi Claude,",
+        "Hi Marta and Bob, see below",
+        "Thanks Again!",
+        "Ok. Hi Marta,",
+        "Hi Team Lead,",
+        "Thanks Mark Down",
+        "Hi Field,",
+        "Hi Fischer,\nFischer said",
+    ]
+)
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+@pytest.mark.parametrize("text", _PARITY_PROBES)
+def test_greeting_after_user_label_matches_line_start(fmt: str, text: str) -> None:
+    plain = _red(text, fmt)
+    labelled = _red("User: " + text, fmt)
+    assert "\n".join(_contents(labelled.text, fmt)) == "User: " + "\n".join(
+        _contents(plain.text, fmt)
+    )
+    assert labelled.token_map["tokens"] == plain.token_map["tokens"]
+    assert labelled.report["audit"] == plain.report["audit"]
+
+
+def _capture_time(text: str) -> float:
+    segs = [Segment(0, text, "conversation", (), False, False)]
+    best = float("inf")
+    for _ in range(3):
+        start = time.thread_time()
+        capture.capture(segs)
+        best = min(best, time.thread_time() - start)
+    return best
+
+
+def test_labelled_transcript_reads_in_linear_time() -> None:
+    lines = [
+        "Hi Ion, the build on step {i} passed.",
+        "Thanks, I will check the log for step {i}.",
+        "Dear Ana Ruiz, see the note at line {i}.",
+        "Sure, the report for item {i} is ready.",
+    ]
+    plain = [lines[i % 4].format(i=i) for i in range(20_000)]
+    labels = ["User: ", "Assistant: ", "**User:** ", "[10:42] Speaker 1: "]
+    labelled = [labels[i % 4] + line for i, line in enumerate(plain)]
+    assert _capture_time("\n".join(labelled)) < 2 * _capture_time("\n".join(plain))
