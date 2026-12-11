@@ -368,8 +368,14 @@ class TranscriptRedactor:
         self.exclude = as_list(exclude, "exclude")
         self.regions = as_list(regions, "regions")
         self.prefer = as_list(prefer, "prefer")
+        self.secrets = secrets
         check_selection(
-            detectors=self.detectors, regions=self.regions, exclude=self.exclude, prefer=self.prefer
+            detectors=self.detectors,
+            regions=self.regions,
+            exclude=self.exclude,
+            prefer=self.prefer,
+            covered=["secrets"],
+            problems=self._conflicts(),
         )
         if isinstance(names, str):
             names = (names,)
@@ -379,7 +385,6 @@ class TranscriptRedactor:
         self.keep: tuple[str, ...] = tuple(k for k in (s.strip() for s in keep) if k)
         self.self_identity = self_identity
         self.redact_remotes = redact_remotes
-        self.secrets = secrets
         self._check_active()
 
     # --- public ---------------------------------------------------------------------------
@@ -456,7 +461,7 @@ class TranscriptRedactor:
         scrubber.hint = None
         return hits + sum(check.count_utf8(k) for k in keys)
 
-    def _check_active(self) -> None:
+    def _conflicts(self) -> tuple[list[str], list[str]]:
         # The secrets region counts as selected when the secrets detectors are on;
         # naming it with secrets=False is a contradiction, not a request to add them.
         problems: tuple[list[str], list[str]] = ([], [])
@@ -464,13 +469,10 @@ class TranscriptRedactor:
         if self.detectors is None and named and not self.secrets:
             problems[0].append(f"regions entry {named[0]!r} conflicts with secrets=False")
             problems[1].append("--regions secrets conflicts with --no-secrets")
-        check_active(
-            self._detectors(),
-            detectors=self.detectors,
-            regions=self.regions,
-            covered=["secrets"],
-            problems=problems,
-        )
+        return problems
+
+    def _check_active(self) -> None:
+        check_active(self._detectors(), detectors=self.detectors, regions=self.regions)
 
     def _detectors(self) -> list[Detector]:
         if self.detectors is not None:

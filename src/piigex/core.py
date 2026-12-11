@@ -241,7 +241,9 @@ class Scrubber:
         exclude = as_list(exclude, "exclude")
         regions = as_list(regions, "regions")
         prefer = as_list(prefer, "prefer")
-        check_selection(detectors=detectors, regions=regions, exclude=exclude, prefer=prefer)
+        check_selection(
+            detectors=detectors, regions=regions, exclude=exclude, prefer=prefer, covered=()
+        )
         kind, impl = _strategy(strategy)
         self._kind = kind
         self._mask: Mask | None = impl if isinstance(impl, Mask) else None

@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Selection errors are tidier. Spellings that differ only in case are listed once,
+  using the first spelling given. A selection with several problems, such as an
+  unknown region next to an opt-in-only region, reports them all in one message,
+  unknown names first. The CLI message for unknown detectors now names its flag,
+  `--detectors`. A `min_feasibility` that is not a string raises a `TypeError`.
+
 ## [0.9.0] - 2026-12-10
 
 ### Added
