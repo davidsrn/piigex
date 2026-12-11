@@ -1266,3 +1266,12 @@ def test_rule8_key_after_prose_is_read_on_its_own(text: str, expected: str, alon
 )
 def test_rule7_bare_word_with_subscript(text: str, expected: str) -> None:
     assert Scrubber(detectors=["secrets_assignment"]).clean(text) == expected
+
+
+@pytest.mark.parametrize("word", ["or", "and", "else"])
+def test_operator_word_across_the_read_chunk_edge(word: str) -> None:
+    s = Scrubber(detectors=["secrets_assignment"])
+    body = ("ab " + word + " ") * 70
+    for pad in range(12):
+        text = "password = " + "x" * pad + " " + word + " " + body + '"hunter22"'
+        assert "hunter22" not in s.clean(text), pad

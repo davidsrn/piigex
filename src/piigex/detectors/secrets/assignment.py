@@ -156,6 +156,7 @@ def _cut(text: str, s: int, e: int, lines: _Lines) -> int:
 _TOKEN = re.compile(r"[\"'`()\[\]{},;\r\n]|[ \t](?:#|//)")
 _QUOTE_CH = re.compile(r"[\"'`\r\n]")
 _ITEM = re.compile(r"[A-Za-z0-9_$@.\\']+|[-+*/%<>=!&|^~?:]+|\S")
+_SPACE = re.compile(r"\s")
 _BODY = {
     q: re.compile(r"(?:(?!" + re.escape(q) + r")(?:[^\r\n\\]|\\[^\r\n]))*")
     for q in ('"', "'", "`", '\\"', "\\'", "\\`")
@@ -279,9 +280,15 @@ def _read(text: str, v: int, limit: int, grammar: bool) -> _Value:
 
     while True:
         # Tokens are searched in chunks so that prose stops the read early.
+        # A chunk ends at whitespace, so no item is split in two.
         t = None
         while pos < limit:
-            hi = min(limit, pos + 256)
+            hi = pos + 256
+            if hi < limit:
+                s = _SPACE.search(text, hi, limit)
+                hi = limit if s is None else s.start()
+            else:
+                hi = limit
             t = _TOKEN.search(text, pos, hi)
             if t is not None or hi == limit:
                 break
