@@ -1629,7 +1629,8 @@ def test_copy_target_at_a_crlf_line_end(text: str, expected: str) -> None:
         (
             "ssh deploy@build-07.example.internal 'journalctl'\n"
             "Nov 12 07:58:01 build-07 refund-worker[2211]: starting\n",
-            "ssh {{EMAIL_1}} 'journalctl'\nNov 12 07:58:01 {{HOST_1}} refund-worker[2211]: starting\n",
+            "ssh {{EMAIL_1}} 'journalctl'\n"
+            "Nov 12 07:58:01 {{HOST_1}} refund-worker[2211]: starting\n",
         ),
         (
             "mysql8.internal is up; mysql8 is the engine.\n",
