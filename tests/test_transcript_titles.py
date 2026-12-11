@@ -579,7 +579,7 @@ def test_name_label_keeps_its_label_handling() -> None:
     )
 
 
-_ASSISTANTS = ["Perplexity", "Cursor", "Qwen", "Pi", "Bing", "Siri", "Alexa", "Jarvis", "Bard"]
+_ASSISTANTS = ["Perplexity", "Cursor", "Qwen"]
 
 
 @pytest.mark.parametrize("name", _ASSISTANTS)
@@ -596,9 +596,7 @@ def test_greeting_to_an_assistant_keeps_its_labels(fmt: str, name: str, lead: st
     _check(text, fmt, text, [])
 
 
-@pytest.mark.parametrize(
-    "name", ["Perplexity", "Cursor", "Qwen", "Pi", "Bing", "Siri", "Alexa", "Jarvis", "Bard"]
-)
+@pytest.mark.parametrize("name", _ASSISTANTS)
 def test_assistant_label_alone_registers_nothing(name: str) -> None:
     text = f"User: hello\n{name}: sure\nUser: ok\n{name}: bye"
     _check(text, "text", text, [])
@@ -606,10 +604,55 @@ def test_assistant_label_alone_registers_nothing(name: str) -> None:
 
 def test_assistant_name_in_a_longer_name_still_registers() -> None:
     _check(
-        "Hi Siri Hansen,\nSiri Hansen called.",
+        "Hi Qwen Popescu,\nQwen Popescu called.",
         "text",
         "Hi {{P1}},\n{{P1}} called.",
-        ["Siri Hansen"],
+        ["Qwen Popescu"],
+    )
+
+
+# Assistant names that people also have are no role labels (product owner, review round
+# 1), and the match is casefold() only, so an accented spelling is a name.
+@pytest.mark.parametrize("name", ["Pi", "Bing", "Siri", "Alexa", "Jarvis", "Bard", "Bård", "Qwén"])
+def test_people_named_like_assistants_are_no_role_labels(name: str) -> None:
+    assert not lx.is_role_label(name)
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+@pytest.mark.parametrize(
+    ("text", "expected", "values"),
+    [
+        ("Hi Siri,\nSiri called.", "Hi {{P1}},\n{{P1}} called.", ["Siri"]),
+        ("Hei Bård,\nBård ringte.", "Hei {{P1}},\n{{P1}} ringte.", ["Bård"]),
+        ("Hi Alexa,", "Hi {{P1}},", ["Alexa"]),
+        ("Hej Siri,", "Hej {{P1}},", ["Siri"]),
+        ("Hi Bard,\nBard called.", "Hi {{P1}},\n{{P1}} called.", ["Bard"]),
+        ("Hi Pi,", "Hi {{P1}},", ["Pi"]),
+        ("Hi Bing,", "Hi {{P1}},", ["Bing"]),
+        ("Hi Jarvis,", "Hi {{P1}},", ["Jarvis"]),
+        ("Hi Qwén,", "Hi {{P1}},", ["Qwén"]),
+        ("Hi Siri Hansen,\nSiri Hansen called.", "Hi {{P1}},\n{{P1}} called.", ["Siri Hansen"]),
+        (
+            "Cześć Pani Siri,\nSiri dzwoniła.",
+            "Cześć Pani {{P1}},\n{{P1}} dzwoniła.",
+            ["Siri"],
+        ),
+        ("Dzień dobry Panie Bard,", "Dzień dobry Panie {{P1}},", ["Bard"]),
+        ("Cześć Pani Alexa,", "Cześć Pani {{P1}},", ["Alexa"]),
+    ],
+)
+def test_people_named_like_assistants_keep_dev_output(
+    fmt: str, text: str, expected: str, values: list[str]
+) -> None:
+    _check(text, fmt, expected, values)
+
+
+def test_label_named_like_an_assistant_keeps_dev_output() -> None:
+    _check(
+        "Siri: hello\nUser: hi\nSiri: bye",
+        "text",
+        "{{P1}}: hello\nUser: hi\n{{P1}}: bye",
+        ["Siri"],
     )
 
 

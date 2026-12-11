@@ -87,15 +87,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `[10:42] Ana: Cześć Pani Kowalska,` left the name in clear in a pasted text chat. The
   greeting readers now also run right after a label of one to three words, with an
   optional `[10:42]` timestamp and a bold `**Name:**` form. The last word may be one to
-  three digits (`Speaker 1:`). A label that holds any other character (`src/app.py:`,
-  `key=value:`, an email address, `> User:`, `- name:`) is no label here, and the
-  rules after the label are the same as at line start. The assistant names Perplexity,
-  Cursor, Qwen, Pi, Bing, Siri, Alexa, Jarvis and Bard are now role labels: `Hi Qwen,`
-  registered "Qwen" before, so every `Qwen:` label became a token, and now it registers
-  nothing. A longer name that holds one (`Hi Siri Hansen,`) still registers. Known
-  limits: `User:Hi Ion,` with no space after the colon, quote markers, list bullets and
-  WhatsApp-style prefixes are not read, and a full-name label seen once (`Ana Ruiz:`)
-  leaves the surname in clear when only a first-name greeting (`Hi Ana,`) names her.
+  three digits (`Speaker 1:`). A label that holds any other character (`key=value:`,
+  an email address, `> User:`, `- name:`) is no label here, and the rules after the
+  label are the same as at line start. File and host names with a dot (`app.py:`)
+  can count as a label. The assistant names Perplexity, Cursor and Qwen are now role
+  labels: `Hi Qwen,` registered "Qwen" before, so every `Qwen:` label became a token,
+  and now it registers nothing. Siri, Alexa, Bard and other assistant names that
+  people also have are still read as names. Known limits: `User:Hi Ion,` with no
+  space after the colon, quote markers, list bullets and WhatsApp-style prefixes are
+  not read. A full-name label (`Ana Ruiz:`) seen once in a text log, or found in a
+  JSON message at all, leaves the surname in clear when only a first-name greeting
+  (`Hi Ana,`) names her.
 
 ## [0.9.0] - 2026-12-10
 

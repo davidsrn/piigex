@@ -1695,7 +1695,6 @@ def _greeting_title(
         or scope.is_common(word)
         or k in scope.calendar
         or k in _TITLE_STOPS
-        or lx.is_role_label(word)
     ):
         return
     parsed = _pack_parsed(parse_name(toks, strict=True), scope)
