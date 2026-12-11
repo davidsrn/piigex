@@ -894,10 +894,10 @@ def test_capture_patterns_are_linear(pattern: object) -> None:
 
     assert isinstance(pattern, re.Pattern)
     for text in _ADVERSARIAL:
-        start = time.perf_counter()
+        start = time.thread_time()
         for _ in pattern.finditer(text):
             pass
-        assert time.perf_counter() - start < 1.0, text[:20]
+        assert time.thread_time() - start < 1.0, text[:20]
 
 
 def test_capture_whole_pass_is_fast_on_adversarial_input() -> None:
