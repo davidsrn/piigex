@@ -42,6 +42,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   unknown region next to an opt-in-only region, reports them all in one message,
   unknown names first. The CLI message for unknown detectors now names its flag,
   `--detectors`. A `min_feasibility` that is not a string raises a `TypeError`.
+- `intl_email` no longer matches `git@` remotes on github.com, gitlab.com, bitbucket.org,
+  codeberg.org and ssh.dev.azure.com. In `git@github.com:northwind-books/payments.git`
+  and `ssh://git@github.com/owner/repo` the match was `git@github.com`, so a remote
+  became `{{EMAIL}}:northwind-books/payments.git` in `piigex scrub` and in transcripts.
+  These remotes now stay as they are. This changes a match span. A self-hosted forge
+  (`git@git.example.com:ana/repo.git`) is still an email, because its host can name a
+  company or a person, and so are `git@github.com` in prose, `Git@` and `agit@`. In a
+  transcript the owner of a forge remote is then handled like the owner of an `https://`
+  remote: it is redacted when it matches a known account or person, or with
+  `--redact-remotes`.
 
 ### Fixed
 
@@ -76,6 +86,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   other place names register as a surname.
   Known limit: a vocative registers as written, so after `pane Nováku` a later "Novák"
   stays in clear, and after `Pani Basiu` a later "Basia" does.
+- Transcripts: an accented name next to its own ASCII email stayed partly in clear.
+  `Ayşe Yılmaz <ayse.yilmaz@example.com>` became `Ayşe {{PERSON_1}} <{{EMAIL_1}}>`, and a
+  later "Ayşe" or "José" was not redacted, because the person was spelled from the
+  email's local part. The person now takes the spelling written in the text, the ASCII
+  spelling stays a variant, and a second spelling (`Núñez` and `Nuñez`) is a variant
+  too. The map and `restore` give `Ayşe Yılmaz`. An all-caps name
+  (`AYŞE YILMAZ <ayse.yilmaz@example.com>`) takes a mixed-case spelling seen elsewhere,
+  or is title-cased, the Turkish way when the name holds a Turkish letter.
+- Transcripts: a shortlog or identity line inside a JSON string inside a JSON value was
+  not read. Codex writes some tool outputs as a JSON document in the `output` string, so
+  `17\tAna Ruiz <ar@example.com>\n` kept its tabs and line breaks as escapes and the
+  names stayed in clear. A string literal whose text holds a `\n` or `\t` escape is now
+  read as lines, including a literal cut short with no closing quote. The same applies
+  to such a string in code, so `print("17\tAli Demir <ali@example.com>\n")` registers
+  the name.
+- Transcripts: header lists and copy targets at a CRLF line end were not read.
+  `Attendees:` followed by `- Will Hartley` lines, a YAML `- name:` list and
+  `sftp mnunez@workbox` or `rsync -a src/ mnunez@workbox` at the end of a line stayed in
+  clear in a file with Windows line ends, while the LF copy was redacted. Both now read
+  the same.
+- Transcripts: the short name of a known host stayed in clear. Once
+  `build-07.example.internal` was found, `build-07` in a syslog line was not redacted.
+  The first label of a dotted host now gets the same token when it holds a digit and a
+  letter. A word label such as `printer` in `printer.lan`, or a year in `2024.lan`, is
+  not added, so the word stays in prose. For the `--self` host the first label always
+  counts: with `workbox.example.com` or `workbox.local`, a bare `workbox` is redacted
+  too.
 
 ## [0.9.0] - 2026-12-10
 

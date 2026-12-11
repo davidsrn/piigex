@@ -112,7 +112,11 @@ counted in the report.
   folder names (`C--Users-mnunez-repo`) once the account is known. An account that matches a person (`mnunez` for Marta
   Núñez) gets that person's token.
 - Host names from shell prompts, Windows default names (`DESKTOP-AB12CD3`) and names
-  ending in `.local`, `.lan`, `.internal`, `.corp` or `.home.arpa`.
+  ending in `.local`, `.lan`, `.internal`, `.corp` or `.home.arpa`. The first label of a
+  dotted host name is redacted too, with the same token, when it holds a digit and a
+  letter: once `build-07.example.internal` is known, `build-07` in a log line becomes
+  `{{HOST_1}}` as well. For the `--self` host the first label always counts, so
+  `workbox.example.com` also redacts `workbox`.
   `ssh`, `mosh`, `scp`, `sftp` and `rsync` targets give `{{USER_n}}@{{HOST_n}}`:
   `ssh mnunez@workbox` becomes `ssh {{USER_1}}@{{HOST_1}}`.
 - Every identifier the default `Scrubber` finds, plus the `secrets` detectors. A JSON
@@ -528,6 +532,10 @@ only after the map.
   read on identity lines, since a name is found by its capital letters.
 - Names written with HTML entities, byte escapes or a soft hyphen inside
   (`N&uacute;&ntilde;ez`) are not found.
+- A name written with `\uXXXX` escapes in a JSON string inside a JSON value is not read
+  from that identity line: `Ay\u015fe Y\u0131lmaz <ay@example.com>` in a tool
+  output that is itself a JSON document registers nothing. The name is still redacted
+  when another line names the person.
 - Some identity lines name a place or a list instead of a person: a block of tab-separated
   counts such as `12<TAB>San Francisco` then `9<TAB>New York`, a two-field CSV row with a
   place and an email, or a mailing list with a person-like display name. These are
