@@ -54,6 +54,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Code. Tool results, images and messages from other roles (`system`, `tool`) stay
   machine.
 
+- Transcripts: a title on its own is no longer registered as a person. `Dear Mr.
+  Popescu,` in a JSON message or an unlabelled text line registered "Mr", so every
+  later "Mr" became a token. A name found from titles alone (`Mr`, `Mrs`, `Ms`, `Mx`,
+  `Dr`, `Prof`, `Sir`, `Madam`, `Herr`, `Frau`, `Sr`, `Sra`, `Srta`, `Mme`, `Mlle`,
+  `Dott`, `Dl`, `Dna`, `Dhr`, `Mevr`, `Domnul`, `Doamna`) is now skipped, and a title
+  that leads a longer name (`Dear Mr Popescu,`) is no alias of its own. Titles that are
+  also names are not on the list: `Pan`, `Pani`, `Sayın`, `Dona` and `Doña` in some
+  language, and `Sig`, a given name (Sigurd, Sigrid), so `Caro Sig. Popescu,` still
+  redacts "Sig". Names from `--name` and `--self` are exempt: they register even when
+  they are only a title, and keep every alias they had. Known limits: a person called
+  "Herr" or "Frau" as a surname, or "Herr" as a given name, is not found from the
+  title alone, so pass them with `--name`; `Dear Mx. Popescu,`, `Bonjour Mme.
+  Popescu,` and `Dear Mr. Rose,` still leave the surname in clear.
+- Transcripts: a Polish or Czech greeting with a title and one surname (`Cześć Pani
+  Kowalska,`, `Dzień dobry, Panie Nowak,`, `Ahoj Paní Nováková,`, `Dobrý den, pane
+  Novák,`) left the surname in clear. The surname now registers, the title stays
+  outside the token, and later mentions of the surname are redacted. A listed role after
+  the title (`Szanowny Panie Dyrektorze,`, `Szanowna Pani Senator,`, `Vážený pane
+  doktore,`), the cities Warszawa, Kraków, Praha and Brno, or a common word registers nothing;
+  other place names register as a surname.
+  Known limit: a vocative registers as written, so after `pane Nováku` a later "Novák"
+  stays in clear, and after `Pani Basiu` a later "Basia" does.
+
 ## [0.9.0] - 2026-12-10
 
 ### Added

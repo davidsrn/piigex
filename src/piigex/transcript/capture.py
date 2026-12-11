@@ -773,6 +773,20 @@ PACK_SALUTATION = re.compile(
     + r"))(?:[ \t]{0,3},)?[ \t]{1,3}",
     re.MULTILINE,
 )
+# After a greeting of a pack with greeting titles (pl, cs), a title and one surname name the
+# surname alone: "Cześć Pani Kowalska," registers "Kowalska" and the title stays in clear.
+_GREETING_TITLE = re.compile(
+    r"(?i:"
+    + "|".join(
+        re.escape(t)
+        for t in sorted(
+            {t for p in _packs.PACKS for t in p.greeting_titles}, key=lambda t: (-len(t), t)
+        )
+    )
+    + r")[ \t]{1,3}"
+)
+_TITLED_PACKS = frozenset(p.code for p in _packs.PACKS if p.greeting_titles)
+_TITLE_STOPS = frozenset(lx.key(w) for p in _packs.PACKS for w in p.title_stops)
 _TR_SUFFIX = re.compile(r"(?<=[^\W\d_]{2})['’][^\W\d_]{1,9}\Z")
 
 
@@ -1622,6 +1636,8 @@ def _pack_cue_names(seg: Segment, out: list[NameCandidate]) -> None:
         scope = _scope("salutations", m.group("c"))
         if scope is None:
             continue
+        if scope.codes & _TITLED_PACKS:
+            _greeting_title(text, m.end(), scope, _order(seg, m.end()), out)
         parsed = parse_name(read_tokens(text, m.end()), strict=True)
         if parsed is None:
             continue
@@ -1632,6 +1648,39 @@ def _pack_cue_names(seg: Segment, out: list[NameCandidate]) -> None:
             continue
         parsed = _pack_parsed(parsed, scope)
         _add_weak(out, parsed, _order(seg, m.end()), "salutation", max_words=3, scope=scope)
+
+
+# "Cześć Pani Kowalska," and "Dobrý den, pane Novák,": one capitalised word after the title,
+# then ",", "!", "." or the line end, as for the other greetings. A stop word or a role
+# ("Panie Dyrektorze") is no name; the pack's ambiguous names ("Róża") are.
+def _greeting_title(
+    text: str, pos: int, scope: _Scope, order: Order, out: list[NameCandidate]
+) -> None:
+    t = _GREETING_TITLE.match(text, pos)
+    if t is None:
+        return
+    toks = read_tokens(text, t.end(), limit=1)
+    if not toks:
+        return
+    word, _start, end = toks[0]
+    q = end
+    while q < len(text) and text[q] in " \t":
+        q += 1
+    if q < len(text) and text[q] not in ",!.\r\n":
+        return
+    k = lx.key(word)
+    if (
+        not is_name_word(word, strict=True)
+        or lx.is_stop(word)
+        or lx.is_common(word)
+        or scope.is_hard(word)
+        or scope.is_common(word)
+        or k in scope.calendar
+        or k in _TITLE_STOPS
+    ):
+        return
+    parsed = _pack_parsed(parse_name(toks, strict=True), scope)
+    _add_weak(out, parsed, order, "salutation", max_words=1, scope=scope)
 
 
 def _cue_names(seg: Segment, out: list[NameCandidate]) -> None:

@@ -24,6 +24,11 @@ class Pack:
     starters: tuple[str, ...]
     anchored: tuple[str, ...] = ()
     multi: tuple[str, ...] = ()
+    # Titles that, right after a greeting, address a person by one surname ("Cześć Pani
+    # Kowalska,"), and the words (roles, a few cities, "bóg") that follow such a title
+    # in place of a name.
+    greeting_titles: tuple[str, ...] = ()
+    title_stops: tuple[str, ...] = ()
 
 
 PL = Pack(
@@ -114,6 +119,27 @@ PL = Pack(
         """
     ),
     multi=("Pan", "Pani"),
+    greeting_titles=("Pan", "Pani", "Panie"),
+    title_stops=_w(
+        """
+        doktor doktorze doktorko profesor profesorze mecenas mecenasie dyrektorze dyrektorko
+        prezesie kierownik kierowniku kierowniczko minister ministrze redaktor redaktorze
+        inżynierze magister kapitanie komisarzu władzo sędzio pośle poseł premierze prezydent
+        prezydencie rektorze dziekan dziekanie marszałku szefie szefowo kolego koleżanko
+        kochana kochany boże jezu ordynatorze sierżancie starosto burmistrzu wójcie księże
+        siostro bracie rektor senator senatorze marszałek burmistrz sędzia premier inżynier
+        psycholog trener trenerze generale pułkowniku ambasadorze konsulu wojewodo
+        inspektorze sołtysie radny radna przewodniczący przewodnicząca mistrzu kierowco
+        sąsiedzie sąsiadko bóg warszawa kraków praha brno
+        doktorka profesorka mecenaska dyrektor dyrektorka prezes prezeska kierowniczka
+        ministra ministerka redaktorka inżynierka magistra kapitan kapitanka komisarz
+        komisarka władza sędzina posłanka premierka prezydentka rektorka dziekanka
+        marszałkini szefowa koleżanka ordynator ordynatorka sierżant sierżantka starościna
+        burmistrzyni wójtka siostra senatorka psycholożka trenerka generał generałka
+        pułkownik pułkowniczka ambasador ambasadorka konsul konsulka wojewodzina inspektor
+        inspektorka sołtyska mistrzyni kierowczyni sąsiadka
+        """
+    ),
 )
 
 CS = Pack(
@@ -206,6 +232,15 @@ CS = Pack(
         """
     ),
     multi=("Pan", "Paní", "Pani"),
+    greeting_titles=("Pan", "Paní", "Pani", "Pane"),
+    title_stops=_w(
+        """
+        doktor doktore doktorko profesore profesorko inženýre inženýrko magistře řediteli
+        ředitelko předsedo kolego bože prezidente ministře starosto primátore hejtmane
+        poslanče senátore rektore děkane docente mistře šéfe šéfová vrchní kamaráde učiteli
+        učitelko faráři otče
+        """
+    ),
 )
 
 SV = Pack(
