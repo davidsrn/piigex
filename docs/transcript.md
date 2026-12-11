@@ -53,7 +53,7 @@ objects and returns them in `result.data`. See
 | Format | Detected when | Examples |
 |---|---|---|
 | `jsonl` | the file ends in `.jsonl`, or most non-blank lines are JSON objects | Claude Code sessions, Codex CLI sessions |
-| `json` | the whole input is one JSON object or array | ChatGPT `conversations.json`, Claude.ai exports, a list of `{"role", "content"}` messages |
+| `json` | the whole input is one JSON object or array | ChatGPT `conversations.json`, Claude.ai exports, a list of `{"role", "content"}` messages, where `content` is a string or a list of `text`, `input_text` or `output_text` blocks |
 | `text` | anything else | plain chat logs, markdown exports |
 
 JSON is edited in place: only string values that change are rewritten, so key order,
@@ -533,3 +533,10 @@ only after the map.
   first, or redact UTF-8 input.
 - `restore` works on text. Restoring a value that contains quotes or backslashes into a
   JSON file can make the JSON invalid.
+- In a generic message list, only the `text` of `text`, `input_text` and `output_text`
+  blocks and bare strings directly under `content` are read as conversation. Some other
+  chat shapes are read as machine text, so a self-introduction in them registers nothing:
+  LangChain `type`/`data` dumps (they have no `role`), Gemini `parts`, an Anthropic
+  top-level `system` field, OpenAI Assistants `{"type": "text", "text": {"value": ...}}`
+  objects, and image and file blocks. Identifiers and known names in them are still
+  redacted. Pass people named there with `--name`.

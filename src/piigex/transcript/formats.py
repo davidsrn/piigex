@@ -57,6 +57,7 @@ _CHAT_ROLES = frozenset({"user", "assistant"})
 _GENERIC_ROLES = frozenset({"user", "human", "assistant"})
 _CODEX_TEXT_TYPES = frozenset({"input_text", "output_text"})
 _TEXT_TYPES = frozenset({"text"})
+_GENERIC_TEXT_TYPES = _TEXT_TYPES | _CODEX_TEXT_TYPES
 
 Marks = set[tuple[int, int]]
 
@@ -342,7 +343,16 @@ def _rules_generic(obj: _Obj, marks: Marks) -> None:
     role = obj.get("role")
     if _one_of(role, _GENERIC_ROLES):
         tags = None if role == "assistant" else _ALL_INJECTED_TAGS
-        _mark(obj, "content", tags, marks)
+        content = obj.get("content")
+        if not isinstance(content, list):
+            _mark(obj, "content", tags, marks)
+            return
+        for j, child in enumerate(content):
+            if isinstance(child, str):
+                if not (tags and _injected(child, tags)):
+                    marks.add((id(content), j))
+            elif isinstance(child, _Obj) and _one_of(child.get("type"), _GENERIC_TEXT_TYPES):
+                _mark(child, "text", tags, marks)
 
 
 def _apply_rules(obj: _Obj, marks: Marks) -> bool:

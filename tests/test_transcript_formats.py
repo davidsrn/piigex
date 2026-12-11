@@ -189,11 +189,84 @@ def test_claude_ai_zones() -> None:
 
 def test_generic_messages_zones() -> None:
     segs = read_segments(load("generic_messages.json"), "json")
-    assert conversation_paths(segs) == {("messages", i, "content") for i in (1, 2, 4)}
+    assert conversation_paths(segs) == {("messages", i, "content") for i in (1, 2, 4)} | {
+        ("messages", 5, "content", 0, "text")
+    }
     p = by_path(segs)
     assert p[("messages", 0, "content")].zone == "machine"
     assert p[("messages", 3, "content")].zone == "machine"
-    assert p[("messages", 5, "content", 0, "text")].zone == "machine"
+    assert p[("messages", 5, "content", 0, "type")].zone == "machine"
+
+
+@pytest.mark.parametrize("role", ["user", "human", "assistant"])
+def test_generic_content_blocks_are_conversation(role: str) -> None:
+    content = [
+        "bare string",
+        {"type": "text", "text": "a"},
+        {"type": "input_text", "text": "b"},
+        {"type": "output_text", "text": "c"},
+        {"type": "text", "text": {"value": "not a string"}},
+        {"type": "image_url", "image_url": {"url": "https://example.com/x.png"}},
+        {"type": "refusal", "refusal": "no"},
+        {"type": "tool_result", "content": [{"type": "text", "text": "tool"}]},
+        {"type": "tool_use", "input": {"text": "x"}},
+        {"type": "thinking", "thinking": "hmm"},
+        [{"type": "text", "text": "nested list"}],
+    ]
+    text = json.dumps({"messages": [{"role": role, "content": content}]})
+    base = ("messages", 0, "content")
+    assert conversation_paths(read_segments(text, "json")) == {
+        (*base, 0),
+        (*base, 1, "text"),
+        (*base, 2, "text"),
+        (*base, 3, "text"),
+    }
+
+
+@pytest.mark.parametrize("role", ["system", "developer", "tool"])
+def test_generic_content_blocks_outside_chat_roles_are_machine(role: str) -> None:
+    text = json.dumps([{"role": role, "content": ["bare", {"type": "text", "text": "a"}]}])
+    assert conversation_paths(read_segments(text, "json")) == set()
+
+
+def test_generic_content_blocks_check_tags_per_block() -> None:
+    blocks = [
+        "<system-reminder>x</system-reminder>",
+        {"type": "text", "text": "<environment_context>x"},
+        {"type": "text", "text": "my name is Ana Ruiz"},
+        "plain",
+    ]
+    text = json.dumps(
+        [{"role": "user", "content": blocks}, {"role": "assistant", "content": blocks}]
+    )
+    assert conversation_paths(read_segments(text, "json")) == {
+        (0, "content", 2, "text"),
+        (0, "content", 3),
+        (1, "content", 0),
+        (1, "content", 1, "text"),
+        (1, "content", 2, "text"),
+        (1, "content", 3),
+    }
+
+
+def test_old_codex_message_lines_keep_injected_context_machine() -> None:
+    def item(role: str, kind: str, text: str) -> str:
+        return json.dumps(
+            {"type": "message", "role": role, "content": [{"type": kind, "text": text}]}
+        )
+
+    text = "\n".join(
+        [
+            item("user", "input_text", "<environment_context>\n<cwd>/home/mnunez</cwd>"),
+            item("user", "input_text", "<user_instructions>be brief</user_instructions>"),
+            item("user", "input_text", "my name is Ana Ruiz"),
+            item("assistant", "output_text", "hello Ana"),
+        ]
+    )
+    assert conversation_paths(read_segments(text, "jsonl")) == {
+        (3, "content", 0, "text"),
+        (4, "content", 0, "text"),
+    }
 
 
 def test_generic_user_message_with_injected_tag_is_machine() -> None:
