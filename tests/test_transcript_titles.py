@@ -186,7 +186,7 @@ _SIG_PROBES = [
     ("Thanks Sig!", "Thanks {{P1}}!", ["Sig"]),
     (
         "sig@Sigs-MacBook-Pro ~ %\nSig ran it.",
-        "{{P1}}@{{HOST_1}} ~ %\n{{P1}} ran it.",
+        "{{USER_1}}@{{HOST_1}} ~ %\n{{P1}} ran it.",
         ["Sig"],
     ),
     (
