@@ -177,6 +177,57 @@ def test_bomless_wide_input_is_refused(cli: Any, tmp_path: Path, variant: str) -
     assert r.code == 2 and "NUL characters" in r.err and r.out == b""
 
 
+ASCII = f"Ana Ruiz {DNI} {IBAN}\n"
+
+
+@pytest.mark.parametrize("codec", ["utf-16-le", "utf-16-be", "utf-32-le", "utf-32-be"])
+def test_bomless_wide_ascii_is_refused(cli: Any, tmp_path: Path, codec: str) -> None:
+    # Valid UTF-8 (ASCII and NUL bytes only), so the NUL pattern alone decides.
+    data = ASCII.encode(codec)
+    r = cli(["scrub"], data)
+    assert (r.code, r.out, r.err) == (2, b"", f"piigex: {NUL_ERROR}; nothing written\n")
+    r = cli(["scan"], data)
+    assert (r.code, r.out, r.err) == (2, b"", f"piigex: {NUL_ERROR}\n")
+    src = tmp_path / "chat.txt"
+    src.write_bytes(data)
+    r = cli(["transcript", str(src)])
+    assert r.code == 2 and "NUL characters" in r.err and r.out == b""
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        f"名前 {DNI} 名前".encode("utf-16-le"),
+        codecs.BOM_UTF8 + ASCII.encode("utf-16-le"),
+        codecs.BOM_UTF8 * 2 + TEXT.encode("utf-16-be"),
+    ],
+    ids=["cjk-utf-16-le", "utf-8-bom-then-utf-16", "two-utf-8-boms-then-utf-16"],
+)
+def test_wide_body_is_refused(cli: Any, data: bytes) -> None:
+    r = cli(["scrub"], data)
+    assert (r.code, r.out, r.err) == (2, b"", f"piigex: {NUL_ERROR}; nothing written\n")
+    assert cli(["scan"], data).code == 2
+
+
+def test_print0_list_is_kept(cli: Any) -> None:
+    names = ["./src/piigex/cli.py", "./README.md", "./docs/cli.md", "./tests/x.py", DNI]
+    data = "\x00".join(names).encode() + b"\x00"
+    r = cli(["scrub"], data)
+    assert (r.code, r.out) == (0, data.replace(DNI.encode(), b"{{ES_DNI}}"))
+
+
+def test_print0_list_of_one_letter_names_is_refused(cli: Any) -> None:
+    # Documented edge: every fourth byte is NUL, the pattern of UTF-32.
+    r = cli(["scrub"], b"./a\x00./b\x00./c\x00./d\x00")
+    assert r.code == 2 and "NUL characters" in r.err
+
+
+@pytest.mark.parametrize("data", [b"\xe9\x00", b"\x00", "é\x00".encode("utf-16-le")[:6]])
+def test_short_input_is_not_refused(cli: Any, data: bytes) -> None:
+    r = cli(["scrub"], data)
+    assert (r.code, r.out) == (0, data)
+
+
 def test_utf8_nul_is_kept_and_scanned(cli: Any) -> None:
     r = cli(["scrub"], f"a\x00{DNI}".encode())
     assert (r.code, r.out) == (0, b"a\x00{{ES_DNI}}")

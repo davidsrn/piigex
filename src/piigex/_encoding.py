@@ -6,6 +6,8 @@ import codecs
 import re
 
 from piigex.transcript.segments import TranscriptFormatError
+# Wide input this short is too little to tell from text with a few NUL characters.
+_WIDE_MIN = 8
 
 BOM = "\ufeff"
 ESCAPED = re.compile("[\udc80-\udcff]")
@@ -90,9 +92,11 @@ def decode_bytes(data: bytes) -> tuple[str, str]:
 
 
 def _wide_nuls(data: bytes) -> bool:
-    # UTF-16 or UTF-32 without a BOM: NUL bytes fill every second or every fourth
-    # position. More than half of them is enough, so one character outside Latin-1
-    # does not hide the pattern.
+    # UTF-16 or UTF-32 without a BOM: NUL bytes fill one position in every 2 or
+    # every 4. More than half of them is enough, so characters outside Latin-1
+    # do not hide the pattern.
+    if len(data) < _WIDE_MIN:
+        return False
     for width in (2, 4):
         for offset in range(width):
             slots = data[offset::width]
@@ -103,13 +107,10 @@ def _wide_nuls(data: bytes) -> bool:
 
 def decode_input(data: bytes) -> tuple[str, str]:
     # decode_bytes for scrub and scan. NUL characters are kept, except in input
-    # without a BOM that is not UTF-8 and has the NUL pattern of UTF-16 or UTF-32.
+    # without a UTF-16 or UTF-32 BOM that has their NUL pattern, valid UTF-8 or
+    # not. Leading UTF-8 BOMs are skipped first: they can sit in front of UTF-16.
     text, encoding = decode_bytes(data)
-    if (
-        encoding in ("cp1252", MIXED_UTF8)
-        and not data.startswith(codecs.BOM_UTF8)
-        and _wide_nuls(data)
-    ):
+    if encoding in ("utf-8", "cp1252", MIXED_UTF8) and _wide_nuls(data[_utf8_bom_bytes(data) :]):
         raise TranscriptFormatError(NUL_ERROR)
     return text, encoding
 
