@@ -76,6 +76,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   other place names register as a surname.
   Known limit: a vocative registers as written, so after `pane Nováku` a later "Novák"
   stays in clear, and after `Pani Basiu` a later "Basia" does.
+- Transcripts: a greeting after a speaker label on the same line was not read, so
+  `User: Dear Ion Popescu,`, `User: Hi Ion,`, `**Assistant:** Dear Ana Ruiz,` and
+  `[10:42] Ana: Cześć Pani Kowalska,` left the name in clear in a pasted text chat. The
+  greeting readers now also run right after a label of one to three words, with an
+  optional `[10:42]` timestamp and a bold `**Name:**` form. The last word may be one to
+  three digits (`Speaker 1:`). A label that holds any other character (`src/app.py:`,
+  `key=value:`, an email address, `> User:`, `- name:`) is no label here, and the
+  rules after the label are the same as at line start. The assistant names Perplexity,
+  Cursor, Qwen, Pi, Bing, Siri, Alexa, Jarvis and Bard are now role labels: `Hi Qwen,`
+  registered "Qwen" before, so every `Qwen:` label became a token, and now it registers
+  nothing. A longer name that holds one (`Hi Siri Hansen,`) still registers. Known
+  limits: `User:Hi Ion,` with no space after the colon, quote markers, list bullets and
+  WhatsApp-style prefixes are not read, and a full-name label seen once (`Ana Ruiz:`)
+  leaves the surname in clear when only a first-name greeting (`Hi Ana,`) names her.
 
 ## [0.9.0] - 2026-12-10
 
