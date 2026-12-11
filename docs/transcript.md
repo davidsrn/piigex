@@ -233,13 +233,17 @@ without the ending.
 Speaker labels that are the word for "user" or "assistant" in one of these languages
 ("Użytkownik:", "Asystent:", "Kullanıcı:", "Käyttäjä:", "Användare:", "Bruker:",
 "Utilizator:", also written without diacritics) count as role labels, like "User:". They
-never register as people.
+never register as people. So do the assistant names Perplexity, Cursor, Qwen, Pi, Bing,
+Siri, Alexa, Jarvis and Bard: "Qwen:" stays in clear, and a greeting to one of them ("Hi
+Qwen,") registers nothing. A longer name that holds one ("Hi Siri Hansen,") still
+registers.
 
 ## What is not redacted
 
 - Names with no anchor. A name is found from a self-introduction ("my name is", "me
   llamo", "je m'appelle" and so on in fifteen languages, see [Languages](#languages)), a
-  greeting or sign-off, an honorific, a speaker label in a plain-text log, a git `Author:`
+  greeting at the start of a line or right after a speaker label (`User: Hi Ion,`), a
+  sign-off, an honorific, a speaker label in a plain-text log, a git `Author:`
   line, a name field in JSON, an identity line (see [Identity lines](#identity-lines)), or
   `--name`. A name that is only mentioned ("Ana Ruiz asked me") is not found
   unless you pass it with `--name`. Finding names without an anchor needs a language
@@ -478,8 +482,17 @@ only after the map.
   revisited with the transcript precision profile.
 - Names need an anchor (see above). Pass people who are only mentioned with `--name`
   or a names file.
-- A greeting or sign-off after a speaker label on the same line is not read
-  (`User: Hi Jo Park, thanks.`); put the name on its own line or pass it with `--name`.
+- A greeting is read at the start of a line or right after a speaker label of one to
+  three words (`User: Hi Jo Park,`, `**Assistant:** Dear Ana Ruiz,`, `[10:42] Ana:
+  Cześć Pani Kowalska,`, `Speaker 1: Hi Ion,`). It is not read after a label with no
+  space after the colon (`User:Hi Ion,`), after a `> ` quote marker or a list bullet,
+  after a WhatsApp-style `12/03/2026, 10:42 - Ana Ruiz:` prefix, or in the middle of a
+  sentence (`Thanks, and hi Ion,`). Put the name on its own line or pass it with
+  `--name`.
+- Greetings use first names and labels use full names, so in `Ana Ruiz: Hi Ion,` and
+  `Ion Popescu: Hi Ana,` with each label seen once, only "Ion" and "Ana" register and
+  the surnames stay in clear. A label seen at least twice, next to another label,
+  registers in full.
 - Inflected later mentions are not found. After "Nazywam się Anna Kowalska", the forms
   "Kowalskiej" and the vocative "Anno" stay; after "Olen Aino Virtanen", so does
   "Virtasen". A greeting in the vocative works the other way round: "Dobrý den, pane
