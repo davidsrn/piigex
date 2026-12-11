@@ -908,7 +908,7 @@ SSH_TARGETS: tuple[re.Pattern[str], ...] = (
         + r"(?![\w@-])"
     ),
     re.compile(
-        _COPY_START + _COPY_ARGS + r"[ \t]{1,4}" + _PU + "@" + _PH + _DOTS + r"(?=[ \t]|$)",
+        _COPY_START + _COPY_ARGS + r"[ \t]{1,4}" + _PU + "@" + _PH + _DOTS + r"(?=[ \t]|\r?$)",
         re.MULTILINE,
     ),
     re.compile(
@@ -1002,7 +1002,7 @@ HEADER_KEY = re.compile(
     + "|".join(_HEADER_WORDS)
     + r")s?|"
     + "|".join(_LIST_WORDS)
-    + r"))(?P=q)[ \t]{0,4}(?:\*\*)?:(?:\*\*)?(?P<v>(?:[ \t\u00a0][^\n]*)?)$",
+    + r"))(?P=q)[ \t]{0,4}(?:\*\*)?:(?:\*\*)?(?P<v>(?:[ \t\u00a0][^\n]*)?)\r?$",
     re.MULTILINE,
 )
 _HEADER_SPLIT = re.compile(r"[,;]| and | & ")

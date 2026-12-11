@@ -736,7 +736,9 @@ def test_pack_cue_in_tool_result_registers_nothing() -> None:
 
 # --- patterns --------------------------------------------------------------------------------
 
-_EXISTING_SOURCES = "afb1a621583914d9a6120a1302bef6d837ee04dc4d8613e37d4d81db64ec45f8"
+# Taken again in M8.7 (docs/specs/eval-findings.md, D): the sftp and rsync target pattern
+# (PATTERNS[30]) now ends at a CRLF line end too.
+_EXISTING_SOURCES = "024bb2c63d60303848441e223d3423195c4a75b7abaf020e3df6cba40fcf20db"
 
 
 def test_existing_pattern_sources_are_unchanged() -> None:

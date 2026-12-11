@@ -6,6 +6,7 @@ import re
 import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -14,6 +15,7 @@ from piigex.detectors import get_registry
 from piigex.tokens import TokenMap
 from piigex.transcript import capture
 from piigex.transcript.capture import SelfIdentity
+from piigex.transcript.redactor import TranscriptRedactor
 from piigex.transcript.registry import (
     ENCODED_ONLY_NOTE,
     MAP_WARNING,
@@ -1590,3 +1592,25 @@ def test_copy_command_forms_redact(line: str) -> None:
 def test_copy_command_abbreviation_registers_nothing() -> None:
     reg = build(["scp e.g. bob@workbox now", "# scp vs. bob@workbox later"])
     assert (reg.accounts, reg.hosts) == ([], [])
+
+
+# --- eval findings (docs/specs/eval-findings.md) ----------------------------------------------
+
+
+def _red(text: str, **kwargs: Any) -> str:
+    return TranscriptRedactor(**kwargs).redact_text(text, format="text").text
+
+
+# D: an sftp or rsync target at a CRLF line end.
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("sftp mnunez@workbox\r\nok\r\n", "sftp {{USER_1}}@{{HOST_1}}\r\nok\r\n"),
+        ("rsync -a src/ mnunez@workbox\r\nok\r\n", "rsync -a src/ {{USER_1}}@{{HOST_1}}\r\nok\r\n"),
+    ],
+)
+def test_copy_target_at_a_crlf_line_end(text: str, expected: str) -> None:
+    assert _red(text) == expected
+    assert _red(text.replace("\r\n", "\n")) == expected.replace("\r\n", "\n")

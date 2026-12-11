@@ -961,3 +961,72 @@ def test_plain_shortlog_as_on_dev() -> None:
     assert red(text).text == (
         "    17\t{{PERSON_1}} <{{EMAIL_1}}>\n     3\t{{PERSON_2}} <{{EMAIL_2}}>\n"
     )
+
+
+# D: CRLF line endings.
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "Attendees:\r\n- Will Hartley\r\n- Ion Popescu\r\n\r\nnotes\r\n",
+            "Attendees:\r\n- {{PERSON_1}}\r\n- {{PERSON_2}}\r\n\r\nnotes\r\n",
+        ),
+        (
+            "**Attendees:**\r\n- Will Hartley\r\n\r\nnotes\r\n",
+            "**Attendees:**\r\n- {{PERSON_1}}\r\n\r\nnotes\r\n",
+        ),
+        (
+            "authors:\r\n  - name: Will Hartley\r\n\r\nx\r\n",
+            "authors:\r\n  - name: {{PERSON_1}}\r\n\r\nx\r\n",
+        ),
+    ],
+)
+def test_header_lists_at_a_crlf_line_end(text: str, expected: str) -> None:
+    assert red(text).text == expected
+    lf = text.replace("\r\n", "\n")
+    assert red(lf).text == expected.replace("\r\n", "\n")
+
+
+_LINE_READERS = {
+    "header list": "Attendees:\n- Will Hartley\n- Ion Popescu\n\nnotes\n",
+    "header list bold": "**Attendees:**\n- Will Hartley\n\nnotes\n",
+    "header list yaml name": "authors:\n  - name: Will Hartley\n\nx\n",
+    "header list cff": "authors:\n  - given-names: Will\n    family-names: Hartley\n\nx\n",
+    "header value": "Reviewer: Will Hartley\nok\n",
+    "mail header": (
+        "From: Will Hartley <wh@example.com>\nTo: Ion Popescu <ip@example.com>\n\nok\n"
+    ),
+    "angle line": "Will Hartley <wh@example.com>\nok\n",
+    "shortlog -sne": (
+        "    17\tWill Hartley <wh@example.com>\n     9\tIon Popescu <ip@example.com>\n"
+    ),
+    "shortlog -sn": "    17\tWill Hartley\n     9\tIon Popescu\n",
+    "shortlog default": (
+        "Will Hartley (2):\n      Fix a\n      Fix b\n\nIon Popescu (1):\n      Fix c\n"
+    ),
+    "blame": "1a2b3c4d (Will Hartley 2026-11-03 09:41:00 +0100 20) x = 1\n",
+    "porcelain": "author Will Hartley\nauthor-mail <wh@example.com>\n",
+    "git author": "commit 1a2b3c4d\nAuthor: Will Hartley <wh@example.com>\nDate: x\n",
+    "git config": "git config --global user.name Will Hartley\nok\n",
+    "git section": "[user]\n\tname = Will Hartley\n\temail = wh@example.com\n",
+    "speaker labels": (
+        "Will Hartley: hi\nIon Popescu: hello\nWill Hartley: bye\nIon Popescu: ok\n"
+    ),
+    "signature": "Thanks for the help.\n\nBest regards,\nWill Hartley\n",
+    "salutation": "Dear Will Hartley,\nthanks\n",
+    "csv": "name,email\nWill Hartley,wh@example.com\nIon Popescu,ip@example.com\n",
+    "prompt": "mnunez@workbox:~/repo$ ls\nok\n",
+    "sftp end of line": "sftp mnunez@workbox\nok\n",
+    "scp colon": "scp a.txt mnunez@workbox:/tmp\nok\n",
+    "ssh": "ssh mnunez@workbox\nok\n",
+    "read view": "     1→Will Hartley <wh@example.com>\n     2→x\n",
+    "fence": "```\nWill Hartley <wh@example.com>\n```\nWill said hi.\n",
+}
+
+
+@pytest.mark.parametrize("lf", list(_LINE_READERS.values()), ids=list(_LINE_READERS))
+def test_line_readers_read_crlf_as_lf(lf: str) -> None:
+    crlf = lf.replace("\n", "\r\n")
+    assert red(crlf).text.replace("\r\n", "\n") == red(lf).text
