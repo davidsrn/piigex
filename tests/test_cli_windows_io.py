@@ -539,6 +539,17 @@ def test_trailing_comma_and_empty_string(cli: Any, tmp_path: Path, command: str)
         assert b"{{IBAN" in r.out and IBAN.encode() not in r.out
 
 
+@pytest.mark.parametrize("command", ["scrub", "scan", "transcript"])
+def test_empty_detectors_and_unknown_region_in_one_message(
+    cli: Any, tmp_path: Path, command: str
+) -> None:
+    src = tmp_path / "in.txt"
+    src.write_bytes(TEXT.encode())
+    r = cli([command, str(src), "--detectors", ",", "--regions", "zz"])
+    assert (r.code, r.out) == (2, b"")
+    assert r.err == "piigex: unknown region code(s): 'zz'; no detectors selected\n"
+
+
 # --- P3: same file by case ------------------------------------------------------------------
 
 

@@ -26,9 +26,22 @@ def _csv(value: str | None) -> list[str] | None:
     return [v for v in entries if v] or None
 
 
+def _detectors_arg(args: argparse.Namespace) -> list[str] | None:
+    # An empty list for "--detectors ,": the other checks still run on it, and
+    # _selection_message then adds "no detectors selected".
+    return [] if _no_detectors(args) else _csv(args.detectors)
+
+
+def _selection_message(args: argparse.Namespace, exc: SelectionError | None) -> str | None:
+    parts = [exc.cli] if exc is not None else []
+    if _no_detectors(args):
+        parts.append("no detectors selected")
+    return "; ".join(parts) or None
+
+
 def _build_scrubber(args: argparse.Namespace) -> Scrubber:
     return Scrubber(
-        detectors=_csv(args.detectors),
+        detectors=_detectors_arg(args),
         exclude=_csv(args.exclude),
         regions=_csv(args.regions),
         min_feasibility=args.min_feasibility,
@@ -43,7 +56,7 @@ def _build_scrubber(args: argparse.Namespace) -> Scrubber:
 def _no_detectors(args: argparse.Namespace) -> bool:
     # "--detectors ," names an empty set on purpose; "--detectors ''" is not given.
     value: str | None = args.detectors
-    return bool(value) and "," in str(value) and _csv(value) is None
+    return value is not None and "," in value and _csv(value) is None
 
 
 class _InputError(Exception):
@@ -165,15 +178,16 @@ def _cmd_scrub(args: argparse.Namespace) -> int:
     if refusal:
         _err(f"{refusal}; nothing written")
         return 2
-    if _no_detectors(args):
-        _err("no detectors selected")
-        return 2
     # Built before any read or write: a mistyped or opt-in-only selection must not
     # silently redact less.
     try:
         scrubber = _build_scrubber(args)
     except SelectionError as exc:
-        _err(exc.cli)
+        _err(str(_selection_message(args, exc)))
+        return 2
+    message = _selection_message(args, None)
+    if message:
+        _err(message)
         return 2
     path_error = _path_error(read=args.input, write=args.output, write_map=args.map_path)
     if path_error:
@@ -257,13 +271,14 @@ def _cmd_scrub(args: argparse.Namespace) -> int:
 def _cmd_scan(args: argparse.Namespace) -> int:
     from piigex._encoding import bom_run
 
-    if _no_detectors(args):
-        _err("no detectors selected")
-        return 2
     try:
         scrubber = _build_scrubber(args)
     except SelectionError as exc:
-        _err(exc.cli)
+        _err(str(_selection_message(args, exc)))
+        return 2
+    message = _selection_message(args, None)
+    if message:
+        _err(message)
         return 2
     path_error = _path_error(read=args.input)
     if path_error:
@@ -514,11 +529,8 @@ def _cmd_transcript(args: argparse.Namespace) -> int:
     )
     from piigex.transcript.segments import TranscriptFormatError
 
-    if _no_detectors(args):
-        _err("no detectors selected")
-        return 2
     selection: dict[str, Any] = {
-        "detectors": _csv(args.detectors),
+        "detectors": _detectors_arg(args),
         "exclude": _csv(args.exclude),
         "regions": _csv(args.regions),
         "prefer": _csv(args.prefer),
@@ -528,7 +540,11 @@ def _cmd_transcript(args: argparse.Namespace) -> int:
         # The selection is checked before any file is read, the name lists included.
         TranscriptRedactor(**selection)
     except SelectionError as exc:
-        _err(exc.cli)
+        _err(str(_selection_message(args, exc)))
+        return 2
+    message = _selection_message(args, None)
+    if message:
+        _err(message)
         return 2
     if args.map_path == "-":
         _err("--map needs a file path, not '-'")
