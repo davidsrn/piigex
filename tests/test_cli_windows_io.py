@@ -6,13 +6,14 @@ from __future__ import annotations
 import codecs
 import io
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from piigex.cli import main
+from piigex.cli import _same_file, main
 from piigex.transcript import capture
 from piigex.transcript.capture import SelfIdentity
 
@@ -456,6 +457,48 @@ def test_trailing_comma_and_empty_string(cli: Any, tmp_path: Path, command: str)
 
 
 # --- P3: same file by case ------------------------------------------------------------------
+
+
+def _case_insensitive(directory: Path) -> bool:
+    probe = directory / "probe.txt"
+    probe.write_bytes(b"")
+    try:
+        return (directory / "PROBE.TXT").exists()
+    finally:
+        probe.unlink()
+
+
+def test_same_file_by_parent_case_rule(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    if not _case_insensitive(tmp_path):
+        pytest.skip("the temp directory is case-sensitive")
+    # As on macOS: normcase changes nothing, the directory still folds case.
+    monkeypatch.setattr(os.path, "normcase", lambda p: p)
+    assert _same_file(str(tmp_path / "out.json"), str(tmp_path / "OUT.json"))
+    assert not _same_file(str(tmp_path / "out.json"), str(tmp_path / "other.json"))
+    assert not _same_file(str(tmp_path / "out.json"), str(tmp_path / "no" / "OUT.json"))
+
+
+def test_case_only_collision_refused(cli: Any, tmp_path: Path) -> None:
+    if not _case_insensitive(tmp_path):
+        pytest.skip("the temp directory is case-sensitive")
+    r = cli(
+        ["scrub", "-o", str(tmp_path / "out.json"), "--map", str(tmp_path / "OUT.json")],
+        TEXT.encode(),
+    )
+    assert (r.code, r.out) == (2, b"")
+    assert r.err == "piigex: the map and the output must be different files; nothing written\n"
+    assert listing(tmp_path) == []
+
+
+def test_case_sensitive_directory_accepts_two_files(cli: Any, tmp_path: Path) -> None:
+    if _case_insensitive(tmp_path):
+        pytest.skip("the temp directory is case-insensitive")
+    out, mp = tmp_path / "out.json", tmp_path / "OUT.json"
+    r = cli(["scrub", "-o", str(out), "--map", str(mp)], TEXT.encode())
+    assert r.code == 0, r.err
+    assert listing(tmp_path) == ["OUT.json", "out.json"]
+    assert out.read_bytes() == MAPPED.encode()
+    assert json.loads(mp.read_text(encoding="utf-8"))["piigex_map"] == 1
 
 
 # --- P4: file modes -------------------------------------------------------------------------

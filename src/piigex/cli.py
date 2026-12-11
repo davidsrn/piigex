@@ -311,7 +311,31 @@ def _same_file(a: str | None, b: str | None) -> bool:
     with contextlib.suppress(OSError):
         if pa.exists() and pb.exists():
             return os.path.samefile(pa, pb)
-    return os.path.normcase(os.path.realpath(pa)) == os.path.normcase(os.path.realpath(pb))
+    ra, rb = os.path.realpath(pa), os.path.realpath(pb)
+    if os.path.normcase(ra) == os.path.normcase(rb):
+        return True
+    # normcase folds case on Windows only. A new out.json and OUT.json in one
+    # case-insensitive directory (the macOS default) are one file too.
+    (da, na), (db, nb) = os.path.split(ra), os.path.split(rb)
+    if na.casefold() != nb.casefold():
+        return False
+    try:
+        return os.path.samefile(da, db) and (na == nb or _case_insensitive(da))
+    except OSError:
+        return False
+
+
+def _case_insensitive(directory: str) -> bool:
+    # A directory folds case when a case-swapped spelling of it stats as the same
+    # directory. The last name is swapped first; one with no letters swaps the path.
+    head, tail = os.path.split(directory)
+    for spelling in (os.path.join(head, tail.swapcase()), directory.swapcase()):
+        if spelling != directory:
+            try:
+                return os.path.samefile(spelling, directory)
+            except OSError:
+                return False
+    return False
 
 
 def _read_input(path: str) -> bytes:
