@@ -347,16 +347,21 @@ and `c ? a : b`.
   still open at the end of the line (once a string has been read) or at the limit, or
   when a closing bracket does not match the open one: `password = f("a"] "hunter22")`
   becomes `password = {{SECRETS_ASSIGNMENT_1}}`.
-- A plain word at the start of the value, one not followed by `(` or `[`, keeps the
-  redaction it had before this change, whatever follows it. In prose that word is often
-  the secret, so `password: hunter22 -> "new pass"` redacts both, and
+- A plain word at the start of the value, one not followed by `(`, or by `[` holding a
+  quoted string, keeps the redaction it had before this change, whatever follows it.
+  In prose that word is often the secret, so `password: hunter22 -> "new pass"` redacts
+  both, `password: hunter22[0] + "abcd5678"` redacts `hunter22[0]` and the string, and
   `password = PREFIX + "hunter22"` becomes
-  `password = {{SECRETS_ASSIGNMENT_1}} + "{{SECRETS_ASSIGNMENT_2}}"`.
+  `password = {{SECRETS_ASSIGNMENT_1}} + "{{SECRETS_ASSIGNMENT_2}}"`. A lookup such as
+  `cfg["db"] + "abcd5678"` keeps `cfg["db"]` and redacts only the string.
 - When the line turns into prose after part of an expression has been read, the
   strings read up to that point are still judged:
   `password: "hunter22" or "abcd5678" (I forget which)` redacts both strings. If the
   prose starts before any operator or string, the earlier output is kept: in
-  `The password: hunter22 was in "quotes"`, only `hunter22` is redacted.
+  `The password: hunter22 was in "quotes"`, only `hunter22` is redacted. The value
+  stops at the word where the prose starts, so a credential key after it is read on
+  its own: `PASSWORD="hunter22" TOKEN=PREFIX+"abcd5678efgh"` redacts the second string
+  just as `TOKEN=PREFIX+"abcd5678efgh"` on its own line does.
 - A string longer than 4096 characters is not judged, the same limit as after `key=`.
 
 Some code is still redacted on purpose, because a Markdown-quoted password

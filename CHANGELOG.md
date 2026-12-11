@@ -93,13 +93,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `Field(..., description="Your password")` loses `Your password`.
   - Accepted leak: strings on the lines after an open bracket are not read, so
     `default="hunter22"` on the line after `Field(` stays.
-  - A plain word at the start of the value (not followed by `(` or `[`) keeps the
-    redaction it had before, whatever operator follows, so
+  - A plain word at the start of the value (not followed by `(`, or by `[` holding a
+    quoted string) keeps the redaction it had before, whatever operator follows, so
     `password = PREFIX + "hunter22"` redacts `PREFIX` too. No value that 0.9.0 redacted
     is left in clear.
   - When a line turns into prose after part of an expression, the strings read up to
     that point are still judged. Prose that starts before any operator or string
-    keeps the earlier output.
+    keeps the earlier output. The value stops where the prose starts, so a credential
+    key later on the line is read on its own.
   - A mismatched closing bracket, or a bracket still open at the 4096-character limit,
     redacts the value from its start to the end of the line or the limit.
   - Accepted limits: a `;` ends the value even inside an open bracket, and a string
