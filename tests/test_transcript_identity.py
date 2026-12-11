@@ -904,3 +904,60 @@ def test_ascii_mailbox_name_as_on_dev() -> None:
     res = red("contact ana.ruiz@example.com\nAna will reply\n")
     assert res.text == "contact {{EMAIL_1}}\n{{PERSON_1}} will reply\n"
     assert map_values(res) == ["Ana Ruiz"]
+
+
+# C: a shortlog or identity line in a JSON string inside a JSON value.
+
+
+def nested(body: str) -> str:
+    outer = json.dumps({"type": "function_call_output", "output": json.dumps({"output": body})})
+    out = json.loads(red(outer, "json").text)["output"]
+    assert isinstance(out, str)
+    inner = json.loads(out)["output"]
+    assert isinstance(inner, str)
+    return inner
+
+
+C_NESTED = [
+    (
+        "    17\tAna Ruiz <ar@example.com>\n     3\tAli Demir <ali@example.com>\n",
+        "    17\t{{PERSON_1}} <{{EMAIL_1}}>\n     3\t{{PERSON_2}} <{{EMAIL_2}}>\n",
+    ),
+    ("    17\tAna Ruiz\n     3\tAli Demir", "    17\t{{PERSON_1}}\n     3\t{{PERSON_2}}"),
+    (
+        "    17\tAna Ruiz <ar@example.com>\n     3\tAli Demir <ali@example.com>",
+        "    17\t{{PERSON_1}} <{{EMAIL_1}}>\n     3\t{{PERSON_2}} <{{EMAIL_2}}>",
+    ),
+    ("Attendees:\n- Will Hartley\n- Ion Popescu", "Attendees:\n- {{PERSON_1}}\n- {{PERSON_2}}"),
+    ("    3\tAli Demir <ali@example.com>", "    3\t{{PERSON_1}} <{{EMAIL_1}}>"),
+    ('"Ali Demir" <ali@example.com>\n', '"{{PERSON_1}}" <{{EMAIL_1}}>\n'),
+    (
+        "Author: Ali Demir <ali@example.com>\\nDate: x\n",
+        "Author: {{PERSON_1}} <{{EMAIL_1}}>\\nDate: x\n",
+    ),
+]
+
+
+@pytest.mark.parametrize(("body", "expected"), C_NESTED)
+def test_identity_lines_in_a_json_string_inside_a_json_value(body: str, expected: str) -> None:
+    assert nested(body) == expected
+
+
+def test_identity_lines_in_a_truncated_json_string() -> None:
+    t = json.dumps(
+        {
+            "type": "function_call_output",
+            "output": '{"output": "    17\\tAna Ruiz <ar@example.com>\\n'
+            "     3\\tAli Demir <ali@example.com>\\n",
+        }
+    )
+    assert json.loads(red(t, "json").text)["output"] == (
+        '{"output": "    17\\t{{PERSON_1}} <{{EMAIL_1}}>\\n     3\\t{{PERSON_2}} <{{EMAIL_2}}>\\n'
+    )
+
+
+def test_plain_shortlog_as_on_dev() -> None:
+    text = "    17\tAna Ruiz <ar@example.com>\n     3\tAli Demir <ali@example.com>\n"
+    assert red(text).text == (
+        "    17\t{{PERSON_1}} <{{EMAIL_1}}>\n     3\t{{PERSON_2}} <{{EMAIL_2}}>\n"
+    )

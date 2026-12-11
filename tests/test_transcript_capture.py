@@ -858,6 +858,8 @@ _ADVERSARIAL = [
     "Hej " * 12_500,
     "Mvh\n" * 12_500,
     "benim adım " * 5_000,
+    '"' + '\\"' * 25_000 + "\\n",
+    '"' + "\\t" * 25_000,
 ]
 
 
@@ -1589,3 +1591,68 @@ def test_copy_command_abbreviations_and_prose_capture_nothing(text: str) -> None
 )
 def test_no_alias_surnames_still_register_the_name(text: str, expected: list[str]) -> None:
     assert names(text) == expected
+
+
+# --- escape view (docs/specs/eval-findings.md, C) -----------------------------------------
+
+
+def _escape_inputs() -> list[str]:
+    import json
+
+    from piigex.transcript import formats
+
+    bodies = [
+        "    17\tAna Ruiz <ar@example.com>\n     3\tAli Demir <ali@example.com>\n",
+        "    17\tAna Ruiz\n     3\tAli Demir",
+        "    17\tAna Ruiz <ar@example.com>\n     3\tAli Demir <ali@example.com>",
+        "Attendees:\n- Will Hartley\n- Ion Popescu",
+        "    3\tAli Demir <ali@example.com>",
+        '"Ali Demir" <ali@example.com>\n',
+        "Author: Ali Demir <ali@example.com>\\nDate: x\n",
+    ]
+    out: list[str] = []
+    for b in bodies:
+        doc = json.dumps({"type": "function_call_output", "output": json.dumps({"output": b})})
+        out.extend(s.text for s in formats.read_segments(doc, "json"))
+    out.append(
+        '{"output": "    17\\tAna Ruiz <ar@example.com>\\n     3\\tAli Demir <ali@example.com>\\n'
+    )
+    return out
+
+
+def _assert_aligned(text: str, view: str) -> None:
+    assert len(view) == len(text)
+    i = 0
+    while i < len(text):
+        if text[i] == "\\" and i + 1 < len(text):
+            if text[i + 1] not in 'ntr"':
+                assert view[i : i + 2] == text[i : i + 2]
+            i += 2
+            continue
+        if text[i] != '"':
+            assert view[i] == text[i], i
+        i += 1
+
+
+@pytest.mark.parametrize("text", _escape_inputs() + _ADVERSARIAL, ids=lambda t: t[:12])
+def test_escape_view_keeps_every_offset(text: str) -> None:
+    view = capture._escape_view(seg(text)).text
+    _assert_aligned(text, view)
+
+
+def test_escape_view_exact() -> None:
+    text = '{"output": "    3\\tAli \\"D\\" <a@b.c>\\n"}'
+    assert capture._escape_view(seg(text)).text == '{"output": \n    3\t Ali  "D " <a@b.c> \n\n}'
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "no escapes here",
+        '{"author": "Ana Ruiz"}',
+        '{\n  "author": "Ana Ruiz"\n}',
+        '"a\\\\nb"',
+    ],
+)
+def test_escape_view_leaves_literals_without_escapes(text: str) -> None:
+    assert capture._escape_view(seg(text)).text == text

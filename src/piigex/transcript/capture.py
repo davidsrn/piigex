@@ -1023,6 +1023,9 @@ _READ_PREFIX = re.compile(r"^[ \t]{0,8}\d{1,9}→", re.MULTILINE)
 _QUOTED = re.compile(r"\"([^\"\\\n]{1,300})\"|\\\"([^\"\\\n]{1,300})\\\"|'([^'\\\n]{1,300})'")
 
 
+# The tokens _escape_view reads: an escape, a quote or a real newline.
+_ESCAPE_TOKEN = re.compile(r'\\.|["\n]')
+
 PATTERNS: tuple[re.Pattern[str], ...] = (
     _WORD,
     STRONG_INTRO,
@@ -1072,6 +1075,7 @@ PATTERNS: tuple[re.Pattern[str], ...] = (
     TEXT_PAIR,
     _BRACKET,
     _QUOTED,
+    _ESCAPE_TOKEN,
 )
 
 
@@ -2621,10 +2625,64 @@ def _read_view(seg: Segment) -> Segment:
     return seg if view == seg.text else replace(seg, text=view)
 
 
+# A JSON document inside a JSON string keeps its line breaks and tabs as escapes ("17\\tAna
+# Ruiz <ar@example.com>\\n"). The line anchors read a view where each string literal whose
+# body holds a \\n or \\t escape is read as lines: both its quotes become newlines, \\n a
+# space and a newline, \\t a tab and a space, \\r two spaces and \\" a space and a quote. An
+# escaped backslash and every other escape stay as they are, and a literal with no closing
+# quote runs to the next real newline or the end. Every offset stays the same. One pass over
+# the tokens, so the time is linear in the text.
+_ESCAPE_SPACES = {"\\n": " \n", "\\t": "\t ", "\\r": "  ", '\\"': ' "'}
+
+
+def _escape_view(seg: Segment) -> Segment:
+    text = seg.text
+    if "\\n" not in text and "\\t" not in text:
+        return seg
+    chars: list[str] = []
+    start = -1
+    flagged = False
+    pending: list[tuple[int, str]] = []
+    for m in _ESCAPE_TOKEN.finditer(text):
+        tok = m.group()
+        if start < 0:
+            if tok == '"':
+                start, flagged, pending = m.start(), False, []
+            continue
+        if tok in ('"', "\n"):
+            if flagged:
+                _mark_literal(chars, text, start, m.start() if tok == '"' else -1, pending)
+            start = -1
+            continue
+        if tok in ("\\n", "\\t"):
+            flagged = True
+        rep = _ESCAPE_SPACES.get(tok)
+        if rep is not None:
+            pending.append((m.start(), rep))
+    if start >= 0 and flagged:
+        _mark_literal(chars, text, start, -1, pending)
+    if not chars:
+        return seg
+    return replace(seg, text="".join(chars))
+
+
+def _mark_literal(
+    chars: list[str], text: str, start: int, end: int, pending: Sequence[tuple[int, str]]
+) -> None:
+    if not chars:
+        chars.extend(text)
+    chars[start] = "\n"
+    if end >= 0:
+        chars[end] = "\n"
+    for i, rep in pending:
+        chars[i : i + 2] = rep
+
+
 def _identity_lines(
     seg: Segment, out: list[NameCandidate], git: frozenset[Order] = frozenset()
 ) -> None:
-    seg = _read_view(seg)
+    raw = _read_view(seg)
+    seg = _escape_view(raw)
     text = seg.text
     if "<" in text:
         _angle_names(seg, out, git)
@@ -2634,7 +2692,7 @@ def _identity_lines(
     _blame_names(seg, out)
     if ":" in text:
         _header_names(seg, out)
-        _text_json(seg, out)
+        _text_json(raw, out)
     _csv_names(seg, out)
 
 
