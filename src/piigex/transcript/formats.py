@@ -100,9 +100,9 @@ class _Value(NamedTuple):
 
 
 def _strip_bom(text: str) -> tuple[str, str]:
-    if text.startswith(BOM):
-        return BOM, text[1:]
-    return "", text
+    # A leading run of U+FEFF is one byte order mark: write() puts the whole run back.
+    body = text.lstrip(BOM)
+    return text[: len(text) - len(body)], body
 
 
 def loads(text: str) -> Any:
