@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Chat JSON with content blocks.** In a generic message list, a `user`, `human` or
+  `assistant` message whose `content` is a list of blocks was read as machine text, so
+  "My name is Ana Ruiz." in a `text` block registered nothing and the name stayed in
+  clear. The `text` of `text`, `input_text` and `output_text` blocks and bare strings in
+  the list are now conversation, the shape the OpenAI and Anthropic message APIs use.
+  Injected tags such as `<system-reminder>` are checked block by block, as for Claude
+  Code. Tool results, images and messages from other roles (`system`, `tool`) stay
+  machine.
+
 ## [0.9.0] - 2026-12-10
 
 ### Added
