@@ -64,12 +64,19 @@ counted in the report.
 
 ### Encodings
 
+These rules apply to every command: `transcript`, `restore`, `scrub` and `scan`. The
+differences for `scrub` and `scan` are in the last item.
+
 - Input is read as UTF-8, with or without a byte order mark. UTF-16 and UTF-32 are read
   when the file starts with their byte order mark (Windows PowerShell 5 writes UTF-16
   this way). The output is written in the same encoding, with the same mark.
+- A leading run of byte order marks, such as the two U+FEFF that Windows PowerShell 5
+  can put in front of piped UTF-8, counts as one mark. It is kept in the output byte
+  for byte and skipped before the format is detected and the input parsed, so the
+  first JSONL line still parses. A U+FEFF anywhere else is left alone.
 - A file that is not valid UTF-8 is scored. When it decodes cleanly as Windows-1252
   and has more bytes that are invalid in UTF-8 than valid UTF-8 multi-byte characters
-  (a leading UTF-8 byte order mark does not count), it is read as Windows-1252, which
+  (leading UTF-8 byte order marks do not count), it is read as Windows-1252, which
   is common for older Windows logs. A few valid-looking pairs such as "É" before a
   no-break space or a curly quote do not change that. The note "input read as
   Windows-1252" is printed and the output is written as Windows-1252, after the byte
@@ -101,6 +108,14 @@ counted in the report.
   written. This is usually UTF-16 or UTF-32 without a byte order mark, or a binary
   file. A UTF-16 or UTF-32 file whose length does not fit the encoding is refused
   the same way.
+- `scrub` and `scan` decode their input with the same rules, and `scrub` writes it
+  back the same way and records `source_encoding` in its map. They have no leak
+  audit, so stray bytes are kept without the `stray_bytes` check. They keep NUL
+  characters and refuse only input of at least 8 bytes without a UTF-16 or UTF-32
+  byte order mark where more than half of the bytes at one position in every 2 or
+  every 4 are NUL, as in UTF-16 or UTF-32 without a mark. Leading UTF-8 byte order
+  marks are skipped before this check. With `--json` they take UTF-8, with or without a byte
+  order mark, or UTF-16 or UTF-32 with one, and write UTF-8.
 
 ## What is redacted
 
@@ -108,9 +123,10 @@ counted in the report.
   name alone, any case, with accents removed, ALL CAPS, joined by `_`, `-` or `.`
   (`Marta_Nunez_CV.pdf`), and inside JSON or URL escapes.
 - Account names in `C:\Users\<name>\`, `/home/<name>/`, `/Users/<name>/`, shell prompts
-  such as `mnunez@workbox:~$` and GitHub noreply addresses, and in Claude Code project
-  folder names (`C--Users-mnunez-repo`) once the account is known. An account that matches a person (`mnunez` for Marta
-  Núñez) gets that person's token.
+  such as `mnunez@workbox:~$` or `ana@Anas-MacBook-Pro project %` and GitHub noreply
+  addresses, and in Claude Code project folder names (`C--Users-mnunez-repo`) once the
+  account is known. An account that matches a person (`mnunez` for Marta Núñez) gets
+  that person's token.
 - Host names from shell prompts, Windows default names (`DESKTOP-AB12CD3`) and names
   ending in `.local`, `.lan`, `.internal`, `.corp` or `.home.arpa`. The first label of a
   dotted host name is redacted too, with the same token, when it holds a digit and a

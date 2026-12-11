@@ -152,9 +152,9 @@ def test_reservation_maps_token_kind_to_detector_name() -> None:
 
 
 def test_reservation_of_huge_number_is_fast_and_unknown_kinds_ignored() -> None:
-    start = time.perf_counter()
+    start = time.thread_time()
     res = red(f"{{{{IBAN_999999999}}}} {{{{NOT_A_KIND_4}}}} {IBAN}")
-    assert time.perf_counter() - start < 5
+    assert time.thread_time() - start < 5
     assert res.text == "{{IBAN_999999999}} {{NOT_A_KIND_4}} {{IBAN_1000000000}}"
     assert res.report["reserved"] == {"IBAN": 999999999}
 

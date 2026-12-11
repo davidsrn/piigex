@@ -588,19 +588,19 @@ def test_alias_patterns_are_linear() -> None:
             "\\007Marta" * 5_000,
             "\\00" * 16_666,
         ]:
-            start = time.perf_counter()
+            start = time.thread_time()
             for _ in pattern.finditer(text):
                 pass
-            assert time.perf_counter() - start < 1.0
+            assert time.thread_time() - start < 1.0
 
 
 def test_redact_is_fast_on_adversarial_input() -> None:
     reg = build(["/home/mnunez/x", "on DESKTOP-AB12CD3"], names=["Marta Núñez"])
     run = Run(reg, Scrubber(detectors=[], stable_tokens=True))
     text = "Marta mnunez " * 4_000
-    start = time.perf_counter()
+    start = time.thread_time()
     out = run(text)
-    assert time.perf_counter() - start < 1.0
+    assert time.thread_time() - start < 1.0
     assert "Marta" not in out
 
 
