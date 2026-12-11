@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-12
+
+First stable release. [docs/stability.md](docs/stability.md) says what every 1.x
+release keeps: the public API, detector and token names, the map format, and the CLI
+commands, flags and exit codes.
+
 ### Added
 
 - **Stability policy.** [docs/stability.md](docs/stability.md) says what stays the same
