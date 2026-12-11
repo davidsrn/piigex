@@ -28,6 +28,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a surname that is "Herr" or "Frau" is not found from a title alone, so pass it with
   `--name`; `Dear Mx. Popescu,`, `Bonjour Mme. Popescu,` and `Dear Mr. Rose,` still
   leave the surname in clear.
+- Transcripts: a Polish or Czech greeting with a title and one surname (`Cześć Pani
+  Kowalska,`, `Dzień dobry, Panie Nowak,`, `Ahoj Paní Nováková,`, `Dobrý den, pane
+  Novák,`) left the surname in clear. The surname now registers, the title stays
+  outside the token, and later mentions of the surname are redacted. A role after the
+  title (`Szanowny Panie Dyrektorze,`, `Vážený pane doktore,`) or a common word registers
+  nothing. Known limit: a Czech vocative surname (`pane Nováku`) registers as written, so
+  a later "Novák" stays in clear.
 
 ## [0.9.0] - 2026-12-10
 

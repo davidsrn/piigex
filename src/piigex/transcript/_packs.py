@@ -24,6 +24,10 @@ class Pack:
     starters: tuple[str, ...]
     anchored: tuple[str, ...] = ()
     multi: tuple[str, ...] = ()
+    # Titles that, right after a greeting, address a person by one surname ("Cześć Pani
+    # Kowalska,"), and the role words that follow such a title in place of a name.
+    greeting_titles: tuple[str, ...] = ()
+    title_stops: tuple[str, ...] = ()
 
 
 PL = Pack(
@@ -114,6 +118,17 @@ PL = Pack(
         """
     ),
     multi=("Pan", "Pani"),
+    greeting_titles=("Pan", "Pani", "Panie"),
+    title_stops=_w(
+        """
+        doktor doktorze doktorko profesor profesorze mecenas mecenasie dyrektorze dyrektorko
+        prezesie kierownik kierowniku kierowniczko minister ministrze redaktor redaktorze
+        inżynierze magister kapitanie komisarzu władzo sędzio pośle poseł premierze prezydent
+        prezydencie rektorze dziekan dziekanie marszałku szefie szefowo kolego koleżanko
+        kochana kochany boże jezu ordynatorze sierżancie starosto burmistrzu wójcie księże
+        siostro bracie
+        """
+    ),
 )
 
 CS = Pack(
@@ -206,6 +221,15 @@ CS = Pack(
         """
     ),
     multi=("Pan", "Paní", "Pani"),
+    greeting_titles=("Pan", "Paní", "Pani", "Pane"),
+    title_stops=_w(
+        """
+        doktor doktore doktorko profesore profesorko inženýre inženýrko magistře řediteli
+        ředitelko předsedo kolego bože prezidente ministře starosto primátore hejtmane
+        poslanče senátore rektore děkane docente mistře šéfe šéfová vrchní kamaráde učiteli
+        učitelko faráři otče
+        """
+    ),
 )
 
 SV = Pack(

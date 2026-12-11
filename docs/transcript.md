@@ -205,7 +205,11 @@ languages, an "I am" form needs at least two name words, so "Jestem Anna" regist
 nothing. Turkish has no "I am" cue because "ben" is also an English given name, and the
 bare Turkish "adım" counts only at the start of a line or after `.`, `!`, `?`, `,` or `:`,
 since it also means "step". "Pan" and "Pani" need two name words, which keeps "the Pan
-Pacific" out. A name after one of these titles ends where a title of any language starts a
+Pacific" out. Right after a Polish or Czech greeting one surname is enough: "Cześć Pani
+Kowalska,", "Dzień dobry, Panie Nowak," and "Dobrý den, pane Novák," register the surname,
+the title stays in clear, and a later "Kowalska" is redacted too. The surname has to be
+capitalised and followed by `,`, `!`, `.` or the line end. A role or a common word after
+the title ("Szanowny Panie Dyrektorze,", "Cześć Pani Doktor,") registers nothing. A name after one of these titles ends where a title of any language starts a
 new name, so "Pan Jan Nowak Domnul Ion Popescu" gives two people. A title with no name word
 after it is read as a surname: "Pan Jan Pan przyszedł" registers "Jan Pan".
 
@@ -471,7 +475,8 @@ only after the map.
   (`User: Hi Jo Park, thanks.`); put the name on its own line or pass it with `--name`.
 - Inflected later mentions are not found. After "Nazywam się Anna Kowalska", the forms
   "Kowalskiej" and the vocative "Anno" stay; after "Olen Aino Virtanen", so does
-  "Virtasen".
+  "Virtasen". A Czech greeting in the vocative works the other way round: "Dobrý den, pane
+  Nováku," registers "Nováku", and a later "Novák" stays.
 - A first name that is a common word in one of the first seven languages stays missed
   after an "I am" cue: "Jeg er Dag Hansen" registers nothing, because "dag" is Dutch for
   "day". After a greeting ("Hei Dag Hansen,") it is found.

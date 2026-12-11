@@ -318,3 +318,116 @@ def test_title_words_elsewhere_stay_names(
     fmt: str, text: str, names: tuple[str, ...], expected: str, values: list[str]
 ) -> None:
     _check(text, fmt, expected, values, names=names)
+
+
+# --- M7.14: pl and cs greetings with a title and one surname --------------------------------
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+@pytest.mark.parametrize(
+    ("greeting", "name", "verb"),
+    [
+        ("Cześć Pani", "Kowalska", "dzwoniła"),
+        ("Dzień dobry Panie", "Nowak", "dzwonił"),
+        ("Dzień dobry, Panie", "Nowak", "dzwonił"),
+        ("Szanowna Pani", "Kowalska", "dzwoniła"),
+        ("Szanowny Panie", "Nowak", "dzwonił"),
+        ("Ahoj Paní", "Nováková", "volala"),
+        ("Dobrý den, pane", "Novák", "volal"),
+        ("Cześć Pani", "Róża", "dzwoniła"),
+        ("Cześć PANI", "Kowalska", "dzwoniła"),
+    ],
+)
+def test_pack_greeting_title_and_surname(fmt: str, greeting: str, name: str, verb: str) -> None:
+    _check(
+        f"{greeting} {name},\n{name} {verb}.",
+        fmt,
+        f"{greeting} {{{{P1}}}},\n{{{{P1}}}} {verb}.",
+        [name],
+    )
+
+
+@pytest.mark.parametrize("end", ["!", ".", "", " ,", "\nKowalska dzwoniła."])
+def test_pack_greeting_title_surname_endings(end: str) -> None:
+    text = f"Cześć Pani Kowalska{end}"
+    want = text.replace("Kowalska", "{{P1}}")
+    _check(text, "text", want, ["Kowalska"])
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Dziękuję Pani!",
+        "Cześć Pani!",
+        "Cześć Pani Doktor,",
+        "Szanowny Panie Dyrektorze,",
+        "Szanowny Panie Prezesie,",
+        "Vážený pane doktore,",
+        "Cześć Pani kowalska,",
+        "Cześć Pani Kowalska i Jan",
+        "Cześć Pani Styczeń,",
+        "Cześć Pani Polska,",
+        "Cześć Pani Wszystkim,",
+        "Ahoj Paní Všem!",
+        "Dobrý den, pane Leden,",
+        "Witam Pana Nowak,",
+    ],
+)
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_pack_greeting_title_registers_nothing(fmt: str, text: str) -> None:
+    _check(text, fmt, text, [])
+
+
+def _split(text: str) -> list[str]:
+    return text.split()
+
+
+_PL_TITLE_STOPS = _split(
+    """
+    doktor doktorze doktorko profesor profesorze mecenas mecenasie dyrektorze dyrektorko
+    prezesie kierownik kierowniku kierowniczko minister ministrze redaktor redaktorze
+    inżynierze magister kapitanie komisarzu władzo sędzio pośle poseł premierze prezydent
+    prezydencie rektorze dziekan dziekanie marszałku szefie szefowo kolego koleżanko kochana
+    kochany boże jezu ordynatorze sierżancie starosto burmistrzu wójcie księże siostro bracie
+"""
+)
+_CS_TITLE_STOPS = _split(
+    """
+    doktor doktore doktorko profesore profesorko inženýre inženýrko magistře řediteli
+    ředitelko předsedo kolego bože prezidente ministře starosto primátore hejtmane poslanče
+    senátore rektore děkane docente mistře šéfe šéfová vrchní kamaráde učiteli učitelko
+    faráři otče
+"""
+)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [f"Cześć Panie {w.capitalize()}," for w in _PL_TITLE_STOPS]
+    + [f"Dobrý den, pane {w.capitalize()}," for w in _CS_TITLE_STOPS],
+)
+def test_pack_greeting_title_before_a_role_registers_nothing(text: str) -> None:
+    _check(text, "text", text, [])
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_pack_greeting_title_before_two_names_keeps_its_output(fmt: str) -> None:
+    _check("Cześć Pani Anna Kowalska,", fmt, "Cześć Pani {{P1}},", ["Anna Kowalska"])
+
+
+def test_pack_greeting_title_vocative_surname_is_its_own_word() -> None:
+    _check(
+        "Dobrý den, pane Nováku,\nNovák volal.",
+        "text",
+        "Dobrý den, pane {{P1}},\nNovák volal.",
+        ["Nováku"],
+    )
+
+
+def test_pack_greeting_title_needs_the_packs(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(capture, "_PACKS", ())
+    _check("Cześć Pani Kowalska,", "text", "Cześć Pani Kowalska,", [])
+
+
+def test_pack_greeting_title_after_another_language_keeps_its_output() -> None:
+    _check("Hi Pani Kowalska,", "text", "Hi {{P1}},", ["Pani Kowalska"])
