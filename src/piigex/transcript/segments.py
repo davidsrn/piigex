@@ -3,12 +3,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
+from piigex._encoding import TranscriptFormatError as TranscriptFormatError
+
 Zone = Literal["conversation", "machine"]
 Format = Literal["text", "json", "jsonl"]
-
-
-class TranscriptFormatError(ValueError):
-    pass
 
 
 @dataclass(frozen=True)

@@ -5,11 +5,9 @@ from __future__ import annotations
 import codecs
 import re
 
-from piigex.transcript.segments import TranscriptFormatError
+BOM = "\ufeff"
 # Wide input this short is too little to tell from text with a few NUL characters.
 _WIDE_MIN = 8
-
-BOM = "\ufeff"
 ESCAPED = re.compile("[\udc80-\udcff]")
 UTF8_MULTIBYTE = re.compile(
     rb"[\xc2-\xdf][\x80-\xbf]|\xe0[\xa0-\xbf][\x80-\xbf]|[\xe1-\xec\xee\xef][\x80-\xbf]{2}"
@@ -41,6 +39,12 @@ BOMS: tuple[tuple[bytes, str, int], ...] = (
     (codecs.BOM_UTF16_LE, "utf-16-le", 2),
     (codecs.BOM_UTF16_BE, "utf-16-be", 2),
 )
+
+
+class TranscriptFormatError(ValueError):
+    # Defined here so that decoding does not load the transcript package;
+    # piigex.transcript.segments exports this same class.
+    pass
 
 
 def bom_run(text: str) -> str:

@@ -8,6 +8,7 @@ import io
 import json
 import os
 import stat
+import subprocess
 import sys
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -309,6 +310,20 @@ def test_scrub_json_map_has_no_source_encoding(cli: Any, tmp_path: Path) -> None
     r = cli(["scrub", "--json", "--map", str(mp)], data)
     assert r.code == 0
     assert "source_encoding" not in json.loads(mp.read_text(encoding="utf-8"))
+
+
+def test_scrub_does_not_load_the_transcript_package() -> None:
+    code = (
+        "import io, sys\n"
+        "import piigex.cli\n"
+        "sys.stdin = io.TextIOWrapper(io.BytesIO(sys.argv[1].encode('utf-16')))\n"
+        "piigex.cli.main(['scrub'])\n"
+        "names = sorted(m for m in sys.modules if m.startswith('piigex.transcript'))\n"
+        "print('\\n' + repr((names, 'piigex._encoding' in sys.modules)))\n"
+    )
+    p = subprocess.run([sys.executable, "-c", code, f"DNI {DNI}"], capture_output=True, timeout=120)
+    assert p.returncode == 0, p.stderr
+    assert p.stdout.splitlines()[-1] == b"([], True)"
 
 
 # --- two BOMs in a JSONL transcript ---------------------------------------------------------
