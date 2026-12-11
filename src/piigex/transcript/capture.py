@@ -103,9 +103,10 @@ class Captures:
     remotes: list[AccountCandidate] = field(default_factory=list)
     mailboxes: list[MailboxCandidate] = field(default_factory=list)
     capitalized: frozenset[str] = frozenset()
-    # The spellings seen for each key in `capitalized` that are not ASCII or are all upper
-    # case, in the order seen. A mailbox person takes its spelling from them.
-    written: dict[str, list[str]] = field(default_factory=dict)
+    # The spellings seen for each key in `capitalized`, in the order first seen, with how
+    # often each was seen. At most SPELLINGS per key. A mailbox person takes its spelling
+    # from them.
+    written: dict[str, dict[str, int]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -875,6 +876,8 @@ PROMPTS: tuple[re.Pattern[str], ...] = (
         _ESC + r"\][012];" + _PU + "@" + _PH + r"(?:[: \t][^\x07\x1b\\\n]{0,200})?" + _OSC_END
     ),
 )
+# zsh shows only the last folder outside the home directory: `ana@Anas-MacBook-Pro project %`.
+WORD_PROMPT = re.compile(_PFX + _AT + r"[ \t]" + _C + r"[\w.+-]{1,100}[ \t][%$#]", re.MULTILINE)
 
 # scp, sftp and rsync count only where a command starts: at the start of a line (after an
 # optional indent and list marker), or after a prompt character ($ % # >), a backtick, a shell
@@ -1075,6 +1078,7 @@ PATTERNS: tuple[re.Pattern[str], ...] = (
     TEXT_PAIR,
     _BRACKET,
     _QUOTED,
+    WORD_PROMPT,
     _ESCAPE_TOKEN,
 )
 
@@ -1172,7 +1176,7 @@ def iter_contexts(text: str) -> Iterator[ContextHit]:
                     idx == _ENCODED,
                     soft,
                 )
-    prompts = PROMPTS if "@" in text else ()
+    prompts = (*PROMPTS, WORD_PROMPT) if "@" in text else ()
     for pat in prompts:
         for m in pat.finditer(text):
             u, h = m.group("u"), m.group("h")
@@ -1913,16 +1917,26 @@ def _machine(seg: Segment, caps: Captures) -> None:
         caps.mailboxes.append(MailboxCandidate(m.group(1), m.group(2), _order(seg, m.start())))
 
 
-def _capitalized(text: str, into: set[str], written: dict[str, list[str]]) -> None:
+SPELLINGS = 8
+
+
+def _capitalized(text: str, into: set[str], written: dict[str, dict[str, int]]) -> None:
     for m in _ANY_WORD.finditer(_EMAILISH.sub(" ", text)):
         w = m.group()
         if w[0].isupper():
             k = lx.key(w)
             into.add(k)
-            if not w.isascii() or w.isupper():
-                forms = written.setdefault(k, [])
-                if w not in forms:
-                    forms.append(w)
+            add_spelling(written, k, w)
+
+
+def add_spelling(spellings: dict[str, dict[str, int]], k: str, word: str, seen: int = 1) -> None:
+    forms = spellings.get(k)
+    if forms is None:
+        spellings[k] = {word: seen}
+    elif word in forms:
+        forms[word] += seen
+    elif len(forms) < SPELLINGS:
+        forms[word] = seen
 
 
 # --- identity anchors -----------------------------------------------------------------------
@@ -2682,7 +2696,22 @@ def _identity_lines(
     seg: Segment, out: list[NameCandidate], git: frozenset[Order] = frozenset()
 ) -> None:
     raw = _read_view(seg)
-    seg = _escape_view(raw)
+    base = len(out)
+    _line_readers(raw, out, git, text_json=True)
+    view = _escape_view(raw)
+    if view is raw:
+        return
+    # The view splits a real line at the quotes of a literal with an escape, so the readers
+    # read the raw text as well and keep every candidate either reading gives, once.
+    mid = len(out)
+    _line_readers(view, out, git, text_json=False)
+    seen = set(out[base:mid])
+    out[mid:] = [c for c in dict.fromkeys(out[mid:]) if c not in seen]
+
+
+def _line_readers(
+    seg: Segment, out: list[NameCandidate], git: frozenset[Order], *, text_json: bool
+) -> None:
     text = seg.text
     if "<" in text:
         _angle_names(seg, out, git)
@@ -2692,7 +2721,8 @@ def _identity_lines(
     _blame_names(seg, out)
     if ":" in text:
         _header_names(seg, out)
-        _text_json(raw, out)
+        if text_json:
+            _text_json(seg, out)
     _csv_names(seg, out)
 
 

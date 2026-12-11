@@ -355,22 +355,32 @@ class Registry:
         known = {lx.key(w) for c in names for w in c.words}
         ordered = sorted(names, key=lambda c: c.order)
         sources: dict[tuple[str, str], tuple[str, ...]] = {}
-        spellings: dict[str, list[str]] = {}
+        # A name word not seen in the text (from --name or --self) counts as a spelling too.
+        extra: dict[str, dict[str, int]] = {}
         for c in ordered:
             if len(c.words) >= 2:
                 sources.setdefault((lx.key(c.words[0]), lx.key(c.words[-1])), c.words)
             for w in c.words:
-                _add_spelling(spellings, lx.key(w), w)
-        for k, ws in caps.written.items():
-            for w in ws:
-                _add_spelling(spellings, k, w)
+                capture.add_spelling(extra, lx.key(w), w, 0)
+        spellings: dict[str, dict[str, int]] = {}
+
+        def spelled(k: str) -> dict[str, int]:
+            got = spellings.get(k)
+            if got is None:
+                got = dict(caps.written.get(k, {}))
+                for w in extra.get(k, {}):
+                    if w not in got and len(got) < capture.SPELLINGS:
+                        got[w] = 0
+                spellings[k] = got
+            return got
+
         out: list[NameCandidate] = []
         for mb in caps.mailboxes:
             if lx.is_mailbox_stop(mb.first) or lx.is_mailbox_stop(mb.last):
                 continue
             local = (mb.first.capitalize(), mb.last.capitalize())
             kf, kl = lx.key(local[0]), lx.key(local[1])
-            seen = (spellings.get(kf, []), spellings.get(kl, []))
+            seen = (spelled(kf), spelled(kl))
             words = _mailbox_words(local, sources.get((kf, kl)), seen)
             if not capture.acceptable(words, lexicon=True):
                 continue
@@ -383,7 +393,7 @@ class Registry:
             alts: list[tuple[str, ...]] = []
             for i in (0, 1):
                 for w in seen[i]:
-                    if w != words[i] and not w.isupper():
+                    if w != words[i] and not w.isascii() and not w.isupper():
                         alts.append(words[:i] + (w,) + words[i + 1 :])
             if tuple(lx.fold(w) for w in words) != local:
                 alts.append(local)
@@ -1063,16 +1073,6 @@ def _apostrophes(variants: dict[str, bool]) -> None:
                 _put(variants, (other,), insensitive)
 
 
-# The spellings of a mailbox person's words that the local part cannot give: a word that is
-# not ASCII or is all upper case, per key, in the order seen.
-def _add_spelling(spellings: dict[str, list[str]], k: str, word: str) -> None:
-    if word.isascii() and not word.isupper():
-        return
-    forms = spellings.setdefault(k, [])
-    if word not in forms:
-        forms.append(word)
-
-
 _TR_LETTERS = frozenset("ğĞıİşŞ")
 
 
@@ -1082,13 +1082,13 @@ def _tr_title(word: str) -> str:
 
 # A mailbox person is spelled as the earliest name with the same two keys, unless both its
 # words are ASCII (the local part then, as before). An all-caps name, or no name at all, takes
-# each word from the spellings seen: one not all upper case wins, else the all-caps form is
-# title-cased (the Turkish way when a spelling of the pair holds a Turkish letter), else an
-# ASCII word keeps the local part.
+# each word from the spellings seen: the most frequent one not all upper case wins (the first
+# seen on a tie), else the all-caps form is title-cased (the Turkish way when a spelling of
+# the pair holds a Turkish letter). A word whose pick is ASCII keeps the local part.
 def _mailbox_words(
     local: tuple[str, str],
     source: tuple[str, ...] | None,
-    seen: tuple[list[str], list[str]],
+    seen: tuple[dict[str, int], dict[str, int]],
 ) -> tuple[str, str]:
     if source is not None:
         pair = (source[0], source[-1])
@@ -1100,10 +1100,10 @@ def _mailbox_words(
     out: list[str] = []
     for i in (0, 1):
         forms = seen[i]
-        mixed = next((w for w in forms if not w.isupper()), None)
-        upper = next((w for w in forms if w.isupper()), None)
+        mixed = _most_seen(w for w in forms.items() if not w[0].isupper())
+        upper = _most_seen(w for w in forms.items() if w[0].isupper())
         if mixed is not None:
-            out.append(mixed)
+            out.append(local[i] if mixed.isascii() else mixed)
         elif upper is not None and turkish:
             out.append(_tr_title(upper))
         elif upper is not None and not upper.isascii():
@@ -1111,6 +1111,14 @@ def _mailbox_words(
         else:
             out.append(local[i])
     return out[0], out[1]
+
+
+def _most_seen(items: Iterable[tuple[str, int]]) -> str | None:
+    best: tuple[str, int] | None = None
+    for item in items:
+        if best is None or item[1] > best[1]:
+            best = item
+    return None if best is None else best[0]
 
 
 def _group_twins(group: Sequence[NameCandidate]) -> tuple[Twin, ...]:
