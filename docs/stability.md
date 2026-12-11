@@ -51,7 +51,8 @@ change in a minor release, and the CHANGELOG always says so.
 
 The map format arrived in 0.9.0. A map has `"piigex_map": 1` and a `tokens` object.
 Each token entry has a `kind` and a `value`, and person entries also have `aliases`. A
-map may also hold `source_encoding` and `piigex_version`.
+user entry may have `person`, the token of the person its account matches. A map may
+also hold `source_encoding` and `piigex_version`.
 
 Every 1.x release:
 
