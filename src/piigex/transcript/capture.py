@@ -872,6 +872,8 @@ PROMPTS: tuple[re.Pattern[str], ...] = (
         _ESC + r"\][012];" + _PU + "@" + _PH + r"(?:[: \t][^\x07\x1b\\\n]{0,200})?" + _OSC_END
     ),
 )
+# zsh shows only the last folder outside the home directory: `ana@Anas-MacBook-Pro project %`.
+WORD_PROMPT = re.compile(_PFX + _AT + r"[ \t]" + _C + r"[\w.+-]{1,100}[ \t][%$#]", re.MULTILINE)
 
 # scp, sftp and rsync count only where a command starts: at the start of a line (after an
 # optional indent and list marker), or after a prompt character ($ % # >), a backtick, a shell
@@ -1069,6 +1071,7 @@ PATTERNS: tuple[re.Pattern[str], ...] = (
     TEXT_PAIR,
     _BRACKET,
     _QUOTED,
+    WORD_PROMPT,
 )
 
 
@@ -1165,7 +1168,7 @@ def iter_contexts(text: str) -> Iterator[ContextHit]:
                     idx == _ENCODED,
                     soft,
                 )
-    prompts = PROMPTS if "@" in text else ()
+    prompts = (*PROMPTS, WORD_PROMPT) if "@" in text else ()
     for pat in prompts:
         for m in pat.finditer(text):
             u, h = m.group("u"), m.group("h")
