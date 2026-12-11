@@ -1030,3 +1030,40 @@ _LINE_READERS = {
 def test_line_readers_read_crlf_as_lf(lf: str) -> None:
     crlf = lf.replace("\n", "\r\n")
     assert red(crlf).text.replace("\r\n", "\n") == red(lf).text
+
+
+# C, review round 1: a quoted escape on a real line must not hide the names around it. The
+# line readers read the raw text and the escape view, so each case gives dev's output.
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            'name,email,note\nAli Demir,ali@example.com,"c\\nd"\nIon Popescu,ip@example.com,x\n',
+            'name,email,note\n{{PERSON_1}},{{EMAIL_1}},"c\\nd"\n{{PERSON_2}},{{EMAIL_2}},x\n',
+        ),
+        (
+            'name,email,"no\\tte"\nAli Demir,ali@example.com,x\nIon Popescu,ip@example.com,y\n',
+            'name,email,"no\\tte"\n{{PERSON_1}},{{EMAIL_1}},x\n{{PERSON_2}},{{EMAIL_2}},y\n',
+        ),
+        (
+            'Reviewers: Ana Ruiz, "x\\ty", Ali Demir\nok\n',
+            'Reviewers: {{PERSON_1}}, "x\\ty", {{PERSON_2}}\nok\n',
+        ),
+        (
+            'Attendees:\n- "x\\ty"\n- Will Hartley\n- Ion Popescu\n\nok\n',
+            'Attendees:\n- "x\\ty"\n- {{PERSON_1}}\n- {{PERSON_2}}\n\nok\n',
+        ),
+        (
+            'Attendees:\n- Will Hartley "x\\ty"\n- Ion Popescu\n\nok\n',
+            'Attendees:\n- {{PERSON_1}} "x\\ty"\n- {{PERSON_2}}\n\nok\n',
+        ),
+        (
+            '    17\tAna Ruiz "\\n"\n     3\tAli Demir\n',
+            '    17\tAna Ruiz "\\n"\n     3\t{{PERSON_1}}\n',
+        ),
+    ],
+)
+def test_quoted_escape_on_a_real_line_keeps_the_readers(text: str, expected: str) -> None:
+    assert red(text).text == expected

@@ -2685,7 +2685,22 @@ def _identity_lines(
     seg: Segment, out: list[NameCandidate], git: frozenset[Order] = frozenset()
 ) -> None:
     raw = _read_view(seg)
-    seg = _escape_view(raw)
+    base = len(out)
+    _line_readers(raw, out, git, text_json=True)
+    view = _escape_view(raw)
+    if view is raw:
+        return
+    # The view splits a real line at the quotes of a literal with an escape, so the readers
+    # read the raw text as well and keep every candidate either reading gives, once.
+    mid = len(out)
+    _line_readers(view, out, git, text_json=False)
+    seen = set(out[base:mid])
+    out[mid:] = [c for c in dict.fromkeys(out[mid:]) if c not in seen]
+
+
+def _line_readers(
+    seg: Segment, out: list[NameCandidate], git: frozenset[Order], *, text_json: bool
+) -> None:
     text = seg.text
     if "<" in text:
         _angle_names(seg, out, git)
@@ -2695,7 +2710,8 @@ def _identity_lines(
     _blame_names(seg, out)
     if ":" in text:
         _header_names(seg, out)
-        _text_json(raw, out)
+        if text_json:
+            _text_json(seg, out)
     _csv_names(seg, out)
 
 
