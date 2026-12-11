@@ -165,6 +165,9 @@ def _gates(dets: list[Detector]) -> dict[str, tuple[re.Pattern[str], re.Pattern[
     return out
 
 
+_EOL = re.compile(r"[\r\n]")
+
+
 def _checked_spans(
     det: Detector,
     text: str,
@@ -174,14 +177,22 @@ def _checked_spans(
 ) -> list[tuple[int, int, bool, bool]]:
     # A value_spans hook that raises falls back to one redacted span over every
     # named group that took part and is not empty (in key: T = value, T and the
-    # value), so a crash never leaves a value in clear.
+    # value), so a crash never leaves a value in clear. When only empty groups
+    # took part, the span runs from the first of them to the line end, at most
+    # 4096 characters.
     try:
         return det._value_spans(text, m, check, memo)
     except Exception:
-        spans = [m.span(g) for g in m.re.groupindex if m.start(g) >= 0 and m.end(g) > m.start(g)]
-        if not spans:
+        took = [m.span(g) for g in m.re.groupindex if m.start(g) >= 0]
+        spans = [(s, e) for s, e in took if e > s]
+        if spans:
+            return [(min(s for s, _ in spans), max(e for _, e in spans), True, True)]
+        if not took:
             return []
-        return [(min(s for s, _ in spans), max(e for _, e in spans), True, True)]
+        start = min(s for s, _ in took)
+        eol = _EOL.search(text, start, start + 4096)
+        end = eol.start() if eol else min(start + 4096, len(text))
+        return [(start, end, True, True)] if end > start else []
 
 
 def _at(value: str) -> str:
