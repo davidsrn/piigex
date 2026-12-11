@@ -215,11 +215,10 @@ def _cmd_scrub(args: argparse.Namespace) -> int:
         return 2
     try:
         # The map goes first: when it cannot be replaced, the output is untouched.
-        old_map: bytes | None = None
+        old_map: _Old = None
         if map_data is not None:
             if not to_file:
-                with contextlib.suppress(FileNotFoundError):
-                    old_map = Path(args.map_path).read_bytes()
+                old_map = _old_file(args.map_path)
             staged.append((_stage(args.map_path, map_data, private=True), args.map_path))
         if to_file:
             staged.append((_stage(args.output, out), args.output))
@@ -348,15 +347,34 @@ def _read_input(path: str) -> bytes:
     return Path(path).read_bytes()
 
 
-def _stage(path: str, data: bytes, *, private: bool = False) -> str:
+# A file's bytes and permission bits before this run replaced it, or None when it
+# did not exist.
+_Old = tuple[bytes, int] | None
+
+
+def _old_file(path: str) -> _Old:
+    try:
+        return Path(path).read_bytes(), stat.S_IMODE(os.stat(path).st_mode)
+    except FileNotFoundError:
+        return None
+
+
+def _stage(path: str, data: bytes, *, private: bool = False, mode: int | None = None) -> str:
+    # A new map is 0600 (mkstemp), a new output follows the umask, and an output
+    # that is replaced keeps its mode. mode puts a rolled-back file's mode back.
     target = Path(path)
+    if mode is None and not private:
+        with contextlib.suppress(OSError):
+            mode = stat.S_IMODE(os.stat(target).st_mode)
     fd, tmp = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=target.parent)
     try:
         with os.fdopen(fd, "wb") as fh:
             fh.write(data)
             fh.flush()
             os.fsync(fh.fileno())
-        if not private:
+        if mode is not None and not _WINDOWS:
+            os.chmod(tmp, mode)
+        elif not private:
             mask = os.umask(0)
             os.umask(mask)
             os.chmod(tmp, 0o666 & ~mask)
@@ -393,16 +411,13 @@ def _replace(src: str, dst: str) -> None:
 def _publish(staged: list[tuple[str, str]]) -> None:
     # Every file is fully written to a temporary file first; they are renamed into
     # place only after all of them were written. If a later rename fails, the
-    # files already renamed get their old content back (or are removed when they
-    # did not exist), so an output never sits next to a map from another run.
-    done: list[tuple[str, bytes | None]] = []
+    # files already renamed get their old content and mode back (or are removed
+    # when they did not exist), so an output never sits next to a map from another run.
+    done: list[tuple[str, _Old]] = []
     try:
         while staged:
             tmp, path = staged[0]
-            old = None
-            if len(staged) > 1:
-                with contextlib.suppress(FileNotFoundError):
-                    old = Path(path).read_bytes()
+            old = _old_file(path) if len(staged) > 1 else None
             _replace(tmp, path)
             staged.pop(0)
             done.append((path, old))
@@ -415,13 +430,13 @@ def _publish(staged: list[tuple[str, str]]) -> None:
                 os.unlink(tmp)
 
 
-def _roll_back(done: list[tuple[str, bytes | None]]) -> None:
+def _roll_back(done: list[tuple[str, _Old]]) -> None:
     for path, old in reversed(done):
         try:
             if old is None:
                 os.unlink(path)
             else:
-                _publish([(_stage(path, old, private=True), path)])
+                _publish([(_stage(path, old[0], private=True, mode=old[1]), path)])
         except OSError as exc:
             raise PartialWriteError(path, exc) from exc
 

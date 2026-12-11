@@ -7,12 +7,15 @@ import codecs
 import io
 import json
 import os
+import stat
 import sys
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from piigex import cli as cli_module
 from piigex.cli import _same_file, main
 from piigex.transcript import capture
 from piigex.transcript.capture import SelfIdentity
@@ -502,3 +505,112 @@ def test_case_sensitive_directory_accepts_two_files(cli: Any, tmp_path: Path) ->
 
 
 # --- P4: file modes -------------------------------------------------------------------------
+
+
+def _mode(path: Path) -> int:
+    return stat.S_IMODE(path.stat().st_mode)
+
+
+@pytest.fixture()
+def umask() -> Iterator[Callable[[int], None]]:
+    old = os.umask(0o022)
+    os.umask(old)
+
+    def set_mask(mask: int) -> None:
+        os.umask(mask)
+
+    yield set_mask
+    os.umask(old)
+
+
+@POSIX_ONLY
+@pytest.mark.parametrize("mask", [0o022, 0o077, 0o002])
+def test_new_map_is_private_and_output_follows_umask(
+    cli: Any, tmp_path: Path, umask: Any, mask: int
+) -> None:
+    umask(mask)
+    out, mp = tmp_path / "out.txt", tmp_path / "m.json"
+    assert cli(["scrub", "-o", str(out), "--map", str(mp)], TEXT.encode()).code == 0
+    assert _mode(mp) == 0o600
+    assert _mode(out) == 0o666 & ~mask
+    t_out, t_map = tmp_path / "t.txt", tmp_path / "t.json"
+    src = tmp_path / "chat.txt"
+    src.write_bytes(CHAT.encode())
+    assert cli(["transcript", str(src), "-o", str(t_out), "--map", str(t_map)]).code == 0
+    assert _mode(t_map) == 0o600
+    assert _mode(t_out) == 0o666 & ~mask
+
+
+@POSIX_ONLY
+def test_publishing_over_an_output_keeps_its_mode(cli: Any, tmp_path: Path, umask: Any) -> None:
+    umask(0o022)
+    out, mp = tmp_path / "out.txt", tmp_path / "m.json"
+    out.write_bytes(b"old")
+    os.chmod(out, 0o640)
+    assert cli(["scrub", "-o", str(out), "--map", str(mp)], TEXT.encode()).code == 0
+    assert out.read_bytes() == MAPPED.encode() and _mode(out) == 0o640
+    os.chmod(out, 0o604)
+    back = tmp_path / "back.txt"
+    back.write_bytes(b"old")
+    os.chmod(back, 0o660)
+    assert cli(["restore", str(out), "--map", str(mp), "-o", str(back)]).code == 0
+    assert back.read_bytes() == TEXT.encode() and _mode(back) == 0o660
+
+
+@POSIX_ONLY
+def test_roll_back_restores_the_previous_mode(
+    cli: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    out, mp = tmp_path / "out.txt", tmp_path / "m.json"
+    mp.write_bytes(b'{"old": "map"}')
+    os.chmod(mp, 0o644)
+    out.write_bytes(b"old out")
+    real = cli_module._replace
+    calls: list[str] = []
+
+    def flaky(src: str, dst: str) -> None:
+        calls.append(dst)
+        if dst == str(out):
+            raise PermissionError(13, "Permission denied")
+        real(src, dst)
+
+    monkeypatch.setattr(cli_module, "_replace", flaky)
+    r = cli(["scrub", "-o", str(out), "--map", str(mp)], TEXT.encode())
+    assert r.code == 2 and "nothing written" in r.err
+    assert mp.read_bytes() == b'{"old": "map"}' and _mode(mp) == 0o644
+    assert out.read_bytes() == b"old out"
+    assert listing(tmp_path) == ["m.json", "out.txt"]
+
+
+class _BrokenBuffer:
+    def write(self, data: bytes) -> int:
+        raise BrokenPipeError(32, "Broken pipe")
+
+    def flush(self) -> None:
+        pass
+
+
+class _BrokenStdout:
+    buffer = _BrokenBuffer()
+
+    def write(self, text: str) -> int:
+        raise BrokenPipeError(32, "Broken pipe")
+
+    def flush(self) -> None:
+        pass
+
+
+@POSIX_ONLY
+def test_stdout_failure_restores_the_map_mode(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    mp = tmp_path / "m.json"
+    mp.write_bytes(b'{"old": "map"}')
+    os.chmod(mp, 0o640)
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(TEXT.encode()), encoding="utf-8"))
+    monkeypatch.setattr(sys, "stdout", _BrokenStdout())
+    monkeypatch.setattr(sys, "stderr", io.StringIO())
+    with pytest.raises(SystemExit) as info:
+        main(["scrub", "--map", str(mp)])
+    assert info.value.code == 2
+    assert mp.read_bytes() == b'{"old": "map"}' and _mode(mp) == 0o640
