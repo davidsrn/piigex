@@ -52,6 +52,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   transcript the owner of a forge remote is then handled like the owner of an `https://`
   remote: it is redacted when it matches a known account or person, or with
   `--redact-remotes`.
+- Transcripts: an account that matches a person keeps its own `{{USER_n}}` token. Before,
+  `mnunez` for Marta Núñez took her `{{PERSON_1}}` token, so `restore` turned
+  `C:\Users\{{PERSON_1}}\projects` into `C:\Users\Marta Núñez\projects`, in the output,
+  in a Claude Code folder name and in a reply that quotes the path. The path now becomes
+  `C:\Users\{{USER_1}}\projects` and restores as it was written. Inside a path, prompt
+  or folder name the account also wins over a person's name at the same place, so
+  `C:\Users\marta\` gives `{{USER_1}}` too. The map links the account to the person:
+  its USER entry has `"person": "{{PERSON_1}}"` when that token is in the map, and
+  `restore` ignores the field. The redacted spans are the same as before; only token
+  names change.
 
 ### Fixed
 

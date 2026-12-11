@@ -109,8 +109,11 @@ counted in the report.
   (`Marta_Nunez_CV.pdf`), and inside JSON or URL escapes.
 - Account names in `C:\Users\<name>\`, `/home/<name>/`, `/Users/<name>/`, shell prompts
   such as `mnunez@workbox:~$` and GitHub noreply addresses, and in Claude Code project
-  folder names (`C--Users-mnunez-repo`) once the account is known. An account that matches a person (`mnunez` for Marta
-  Núñez) gets that person's token.
+  folder names (`C--Users-mnunez-repo`) once the account is known. An account that
+  matches a person (`mnunez` for Marta Núñez) keeps its own `{{USER_n}}` token, and the
+  map links it to that person with a `"person"` field. Inside a path, prompt or folder
+  name the account wins over the person's name, so `C:\Users\marta\` becomes
+  `C:\Users\{{USER_1}}\` and restores to `marta`.
 - Host names from shell prompts, Windows default names (`DESKTOP-AB12CD3`) and names
   ending in `.local`, `.lan`, `.internal`, `.corp` or `.home.arpa`. The first label of a
   dotted host name is redacted too, with the same token, when it holds a digit and a
@@ -367,7 +370,7 @@ With `--map FILE` (or `result.token_map` in Python) you get a JSON file like thi
   "tokens": {
     "{{ES_DNI_1}}": {"kind": "es_dni", "value": "12345678Z"},
     "{{PERSON_1}}": {"kind": "person", "value": "Marta Núñez", "aliases": ["Marta", "Núñez"]},
-    "{{USER_1}}": {"kind": "user", "value": "mnunez"}
+    "{{USER_1}}": {"kind": "user", "value": "mnunez", "person": "{{PERSON_1}}"}
   },
   "warning": "Contains the original values. Keep it local."
 }
@@ -379,6 +382,11 @@ quotes the tokens. It also takes maps from `piigex scrub --map` and `TokenMap.to
 (see [api.md](api.md#tokenmap)). Tokens that are not in the map are left alone and counted. A person
 token restores to the full name, so "Marta" becomes "Marta Núñez"; a restored file is
 not always identical to the original, which is still on disk anyway.
+
+A USER entry for an account that matches a person has a `person` field that names the
+person's token. It is only there when that token is in the map too. `restore` ignores
+it, so `{{USER_1}}` above restores to `mnunez` and a path such as
+`C:\Users\{{USER_1}}\projects` comes back as it was written.
 
 If the input already contains strings shaped like tokens (for example a transcript that
 was redacted before), their numbers are reserved: the first new person is
