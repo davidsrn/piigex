@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 import time
 
 import pytest
@@ -898,3 +899,227 @@ def test_json_descriptor_numbers_stay_numbers() -> None:
     assert s_json["auth_timeout"] == 30000
     assert s_json["auth_port"] == 443123
     assert s_json["pin"] == "{{SECRETS_ASSIGNMENT}}"
+
+
+# ---------------------------------------------------------------------------
+# Secrets in typed code (docs/specs/secrets-typed-code.md)
+# ---------------------------------------------------------------------------
+
+SA = "{{SECRETS_ASSIGNMENT}}"
+
+TYPED_CODE_REDACTED = [
+    ('f(password: str="hunter22")', f'f(password: str="{SA}")'),
+    ('password: SecretStr = SecretStr("hunter22")', f'password: SecretStr = SecretStr("{SA}")'),
+    ("password: List[str] = ['hunter22']", f"password: {SA} = ['{SA}']"),
+    (
+        'api_key: str = os.environ["X"] or "sk_live_abc123def456"',
+        f'api_key: str = os.environ["X"] or "{SA}"',
+    ),
+    (
+        'const password = prod ? "hunter22" : "devpass1"',
+        f'const password = prod ? "{SA}" : "{SA}"',
+    ),
+    ('password = "hunter22" or "fallback1"', f'password = "{SA}" or "{SA}"'),
+    ('password = PREFIX + "hunter22"', f'password = PREFIX + "{SA}"'),
+    ('SECRET_KEY = b"hunter22"', f'SECRET_KEY = b"{SA}"'),
+    ('    password: str="hunter22",', f'    password: str="{SA}",'),
+    (
+        'f(password=os.getenv("A") or "hunter22", user="ana")',
+        f'f(password=os.getenv("A") or "{SA}", user="ana")',
+    ),
+    ('password = os.getenv("PW", "hunter22")', f'password = os.getenv("PW", "{SA}")'),
+    ('def login(password: str = "hunter22")', f'def login(password: str = "{SA}")'),
+]
+
+TYPED_CODE_UNCHANGED = [
+    'password = input("Password: ")',
+    'password = getpass("Enter password: ")',
+    'api_key = config.get("api_key")',
+    'token = request.headers["Authorization"]',
+    'token = Token("bearer")',
+    'password = SecretStr("changeme")',
+    'password: str = ""',
+    'password = os.environ["DB_PASSWORD"]',
+    "api_key = System.getenv('API_KEY')",
+    "token = getenv('TOKEN')",
+]
+
+
+@pytest.mark.parametrize("text,expected", TYPED_CODE_REDACTED)
+def test_typed_code_literals_redacted(text: str, expected: str) -> None:
+    assert Scrubber(detectors=["secrets_assignment"]).clean(text) == expected
+
+
+@pytest.mark.parametrize("text", TYPED_CODE_UNCHANGED)
+def test_typed_code_unchanged(text: str) -> None:
+    assert Scrubber(detectors=["secrets_assignment"]).clean(text) == text
+
+
+def test_typed_code_base64_padding_output_unchanged() -> None:
+    # "=" followed by a closer is not an annotation: the 0.9.0 output stays.
+    s = Scrubber(detectors=["secrets_assignment"])
+    assert s.clean("f(token: YWJjZGVmZ2hpams=)") == f"f(token: {SA})"
+
+
+@pytest.mark.parametrize("text,expected", TYPED_CODE_REDACTED)
+def test_typed_code_rescan_finds_no_valid_match(text: str, expected: str) -> None:
+    s = Scrubber(detectors=["secrets_assignment"])
+    assert [m for m in s.scan(expected) if m.valid] == []
+    assert s.clean(expected) == expected
+
+
+@pytest.mark.parametrize("text,expected", TYPED_CODE_REDACTED)
+def test_typed_code_transcript(text: str, expected: str) -> None:
+    from piigex.transcript.redactor import TranscriptRedactor
+
+    r = TranscriptRedactor(detectors=["secrets_assignment"], secrets=False)
+    out = r.redact_text(text, format="text").text
+    assert re.sub(r"\{\{([A-Z0-9_]+?)_\d+\}\}", r"{{\1}}", out) == expected
+
+
+def test_typed_code_scan_values() -> None:
+    s = Scrubber(detectors=["secrets_assignment"])
+    got = [(m.value, m.valid) for m in s.scan("password: List[str] = ['hunter22']")]
+    assert got == [("List[str]", True), ("hunter22", True)]
+    got = [m.value for m in s.scan('password = os.getenv("PW", "hunter22")')]
+    assert got == ["hunter22"]
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        ('SECRET_KEY = r"hunter22"', f'SECRET_KEY = r"{SA}"'),
+        ('SECRET_KEY = rb"hunter22"', f'SECRET_KEY = rb"{SA}"'),
+        ('password = f"{user}:hunter22"', f'password = f"{SA}"'),
+        ("password = prefix + `hunter22`", f"password = prefix + `{SA}`"),
+        ("password = ['hunter22', 'devpass1']", f"password = ['{SA}', '{SA}']"),
+        ('password = ("hunter22")', f'password = ("{SA}")'),
+        ('password = a and "hunter22"', f'password = a and "{SA}"'),
+        ('password = a ?? "hunter22"', f'password = a ?? "{SA}"'),
+        ('password = a || "hunter22"', f'password = a || "{SA}"'),
+        ('password = "hunter22" if prod else "devpass1"', f'password = "{SA}" if prod else "{SA}"'),
+        ('password = f("hunter22"); x = "devpass1"', f'password = f("{SA}"); x = "devpass1"'),
+        ('password = f("hunter22") # "devpass1"', f'password = f("{SA}") # "devpass1"'),
+        ('password = f("hunter22") // "devpass1"', f'password = f("{SA}") // "devpass1"'),
+        ('f(password=g("hunter22"), x="devpass1")', f'f(password=g("{SA}"), x="devpass1")'),
+        ('password = g("ab", "", "changeme")', 'password = g("ab", "", "changeme")'),
+    ],
+)
+def test_typed_code_expression_literals(text: str, expected: str) -> None:
+    assert Scrubber(detectors=["secrets_assignment"]).clean(text) == expected
+
+
+def test_typed_code_nested_and_keys() -> None:
+    s = Scrubber(detectors=["secrets_assignment"])
+    assert s.clean('password = SecretStr(base64.b64decode("aHVudGVyMjI="))') == (
+        f'password = SecretStr(base64.b64decode("{SA}"))'
+    )
+    assert s.clean('password = os.environ.get("DB_PASSWORD", "hunter22")') == (
+        f'password = os.environ.get("DB_PASSWORD", "{SA}")'
+    )
+    assert s.clean('password = {"user": "ana", "secret": "hunter22"}') == (
+        f'password = {{"user": "ana", "secret": "{SA}"}}'
+    )
+    assert s.clean("password = ENV.fetch('DB_PASSWORD')") == "password = ENV.fetch('DB_PASSWORD')"
+    assert s.clean("password = vault.read('secret/db')") == "password = vault.read('secret/db')"
+    assert s.clean('password = get_secret("db_password")') == 'password = get_secret("db_password")'
+    assert s.clean("token = process.env['API_TOKEN']") == "token = process.env['API_TOKEN']"
+    assert s.clean('password = prompt("Your password")') == 'password = prompt("Your password")'
+
+
+def test_typed_code_keyword_argument_over_redaction() -> None:
+    # Accepted over-redaction: a keyword-argument literal in a call is judged.
+    s = Scrubber(detectors=["secrets_assignment"])
+    text = 'password: SecretStr = Field(..., description="Your password")'
+    assert s.clean(text) == f'password: SecretStr = Field(..., description="{SA}")'
+    assert s.clean('password = os.getenv(key="DB_PASSWORD")') == (
+        f'password = os.getenv(key="{SA}")'
+    )
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        ('password = f("hunter22",', f"password = {SA}"),
+        ('password = f("hunter22", g(\nx', f"password = {SA}\nx"),
+        ('password = f("hunter 22', f"password = {SA}"),
+        ('password = b"hunter 22', f"password = {SA}"),
+        ('password = ["ab",\r\n', f"password = {SA}\r\n"),
+    ],
+)
+def test_typed_code_fails_closed(text: str, expected: str) -> None:
+    assert Scrubber(detectors=["secrets_assignment"]).clean(text) == expected
+
+
+def test_typed_code_fails_closed_at_cap() -> None:
+    s = Scrubber(detectors=["secrets_assignment"])
+    text = 'password = f("hunter22", ' + "a, " * 2000 + "b)"
+    out = s.clean(text)
+    assert "hunter22" not in out
+    assert out.startswith(f"password = {SA}")
+
+
+def test_typed_code_multiline_leak_is_documented() -> None:
+    # Accepted leak: literals on the lines after an open bracket are not read.
+    s = Scrubber(detectors=["secrets_assignment"])
+    text = 'api_key: SecretStr = Field(\n    default="hunter22",\n)'
+    assert s.clean(text) == text
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        ("f(password: Optional[str]=None)", "f(password: Optional[str]=None)"),
+        ("f(password: str=SecretStr('hunter22'))", f"f(password: str=SecretStr('{SA}'))"),
+        ("f(password: PasswordStr=hunter22)", f"f(password: {SA}={SA})"),
+        ("password: abc=def123", f"password: {SA}"),
+        ("token: abc==", f"token: {SA}"),
+        ("f(token: abc=, x)", f"f(token: {SA} x)"),
+        ('password: str="hunter22"', f'password: str="{SA}"'),
+        ("password: str=b'hunter22'", f"password: str=b'{SA}'"),
+    ],
+)
+def test_typed_code_annotation_without_spaces(text: str, expected: str) -> None:
+    assert Scrubber(detectors=["secrets_assignment"]).clean(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        ("the password: isn't set", "the password: isn't set"),
+        ("password: it's in the vault", "password: it's in the vault"),
+        ('TOKEN="{password=hunter22}"', f'TOKEN="{{password={SA}}}"'),
+        ("const token = await getToken();", f"const token = {SA} getToken();"),
+    ],
+)
+def test_typed_code_prose_and_r4_kept(text: str, expected: str) -> None:
+    assert Scrubber(detectors=["secrets_assignment"]).clean(text) == expected
+
+
+def test_typed_code_inner_key_still_found() -> None:
+    s = Scrubber(detectors=["secrets_assignment"])
+    out = s.clean('TOKEN=f(password=abc123def,"ab")')
+    assert "abc123def" not in out
+
+
+TYPED_CODE_SHAPES = [
+    'f(password: str="hunter22") ',
+    'password: SecretStr = SecretStr("hunter22") ',
+    "password: List[str] = ['hunter22'] ",
+    'api_key: str = os.environ["X"] or "sk_live_abc123def456"; ',
+    'password = prod ? "hunter22" : "devpass1"; ',
+    'password = PREFIX + "hunter22"; ',
+    'SECRET_KEY = b"hunter22" ',
+    'password = os.getenv("PW", "hunter22"); ',
+]
+
+
+@pytest.mark.parametrize("shape", TYPED_CODE_SHAPES, ids=lambda t: t[:24])
+def test_typed_code_cost_is_linear(shape: str) -> None:
+    from _timing import cpu_per_call
+
+    s = Scrubber(detectors=["secrets_assignment"])
+    n = 5000
+    small = min(cpu_per_call(s.scan, shape * n) for _ in range(3))
+    large = min(cpu_per_call(s.scan, shape * (4 * n)) for _ in range(3))
+    assert large < 7 * small, f"{large:.3f}s against {small:.3f}s"
