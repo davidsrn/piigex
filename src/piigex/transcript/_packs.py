@@ -126,7 +126,17 @@ PL = Pack(
         inżynierze magister kapitanie komisarzu władzo sędzio pośle poseł premierze prezydent
         prezydencie rektorze dziekan dziekanie marszałku szefie szefowo kolego koleżanko
         kochana kochany boże jezu ordynatorze sierżancie starosto burmistrzu wójcie księże
-        siostro bracie
+        siostro bracie rektor senator senatorze marszałek burmistrz sędzia premier inżynier
+        psycholog trener trenerze generale pułkowniku ambasadorze konsulu wojewodo
+        inspektorze sołtysie radny radna przewodniczący przewodnicząca mistrzu kierowco
+        sąsiedzie sąsiadko bóg warszawa kraków praha brno
+        doktorka profesorka mecenaska dyrektor dyrektorka prezes prezeska kierowniczka
+        ministra ministerka redaktorka inżynierka magistra kapitan kapitanka komisarz
+        komisarka władza sędzina posłanka premierka prezydentka rektorka dziekanka
+        marszałkini szefowa koleżanka ordynator ordynatorka sierżant sierżantka starościna
+        burmistrzyni wójtka siostra senatorka psycholożka trenerka generał generałka
+        pułkownik pułkowniczka ambasador ambasadorka konsul konsulka wojewodzina inspektor
+        inspektorka sołtyska mistrzyni kierowczyni sąsiadka
         """
     ),
 )

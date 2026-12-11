@@ -573,8 +573,9 @@ class Registry:
             last = " ".join(toks[last_at:])
             core = toks[-1] if last_at < len(toks) - 1 else last
             # A core title that leads the name ("Mr Popescu") is no alias of its own, so a later
-            # "Mr Ion" keeps its "Mr". In the surname place ("Ion Frau") it is a name word.
-            leads = (first,) if lx.is_core_title(first) else ()
+            # "Mr Ion" keeps its "Mr". In the surname place ("Ion Frau") it is a name word, and
+            # a seed keeps every alias it had.
+            leads = (first,) if not p.seed and lx.is_core_title(first) else ()
             for w in dict.fromkeys((first, last, core)):
                 if w in leads:
                     continue

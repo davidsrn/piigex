@@ -456,12 +456,13 @@ ADDRESSEES = _words(
 )
 
 # Titles that are never a name of their own. A candidate made only of them is no person, and
-# none of them is a single-word alias of a longer name it leads. They match exactly, with a
-# trailing dot stripped; a title that is also a name in some pack ("Pan", "Sayın", "Dona",
-# and "Doña", which key() folds to "dona") is not listed.
+# none of them is a single-word alias of a longer name it leads, unless that name is a seed.
+# They match exactly, with a trailing dot stripped. A title that is also a name is not
+# listed: a pack name ("Pan", "Sayın", "Dona", and "Doña", which key() folds to "dona") or a
+# given name ("Sig", as in Sigurd or Sigrid).
 CORE_TITLES = _words(
     """
-    Mr Mrs Ms Mx Dr Prof Sir Madam Herr Frau Sr Sra Srta Mme Mlle Dott Sig Dl Dna Dhr Mevr
+    Mr Mrs Ms Mx Dr Prof Sir Madam Herr Frau Sr Sra Srta Mme Mlle Dott Dl Dna Dhr Mevr
     Domnul Doamna
     """
 )

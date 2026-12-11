@@ -208,10 +208,12 @@ since it also means "step". "Pan" and "Pani" need two name words, which keeps "t
 Pacific" out. Right after a Polish or Czech greeting one surname is enough: "Cześć Pani
 Kowalska,", "Dzień dobry, Panie Nowak," and "Dobrý den, pane Novák," register the surname,
 the title stays in clear, and a later "Kowalska" is redacted too. The surname has to be
-capitalised and followed by `,`, `!`, `.` or the line end. A role or a common word after
-the title ("Szanowny Panie Dyrektorze,", "Cześć Pani Doktor,") registers nothing. A name after one of these titles ends where a title of any language starts a
-new name, so "Pan Jan Nowak Domnul Ion Popescu" gives two people. A title with no name word
-after it is read as a surname: "Pan Jan Pan przyszedł" registers "Jan Pan".
+capitalised and followed by `,`, `!`, `.` or the line end. A listed role, a city such as
+"Warszawa" or "Praha", or a common word after the title ("Szanowny Panie Dyrektorze,",
+"Szanowna Pani Senator,", "Cześć Pani Doktor,") registers nothing. A name after one of
+these titles ends where a title of any language starts a new name, so "Pan Jan Nowak
+Domnul Ion Popescu" gives two people. A title with no name word after it is read as a
+surname: "Pan Jan Pan przyszedł" registers "Jan Pan".
 
 Each of these languages has its own weekdays, months, nationalities, words for "everyone"
 and "world", polite pronouns and about 300 common words. They are checked only after that
@@ -475,8 +477,9 @@ only after the map.
   (`User: Hi Jo Park, thanks.`); put the name on its own line or pass it with `--name`.
 - Inflected later mentions are not found. After "Nazywam się Anna Kowalska", the forms
   "Kowalskiej" and the vocative "Anno" stay; after "Olen Aino Virtanen", so does
-  "Virtasen". A Czech greeting in the vocative works the other way round: "Dobrý den, pane
-  Nováku," registers "Nováku", and a later "Novák" stays.
+  "Virtasen". A greeting in the vocative works the other way round: "Dobrý den, pane
+  Nováku," registers "Nováku", and a later "Novák" stays; "Cześć Pani Basiu," registers
+  "Basiu", and a later "Basia" stays.
 - A first name that is a common word in one of the first seven languages stays missed
   after an "I am" cue: "Jeg er Dag Hansen" registers nothing, because "dag" is Dutch for
   "day". After a greeting ("Hei Dag Hansen,") it is found.
@@ -484,9 +487,12 @@ only after the map.
   name only. "Pan" alone stays, since it is also the title.
 - A name made only of titles (`Mr`, `Dr`, `Frau`, `Domnul` and the other common titles)
   is never registered, and a title that leads a name ("Mr Popescu") is no alias on its
-  own, so a later "Mr" stays. A person whose surname is "Herr" or "Frau" is therefore not
-  found from the title alone; pass them with `--name`. A title inside a longer name
-  ("Dear Mr Rose,") still counts as part of that name.
+  own, so a later "Mr" stays. A person whose surname is "Herr" or "Frau", or whose given
+  name is "Herr", is therefore not found from the title alone; pass them with `--name`.
+  Names from `--name` and `--self` keep every alias. A title inside a longer name ("Dear
+  Mr Rose,") still counts as part of that name. "Sig" is left off the list on purpose,
+  since it is also a given name (Sigurd, Sigrid), so "Caro Sig. Popescu," still redacts
+  "Sig".
 - A few dotted titles after a greeting leave the surname in clear: `Dear Mx. Popescu,`,
   `Bonjour Mme. Popescu,` and `Dear Mr. Rose,`. Pass the name with `--name`.
 - The Turkish titles written after the name, "Hanım" and "Bey", are not covered.

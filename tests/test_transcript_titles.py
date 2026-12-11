@@ -87,6 +87,9 @@ def test_core_titles_are_no_pack_name() -> None:
         (("Pan",), False),
         (("Doña",), False),
         (("Sayın",), False),
+        (("Sig",), False),
+        (("Sig.",), False),
+        (("Dr", "Sig"), False),
         (("mr",), False),
         (("MR",), False),
     ],
@@ -146,14 +149,72 @@ def test_named_title_still_registers(fmt: str, name: str) -> None:
 
 
 @pytest.mark.parametrize("fmt", FORMATS)
-def test_named_title_name_keeps_its_name_words(fmt: str) -> None:
-    _check(
-        "Mr Popescu called. Popescu agreed. Mr Ion too.",
-        fmt,
-        "{{P1}} called. {{P1}} agreed. Mr {{P2}} too.",
-        ["Mr Popescu", "Ion"],
-        names=["Mr Popescu"],
-    )
+@pytest.mark.parametrize(
+    ("text", "names", "expected", "values"),
+    [
+        (
+            "Mr Popescu called. Popescu agreed. Mr Ion too. Mr too.",
+            ["Mr Popescu"],
+            "{{P1}} called. {{P1}} agreed. {{P1}} {{P2}} too. {{P1}} too.",
+            ["Mr Popescu", "Ion"],
+        ),
+        (
+            "Dr Ana Ruiz called. Dr too.",
+            ["Dr Ana Ruiz"],
+            "{{P1}} called. {{P1}} too.",
+            ["Dr Ana Ruiz"],
+        ),
+        ("Sig called. Hansen too.", ["Sig Hansen"], "{{P1}} called. {{P1}} too.", ["Sig Hansen"]),
+    ],
+)
+def test_named_title_name_keeps_every_alias(
+    fmt: str, text: str, names: list[str], expected: str, values: list[str]
+) -> None:
+    # A seed keeps the aliases it has on dev, the title that leads it included.
+    _check(text, fmt, expected, values, names=names)
+
+
+# "Sig" is a given name (Sigurd, Sigrid), so it is no core title and every probe gives dev's
+# output, including the over-redaction of the Italian "Sig." before a surname.
+_SIG_PROBES = [
+    ("Hello Sig,\nSig called.", "Hello {{P1}},\n{{P1}} called.", ["Sig"]),
+    ("Hej Sig,", "Hej {{P1}},", ["Sig"]),
+    ("Hallo Sig,", "Hallo {{P1}},", ["Sig"]),
+    ("Ciao Sig,", "Ciao {{P1}},", ["Sig"]),
+    ("Hola Sig,", "Hola {{P1}},", ["Sig"]),
+    ("Hi Sig!", "Hi {{P1}}!", ["Sig"]),
+    ("Thanks Sig!", "Thanks {{P1}}!", ["Sig"]),
+    (
+        "sig@Sigs-MacBook-Pro ~ %\nSig ran it.",
+        "{{P1}}@{{HOST_1}} ~ %\n{{P1}} ran it.",
+        ["Sig"],
+    ),
+    (
+        "My name is Sig Hansen.\nSig called later.",
+        "My name is {{P1}}.\n{{P1}} called later.",
+        ["Sig Hansen"],
+    ),
+    ("I'm Sig Hansen\nSig called.", "I'm {{P1}}\n{{P1}} called.", ["Sig Hansen"]),
+    ("Dear Sig Hansen,\nSig called.", "Dear {{P1}},\n{{P1}} called.", ["Sig Hansen"]),
+    ("Dear Dr Sig,\nSig called.", "Dear {{P1}},\n{{P1}} called.", ["Dr Sig"]),
+    (
+        "Caro Sig. Popescu,\nSig. Popescu ha chiamato.",
+        "Caro {{P1}}. {{P2}},\n{{P1}}. {{P2}} ha chiamato.",
+        ["Sig", "Popescu"],
+    ),
+]
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+@pytest.mark.parametrize(("text", "expected", "values"), _SIG_PROBES)
+def test_sig_is_a_given_name(fmt: str, text: str, expected: str, values: list[str]) -> None:
+    _check(text, fmt, expected, values)
+
+
+# A sign-off reads the next line of the same message, so these are plain text only.
+@pytest.mark.parametrize("closing", ["Regards", "Cheers"])
+def test_sig_after_a_sign_off_is_a_name(closing: str) -> None:
+    _check(f"{closing},\nSig", "text", f"{closing},\n{{{{P1}}}}", ["Sig"])
 
 
 # Parity with dev: each probe below gives dev's output and map with every person whose words
@@ -371,6 +432,12 @@ def test_pack_greeting_title_surname_endings(end: str) -> None:
         "Ahoj Paní Všem!",
         "Dobrý den, pane Leden,",
         "Witam Pana Nowak,",
+        "Szanowna Pani Senator,\nsenator i Senator Nowak przyszli.",
+        "Dobrý den, paní Praha.",
+        "Cześć Pani Warszawa.",
+        "Cześć Pan Bóg.",
+        "Cześć Pani Dyrektor,",
+        "Szanowna Pani Prezes,",
     ],
 )
 @pytest.mark.parametrize("fmt", FORMATS)
@@ -389,6 +456,13 @@ _PL_TITLE_STOPS = _split(
     inżynierze magister kapitanie komisarzu władzo sędzio pośle poseł premierze prezydent
     prezydencie rektorze dziekan dziekanie marszałku szefie szefowo kolego koleżanko kochana
     kochany boże jezu ordynatorze sierżancie starosto burmistrzu wójcie księże siostro bracie
+    rektor senator senatorze marszałek burmistrz sędzia premier inżynier psycholog trener
+    trenerze generale pułkowniku ambasadorze konsulu wojewodo inspektorze sołtysie radny radna
+    przewodniczący przewodnicząca mistrzu kierowco sąsiedzie sąsiadko bóg warszawa kraków
+    praha brno
+    doktorka profesorka mecenaska dyrektorka prezeska kierowniczka ministra redaktorka
+    inżynierka kapitanka komisarka sędzina posłanka prezydentka rektorka dziekanka szefowa
+    koleżanka ordynatorka burmistrzyni senatorka trenerka ambasadorka inspektorka sąsiadka
 """
 )
 _CS_TITLE_STOPS = _split(
@@ -413,6 +487,15 @@ def test_pack_greeting_title_before_a_role_registers_nothing(text: str) -> None:
 @pytest.mark.parametrize("fmt", FORMATS)
 def test_pack_greeting_title_before_two_names_keeps_its_output(fmt: str) -> None:
     _check("Cześć Pani Anna Kowalska,", fmt, "Cześć Pani {{P1}},", ["Anna Kowalska"])
+
+
+def test_pack_greeting_title_polish_vocative_given_name_is_its_own_word() -> None:
+    _check(
+        "Cześć Pani Basiu,\nBasia dzwoniła.",
+        "text",
+        "Cześć Pani {{P1}},\nBasia dzwoniła.",
+        ["Basiu"],
+    )
 
 
 def test_pack_greeting_title_vocative_surname_is_its_own_word() -> None:
