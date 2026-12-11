@@ -62,8 +62,9 @@ constructor raise `ValueError` naming each unknown entry, quoted, so a typo such
 as `detectors=["es_dnii"]` cannot leave text in clear. Entries are
 case-insensitive. `exclude` may name a detector that is not active. A single
 string counts as one entry: `regions="es,intl"` is the unknown code `'es,intl'`,
-so pass a list. An entry that is not a string raises `TypeError`, and an unknown
-`min_feasibility` raises `ValueError`. Each option is read once, so a generator
+so pass a list. An entry that is not a string raises `TypeError`, as does a
+`min_feasibility` that is not a string. An unknown `min_feasibility` raises
+`ValueError`. Each option is read once, so a generator
 works.
 
 A region whose detectors are all opt-in adds nothing to the default set. Naming

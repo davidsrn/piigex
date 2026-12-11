@@ -37,11 +37,12 @@ echo "DNI 12345678Z and IBAN GB29NWBK60161331926819" | piigex scrub
 
 Each name or code given to `--detectors`, `--exclude`, `--regions` or `--prefer`
 must exist. An unknown one stops the command with exit status 2 and a message such
-as `piigex: unknown detector name(s): 'es_dnii'` before any input is read or any
-file written. The same happens when `--regions` names a region whose detectors are
-all opt-in, such as `il` or `secrets` (the message lists them so you can pass them
-to `--detectors`), and with `piigex: no detectors selected` when the selection
-leaves no detector. Empty entries in these lists are skipped, so
+as `piigex: unknown detector name(s) in --detectors: 'es_dnii'` before any input
+is read or any file written. The same happens when `--regions` names a region
+whose detectors are all opt-in, such as `il` or `secrets` (the message lists them
+so you can pass them to `--detectors`), and with `piigex: no detectors selected`
+when the selection leaves no detector. A selection with several problems reports
+them all in one message, unknown names first. Empty entries in these lists are skipped, so
 `--detectors es_dni,` is the same as `--detectors es_dni`.
 
 Input is read as UTF-8 whatever the locale is (a UTF-8 byte order mark is dropped).
