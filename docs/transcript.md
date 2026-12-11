@@ -352,6 +352,7 @@ With `--map FILE` (or `result.token_map` in Python) you get a JSON file like thi
 ```json
 {
   "piigex_map": 1,
+  "piigex_version": "1.0.0",
   "tokens": {
     "{{ES_DNI_1}}": {"kind": "es_dni", "value": "12345678Z"},
     "{{PERSON_1}}": {"kind": "person", "value": "Marta Núñez", "aliases": ["Marta", "Núñez"]},
@@ -373,8 +374,10 @@ was redacted before), their numbers are reserved: the first new person is
 `{{PERSON_2}}` when `{{PERSON_1}}` is already in the text, and `restore` leaves the old
 literal alone.
 
-When the input was not plain UTF-8 the map also has a `source_encoding` key (see
-[Encodings](#encodings)).
+`piigex_version` is the version that wrote the map. Maps from 0.9.0 have no such key, and
+`restore` reads them the same way. When the input was not plain UTF-8 the map also has a
+`source_encoding` key (see [Encodings](#encodings)). `restore` ignores keys it does not
+know. See [stability.md](stability.md) for what stays the same across 1.x.
 
 Without `--map`, no map is written and piigex says on stderr that the output cannot be
 restored.
@@ -400,7 +403,8 @@ pass the names you know with `--name` or `--names-file`.
 Audit warnings are never fatal. They count known names found in JSON keys or inside
 opaque blobs, valid identifiers inside blobs, and common-word names or short accounts
 that were deliberately left in place. `--report` prints the full report as JSON on
-stderr. It holds counts and kinds only, never the values.
+stderr. It holds counts and kinds only, never the values. `piigex_version` and
+`stdnum_version` in the report say which versions of piigex and python-stdnum ran.
 
 ## Command-line reference
 
