@@ -291,8 +291,9 @@ keeps its `)`.
 
 A value that is an expression rather than one quoted string is read string by string.
 Each quoted string in it is judged as if it stood alone after the key, and the code
-around the strings stays as written. `password = PREFIX + "hunter22"` becomes
-`password = PREFIX + "{{SECRETS_ASSIGNMENT_1}}"`, and the same holds for calls
+around the strings stays as written.
+`password = os.getenv("PW") or "hunter22"` becomes
+`password = os.getenv("PW") or "{{SECRETS_ASSIGNMENT_1}}"`, and the same holds for calls
 (`SecretStr("hunter22")`), lists, dicts, `or`, `??` and `||` chains, `a if c else b`
 and `c ? a : b`.
 
@@ -312,13 +313,24 @@ and `c ? a : b`.
 - Empty strings, strings under four characters and placeholders such as `changeme`
   stay, as they do after `key=`.
 - The value ends at `;`, at a `,` or closing bracket with no partner, at ` #` or ` //`,
-  at the end of the line, or 4096 characters after it starts. When a bracket or a quote
-  opened in the value is still open at the end of the line, or a bracket at that limit,
-  the whole value up to that point is redacted.
-- A line that does not read as code keeps the output above: in
-  `The password: hunter22 was in "quotes"`, only `hunter22` is redacted. A word right
-  after the key and before `or`, `and`, `not`, `in`, `is`, `if`, `else` or `-` stays
-  redacted too, since in prose that word is often the secret.
+  at the end of the line, or 4096 characters after it starts. A `;` ends it even inside
+  an open bracket.
+- The whole value, from its start to the end of the line or to that 4096-character limit,
+  is redacted when a quote opened in it never closes, when a bracket opened in it is
+  still open at the end of the line (once a string has been read) or at the limit, or
+  when a closing bracket does not match the open one: `password = f("a"] "hunter22")`
+  becomes `password = {{SECRETS_ASSIGNMENT_1}}`.
+- A plain word at the start of the value, one not followed by `(` or `[`, keeps the
+  redaction it had before this change, whatever follows it. In prose that word is often
+  the secret, so `password: hunter22 -> "new pass"` redacts both, and
+  `password = PREFIX + "hunter22"` becomes
+  `password = {{SECRETS_ASSIGNMENT_1}} + "{{SECRETS_ASSIGNMENT_2}}"`.
+- When the line turns into prose after part of an expression has been read, the
+  strings read up to that point are still judged:
+  `password: "hunter22" or "abcd5678" (I forget which)` redacts both strings. If the
+  prose starts before any operator or string, the earlier output is kept: in
+  `The password: hunter22 was in "quotes"`, only `hunter22` is redacted.
+- A string longer than 4096 characters is not judged, the same limit as after `key=`.
 
 Some code is still redacted on purpose, because a Markdown-quoted password
 (`` password: `S3cretP4ss` ``) looks the same as a command, and a password can be any

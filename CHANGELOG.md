@@ -26,11 +26,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `Field(..., description="Your password")` loses `Your password`.
   - Accepted leak: strings on the lines after an open bracket are not read, so
     `default="hunter22"` on the line after `Field(` stays.
-  - A line that reads as prose keeps its earlier output, and a word before `or`, `is`,
-    `-` and similar words stays redacted.
+  - A plain word at the start of the value (not followed by `(` or `[`) keeps the
+    redaction it had before, whatever operator follows, so
+    `password = PREFIX + "hunter22"` redacts `PREFIX` too. No value that 0.9.0 redacted
+    is left in clear.
+  - When a line turns into prose after part of an expression, the strings read up to
+    that point are still judged. Prose that starts before any operator or string
+    keeps the earlier output.
+  - A mismatched closing bracket, or a bracket still open at the 4096-character limit,
+    redacts the value from its start to the end of the line or the limit.
+  - Accepted limits: a `;` ends the value even inside an open bracket, and a string
+    longer than 4096 characters is not judged.
   - With `validate=False`, the code part of such a value (`os.getenv(` in
     `password = os.getenv("PW")`) is no longer redacted.
-  - The engine's crash fallback for a `value_group` hook skips empty groups.
+  - The engine's crash fallback for a `value_group` hook skips empty groups; when only
+    empty groups took part, it redacts from there to the end of the line.
 
 ## [0.9.0] - 2026-12-10
 
