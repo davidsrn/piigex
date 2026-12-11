@@ -109,9 +109,9 @@ counted in the report.
   (`Marta_Nunez_CV.pdf`), and inside JSON or URL escapes.
 - Account names in `C:\Users\<name>\`, `/home/<name>/`, `/Users/<name>/`, shell prompts
   such as `mnunez@workbox:~$` or `ana@Anas-MacBook-Pro project %` and GitHub noreply
-  addresses, and in Claude Code project
-  folder names (`C--Users-mnunez-repo`) once the account is known. An account that matches a person (`mnunez` for Marta
-  Núñez) gets that person's token.
+  addresses, and in Claude Code project folder names (`C--Users-mnunez-repo`) once the
+  account is known. An account that matches a person (`mnunez` for Marta Núñez) gets
+  that person's token.
 - Host names from shell prompts, Windows default names (`DESKTOP-AB12CD3`) and names
   ending in `.local`, `.lan`, `.internal`, `.corp` or `.home.arpa`.
   `ssh`, `mosh`, `scp`, `sftp` and `rsync` targets give `{{USER_n}}@{{HOST_n}}`:
