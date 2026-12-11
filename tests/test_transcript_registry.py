@@ -1687,3 +1687,24 @@ def test_self_host_label_is_redacted(
 ) -> None:
     monkeypatch.setattr(capture, "read_self_identity", lambda: SelfIdentity(None, None, host, ()))
     assert _red(text, self_identity=True) == expected
+
+
+# G: git remotes on public forges are no emails.
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "git remote add origin git@github.com:northwind-books/payments.git\n",
+            "git remote add origin git@github.com:northwind-books/payments.git\n",
+        ),
+        (
+            "git@github.com:mnunez/repo.git\n/home/mnunez/x\n",
+            "git@github.com:{{USER_1}}/repo.git\n/home/{{USER_1}}/x\n",
+        ),
+        ("git@git.northwind-books.com:ana/repo.git\n", "{{EMAIL_1}}:ana/repo.git\n"),
+    ],
+)
+def test_forge_remote_is_no_email(text: str, expected: str) -> None:
+    assert _red(text) == expected
