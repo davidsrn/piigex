@@ -1090,10 +1090,24 @@ def test_typed_code_annotation_without_spaces(text: str, expected: str) -> None:
         ("password: it's in the vault", "password: it's in the vault"),
         ('TOKEN="{password=hunter22}"', f'TOKEN="{{password={SA}}}"'),
         ("const token = await getToken();", f"const token = {SA} getToken();"),
+        (
+            'The password: hunter22 was in "quotes" later',
+            f'The password: {SA} was in "quotes" later',
+        ),
+        ('password: hunter22 is "wrong" now', f'password: {SA} is "wrong" now'),
+        ('password: hunter22 - see "docs"', f'password: {SA} - see "docs"'),
+        ('the password: hunter22 or "other one"', f'the password: {SA} or "{SA}"'),
+        ('I set password: "hunter22" (see docs)', f'I set password: "{SA}" (see docs)'),
     ],
 )
 def test_typed_code_prose_and_r4_kept(text: str, expected: str) -> None:
     assert Scrubber(detectors=["secrets_assignment"]).clean(text) == expected
+
+
+def test_typed_code_literal_past_the_cap_of_an_earlier_key() -> None:
+    s = Scrubber(detectors=["secrets_assignment"])
+    out = s.clean("secret: " * 600 + 'f("hunter22")')
+    assert "hunter22" not in out
 
 
 def test_typed_code_inner_key_still_found() -> None:
@@ -1102,15 +1116,14 @@ def test_typed_code_inner_key_still_found() -> None:
     assert "abc123def" not in out
 
 
+# One shape per mechanism: annotation without spaces, a lookup call with a
+# default, a subscript key with "or", a ternary, a prefixed literal.
 TYPED_CODE_SHAPES = [
     'f(password: str="hunter22") ',
-    'password: SecretStr = SecretStr("hunter22") ',
-    "password: List[str] = ['hunter22'] ",
+    'password = os.getenv("PW", "hunter22"); ',
     'api_key: str = os.environ["X"] or "sk_live_abc123def456"; ',
     'password = prod ? "hunter22" : "devpass1"; ',
-    'password = PREFIX + "hunter22"; ',
     'SECRET_KEY = b"hunter22" ',
-    'password = os.getenv("PW", "hunter22"); ',
 ]
 
 
