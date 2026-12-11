@@ -208,9 +208,10 @@ since it also means "step". "Pan" and "Pani" need two name words, which keeps "t
 Pacific" out. Right after a Polish or Czech greeting one surname is enough: "Cześć Pani
 Kowalska,", "Dzień dobry, Panie Nowak," and "Dobrý den, pane Novák," register the surname,
 the title stays in clear, and a later "Kowalska" is redacted too. The surname has to be
-capitalised and followed by `,`, `!`, `.` or the line end. A listed role, a city such as
-"Warszawa" or "Praha", or a common word after the title ("Szanowny Panie Dyrektorze,",
-"Szanowna Pani Senator,", "Cześć Pani Doktor,") registers nothing. A name after one of
+capitalised and followed by `,`, `!`, `.` or the line end. A listed role, the cities Warszawa,
+Kraków, Praha and Brno, or a common word after the title ("Szanowny Panie Dyrektorze,",
+"Szanowna Pani Senator,", "Cześć Pani Doktor,") registers nothing. Other place names
+register as a surname ("Cześć Pani Gdańsk," redacts "Gdańsk"). A name after one of
 these titles ends where a title of any language starts a new name, so "Pan Jan Nowak
 Domnul Ion Popescu" gives two people. A title with no name word after it is read as a
 surname: "Pan Jan Pan przyszedł" registers "Jan Pan".

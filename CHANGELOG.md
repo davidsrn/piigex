@@ -35,7 +35,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Novák,`) left the surname in clear. The surname now registers, the title stays
   outside the token, and later mentions of the surname are redacted. A listed role after
   the title (`Szanowny Panie Dyrektorze,`, `Szanowna Pani Senator,`, `Vážený pane
-  doktore,`), a city such as `Warszawa` or `Praha`, or a common word registers nothing.
+  doktore,`), the cities Warszawa, Kraków, Praha and Brno, or a common word registers nothing;
+  other place names register as a surname.
   Known limit: a vocative registers as written, so after `pane Nováku` a later "Novák"
   stays in clear, and after `Pani Basiu` a later "Basia" does.
 

@@ -25,7 +25,8 @@ class Pack:
     anchored: tuple[str, ...] = ()
     multi: tuple[str, ...] = ()
     # Titles that, right after a greeting, address a person by one surname ("Cześć Pani
-    # Kowalska,"), and the role words that follow such a title in place of a name.
+    # Kowalska,"), and the words (roles, a few cities, "bóg") that follow such a title
+    # in place of a name.
     greeting_titles: tuple[str, ...] = ()
     title_stops: tuple[str, ...] = ()
 
