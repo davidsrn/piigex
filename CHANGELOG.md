@@ -7,7 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Stability policy.** [docs/stability.md](docs/stability.md) says what stays the same
+  across 1.x: the public API, detector and token names, the token format, the map format
+  from 0.9.0, and the documented CLI flags and report keys. It also lists what may change
+  in a minor release, the deprecation rule and the supported Python versions. Python 3.10
+  reached its end of life in October 2026 and is still supported in 1.0.
+- **`piigex --version`** prints the piigex and python-stdnum versions, for example
+  `piigex 1.0.0 (python-stdnum 2.2)`.
+- **Versions in maps and reports.** Maps from `scrub --map`, `TokenMap.to_map()` and the
+  transcript redactor now hold `piigex_version`. The transcript report holds
+  `piigex_version` and `stdnum_version`. The new field does not change which token a
+  value gets. `restore` reads maps with or without it, including maps written by 0.9.0,
+  and ignores fields it does not know.
+
 ### Changed
+
+- The python-stdnum requirement is now `>=1.20,<3`, so a future python-stdnum 3 with
+  breaking changes is not installed by accident.
+- Python 3.14 is supported and listed in the classifiers.
+- CI runs the tests on Ubuntu, macOS and Windows with Python 3.10 to 3.14, plus one run
+  with the oldest supported python-stdnum (1.20). Lint, format check and mypy run once
+  with pinned versions, and the coverage report is kept as an XML artifact. A release
+  runs the same CI, checks that the tag matches the version in pyproject.toml, and
+  installs the built wheel in a fresh environment for a scrub, transcript and restore
+  round trip before it publishes.
+- The pseudonym note in docs/api.md now matches the stability policy. A `Hash` digest
+  stays the same across 1.x for the same matched text and digest form on the same
+  Python minor version, instead of being tied to one piigex version.
 
 - Selection errors are tidier. Spellings that differ only in case are listed once,
   using the first spelling given. A selection with several problems, such as an
