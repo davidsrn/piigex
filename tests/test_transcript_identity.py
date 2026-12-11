@@ -797,3 +797,110 @@ def test_known_limits_register_nothing_as_on_dev(text: str) -> None:
 
 def test_header_value_after_a_no_break_space() -> None:
     assert red("owner:\u00a0Ana Ruiz").text == "owner:\u00a0{{PERSON_1}}"
+
+
+# --- eval findings (docs/specs/eval-findings.md) ----------------------------------------------
+# A: an accented name next to its own ASCII email takes its spelling from the text.
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "Ayşe Yılmaz <ayse.yilmaz@example.com>\nLater: Ayşe said hi.\n",
+            "{{PERSON_1}} <{{EMAIL_1}}>\nLater: {{PERSON_1}} said hi.\n",
+        ),
+        (
+            "Marta Núñez <marta.nunez@example.com>\nLater: Marta said hi.\n",
+            "{{PERSON_1}} <{{EMAIL_1}}>\nLater: {{PERSON_1}} said hi.\n",
+        ),
+        (
+            "José Gómez <jose.gomez@example.com>\nLater: José said hi.\n",
+            "{{PERSON_1}} <{{EMAIL_1}}>\nLater: {{PERSON_1}} said hi.\n",
+        ),
+        (
+            "Lucía Ferrandis <lucia.ferrandis@example.com>\nLater: Lucía said hi.\n",
+            "{{PERSON_1}} <{{EMAIL_1}}>\nLater: {{PERSON_1}} said hi.\n",
+        ),
+        (
+            "name,email\nAyşe Yılmaz,ayse.yilmaz@example.com\n",
+            "name,email\n{{PERSON_1}},{{EMAIL_1}}\n",
+        ),
+        ("Marta Núñez wrote.\nmarta.nunez@example.com\n", "{{PERSON_1}} wrote.\n{{EMAIL_1}}\n"),
+        (
+            "3a4b5c6 Ayşe Yılmaz <ayse.yilmaz@example.com> Retry failed refunds\n"
+            "Ayse fixed it, Ayşe said.\n",
+            "3a4b5c6 {{PERSON_1}} <{{EMAIL_1}}> Retry failed refunds\n"
+            "{{PERSON_1}} fixed it, {{PERSON_1}} said.\n",
+        ),
+        (
+            "Marta Núñez <marta.nunez@example.com>\nMarta Nuñez wrote it.\n",
+            "{{PERSON_1}} <{{EMAIL_1}}>\n{{PERSON_1}} wrote it.\n",
+        ),
+        (
+            "AYŞE YILMAZ <ayse.yilmaz@example.com>\nLater: Ayşe Yılmaz said hi.\n",
+            "{{PERSON_1}} <{{EMAIL_1}}>\nLater: {{PERSON_1}} said hi.\n",
+        ),
+    ],
+)
+def test_accented_name_beside_its_ascii_mailbox(text: str, expected: str) -> None:
+    assert red(text).text == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "value"),
+    [
+        ("Ayşe Yılmaz <ayse.yilmaz@example.com>\nLater: Ayşe said hi.\n", "Ayşe Yılmaz"),
+        ("AYŞE YILMAZ <ayse.yilmaz@example.com>\nLater: Ayşe Yılmaz said hi.\n", "Ayşe Yılmaz"),
+        ("Marta Núñez wrote.\nmarta.nunez@example.com\n", "Marta Núñez"),
+    ],
+)
+def test_accented_mailbox_person_keeps_the_written_spelling(text: str, value: str) -> None:
+    assert map_values(red(text)) == [value]
+
+
+def test_two_persons_with_one_surname_key() -> None:
+    res = red(
+        "Ana Nuñez <an@example.com>\nMarta Núñez <marta.nunez@example.com>\n"
+        "Later: Marta Núñez said hi.\n"
+    )
+    assert res.text == (
+        "{{PERSON_1}} <{{EMAIL_1}}>\n{{PERSON_2}} <{{EMAIL_2}}>\nLater: {{PERSON_2}} said hi.\n"
+    )
+    assert map_values(res) == ["Ana Nuñez", "Marta Núñez"]
+
+
+def test_second_spelling_of_a_mailbox_word_is_a_twin() -> None:
+    text = "Marta Núñez <marta.nunez@example.com>\nMarta Nuñez wrote it.\n"
+    reg = Registry.build(formats.read_segments(text, "text"))
+    assert [p.name for p in reg.persons] == ["Marta Núñez"]
+    assert reg.persons[0].twins == ((("Marta", "Nuñez"), ("Marta", "Nuñez"), False, False),)
+
+
+def test_local_part_spelling_is_a_twin_when_the_case_differs() -> None:
+    reg = Registry.build(formats.read_segments("Ana MacÉwan <ana.macewan@example.com>\n", "text"))
+    assert [p.name for p in reg.persons] == ["Ana MacÉwan"]
+    assert reg.persons[0].twins == ((("Ana", "Macewan"), ("Ana", "Macewan"), False, False),)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "Ayşe Yılmaz <ay@example.com>\nLater: Ayşe said hi.\n",
+            "{{PERSON_1}} <{{EMAIL_1}}>\nLater: {{PERSON_1}} said hi.\n",
+        ),
+        (
+            "Ali Demir <ali.demir@example.com>\nLater: Ali said hi.\n",
+            "{{PERSON_1}} <{{EMAIL_1}}>\nLater: Ali said hi.\n",
+        ),
+    ],
+)
+def test_mailbox_cases_as_on_dev(text: str, expected: str) -> None:
+    assert red(text).text == expected
+
+
+def test_ascii_mailbox_name_as_on_dev() -> None:
+    res = red("contact ana.ruiz@example.com\nAna will reply\n")
+    assert res.text == "contact {{EMAIL_1}}\n{{PERSON_1}} will reply\n"
+    assert map_values(res) == ["Ana Ruiz"]

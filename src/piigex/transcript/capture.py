@@ -103,6 +103,9 @@ class Captures:
     remotes: list[AccountCandidate] = field(default_factory=list)
     mailboxes: list[MailboxCandidate] = field(default_factory=list)
     capitalized: frozenset[str] = frozenset()
+    # The spellings seen for each key in `capitalized` that are not ASCII or are all upper
+    # case, in the order seen. A mailbox person takes its spelling from them.
+    written: dict[str, list[str]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -1906,11 +1909,16 @@ def _machine(seg: Segment, caps: Captures) -> None:
         caps.mailboxes.append(MailboxCandidate(m.group(1), m.group(2), _order(seg, m.start())))
 
 
-def _capitalized(text: str, into: set[str]) -> None:
+def _capitalized(text: str, into: set[str], written: dict[str, list[str]]) -> None:
     for m in _ANY_WORD.finditer(_EMAILISH.sub(" ", text)):
         w = m.group()
         if w[0].isupper():
-            into.add(lx.key(w))
+            k = lx.key(w)
+            into.add(k)
+            if not w.isascii() or w.isupper():
+                forms = written.setdefault(k, [])
+                if w not in forms:
+                    forms.append(w)
 
 
 # --- identity anchors -----------------------------------------------------------------------
@@ -2644,7 +2652,7 @@ def capture(segments: Sequence[Segment]) -> Captures:
         _json_field(seg, caps.names)
         _identity_lines(seg, caps.names, git)
         _machine(seg, caps)
-        _capitalized(seg.text, capitalized)
+        _capitalized(seg.text, capitalized, caps.written)
     _speaker_labels(live, caps.names)
     _json_names(live, caps.names)
     caps.names.sort(key=lambda c: c.order)

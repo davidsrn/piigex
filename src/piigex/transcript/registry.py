@@ -337,17 +337,46 @@ class Registry:
         self, caps: Captures, names: Sequence[NameCandidate]
     ) -> list[NameCandidate]:
         known = {lx.key(w) for c in names for w in c.words}
+        ordered = sorted(names, key=lambda c: c.order)
+        sources: dict[tuple[str, str], tuple[str, ...]] = {}
+        spellings: dict[str, list[str]] = {}
+        for c in ordered:
+            if len(c.words) >= 2:
+                sources.setdefault((lx.key(c.words[0]), lx.key(c.words[-1])), c.words)
+            for w in c.words:
+                _add_spelling(spellings, lx.key(w), w)
+        for k, ws in caps.written.items():
+            for w in ws:
+                _add_spelling(spellings, k, w)
         out: list[NameCandidate] = []
         for mb in caps.mailboxes:
             if lx.is_mailbox_stop(mb.first) or lx.is_mailbox_stop(mb.last):
                 continue
-            first, last = mb.first.capitalize(), mb.last.capitalize()
-            words = (first, last)
+            local = (mb.first.capitalize(), mb.last.capitalize())
+            kf, kl = lx.key(local[0]), lx.key(local[1])
+            seen = (spellings.get(kf, []), spellings.get(kl, []))
+            words = _mailbox_words(local, sources.get((kf, kl)), seen)
             if not capture.acceptable(words, lexicon=True):
                 continue
-            keys = {lx.key(first), lx.key(last)}
-            if keys & caps.capitalized or keys & known:
-                out.append(NameCandidate(words, words, "confirm", mb.order, "mailbox"))
+            keys = {kf, kl}
+            if not (keys & caps.capitalized or keys & known):
+                continue
+            out.append(NameCandidate(words, words, "confirm", mb.order, "mailbox"))
+            # Every other spelling seen for a word, and the local part when its letter case
+            # differs, is a twin: the same person, matched in that spelling too.
+            alts: list[tuple[str, ...]] = []
+            for i in (0, 1):
+                for w in seen[i]:
+                    if w != words[i] and not w.isupper():
+                        alts.append(words[:i] + (w,) + words[i + 1 :])
+            if tuple(lx.fold(w) for w in words) != local:
+                alts.append(local)
+            for alt in dict.fromkeys(alts):
+                out.append(
+                    NameCandidate(
+                        words, words, "confirm", mb.order, "mailbox", raw_tokens=alt, raw_words=alt
+                    )
+                )
         return out
 
     def _merge(self, names: Sequence[NameCandidate], keep: Iterable[str] = ()) -> None:
@@ -1010,6 +1039,56 @@ def _apostrophes(variants: dict[str, bool]) -> None:
         if "'" in v or "’" in v:
             for other in (v.replace("’", "'"), v.replace("'", "’")):
                 _put(variants, (other,), insensitive)
+
+
+# The spellings of a mailbox person's words that the local part cannot give: a word that is
+# not ASCII or is all upper case, per key, in the order seen.
+def _add_spelling(spellings: dict[str, list[str]], k: str, word: str) -> None:
+    if word.isascii() and not word.isupper():
+        return
+    forms = spellings.setdefault(k, [])
+    if word not in forms:
+        forms.append(word)
+
+
+_TR_LETTERS = frozenset("ğĞıİşŞ")
+
+
+def _tr_title(word: str) -> str:
+    return word[:1] + word[1:].replace("I", "ı").replace("İ", "i").lower()
+
+
+# A mailbox person is spelled as the earliest name with the same two keys, unless both its
+# words are ASCII (the local part then, as before). An all-caps name, or no name at all, takes
+# each word from the spellings seen: one not all upper case wins, else the all-caps form is
+# title-cased (the Turkish way when a spelling of the pair holds a Turkish letter), else an
+# ASCII word keeps the local part.
+def _mailbox_words(
+    local: tuple[str, str],
+    source: tuple[str, ...] | None,
+    seen: tuple[list[str], list[str]],
+) -> tuple[str, str]:
+    if source is not None:
+        pair = (source[0], source[-1])
+        if all(w.isascii() for w in pair) and not any(w.isupper() for w in pair):
+            return local
+        if not any(w.isupper() for w in pair):
+            return pair
+    turkish = any(ch in _TR_LETTERS for forms in seen for w in forms for ch in w)
+    out: list[str] = []
+    for i in (0, 1):
+        forms = seen[i]
+        mixed = next((w for w in forms if not w.isupper()), None)
+        upper = next((w for w in forms if w.isupper()), None)
+        if mixed is not None:
+            out.append(mixed)
+        elif upper is not None and turkish:
+            out.append(_tr_title(upper))
+        elif upper is not None and not upper.isascii():
+            out.append(upper[:1] + upper[1:].lower())
+        else:
+            out.append(local[i])
+    return out[0], out[1]
 
 
 def _group_twins(group: Sequence[NameCandidate]) -> tuple[Twin, ...]:
