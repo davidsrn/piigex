@@ -448,6 +448,16 @@ LABEL_ROLE_WORDS = _words(
     """
 )
 
+# Assistants whose name is no person's name. They count only as role labels, matched
+# with casefold() and no accent folding: a speaker label or a greeting made of them
+# registers no person. Assistant names that people also have (Siri, Alexa, Bard, which
+# folds to Bård) are left out, since a leak is worse than a lost label.
+ASSISTANT_NAMES = _words(
+    """
+    perplexity cursor qwen
+    """
+)
+
 ADDRESSEES = _words(
     """
     all everyone team guys folks there world sir madam customer friend todos equipo tous alle
@@ -773,6 +783,7 @@ _NOALIAS_SURNAME_KEYS = frozenset(key(w) for w in NOALIAS_SURNAMES)
 _KNOWN_SURNAME_KEYS = _COMMON_SURNAME_KEYS | _NOALIAS_SURNAME_KEYS
 _LABEL_STOP_KEYS = frozenset(key(w) for w in LABEL_STOPLIST)
 _ROLE_KEYS = frozenset(key(w) for w in ROLE_WORDS | LABEL_ROLE_WORDS)
+_ASSISTANT_FOLDS = frozenset(w.casefold() for w in ASSISTANT_NAMES)
 _MAILBOX_STOP_KEYS = frozenset(key(w) for w in MAILBOX_STOPLIST)
 _ORG_KEYS = frozenset(key(w) for w in ORG_WORDS - _ORG_SHORT)
 _PLACEHOLDER_KEYS = frozenset(key(w) for w in PLACEHOLDER_NAMES)
@@ -851,7 +862,7 @@ def is_windows_folder(name: str) -> bool:
 
 
 def is_role_label(word: str) -> bool:
-    return key(word) in _ROLE_KEYS
+    return key(word) in _ROLE_KEYS or word.casefold() in _ASSISTANT_FOLDS
 
 
 def is_label_stop(word: str) -> bool:
