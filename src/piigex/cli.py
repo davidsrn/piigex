@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from piigex._version import PIIGEX_VERSION, stdnum_version
 from piigex.core import Scrubber, map_format_error
 from piigex.detectors import SelectionError
 from piigex.tokens import TokenMap
@@ -700,6 +701,11 @@ def _add_restore_parser(sub: Any) -> None:
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="piigex", description="Detect and redact PII.")
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"piigex {PIIGEX_VERSION} (python-stdnum {stdnum_version()})",
+    )
     sub = parser.add_subparsers(dest="command", required=True)
 
     scrub_p = sub.add_parser("scrub", help="Read stdin, write scrubbed output to stdout or -o.")

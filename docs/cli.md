@@ -10,6 +10,9 @@ piigex transcript IN           # redact a chat transcript; -o OUT, --map MAP
 piigex restore IN --map MAP    # put the original values back; -o OUT
 ```
 
+`piigex --version` prints the piigex and python-stdnum versions, for example
+`piigex 1.0.0 (python-stdnum 2.2)`, and exits 0.
+
 ## `piigex scrub`
 
 Replaces every validated PII match with its placeholder token.

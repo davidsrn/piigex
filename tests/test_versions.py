@@ -80,8 +80,8 @@ def test_stdnum_version_is_unknown_when_metadata_fails(monkeypatch: pytest.Monke
 def test_cli_version_prints_both_versions(cli: Any) -> None:
     r = cli(["--version"])
     assert r.code == 0
-    expected = f"piigex {piigex.__version__} (python-stdnum {dist_version('python-stdnum')})\n"
-    assert r.out.decode("utf-8") == expected
+    expected = f"piigex {piigex.__version__} (python-stdnum {dist_version('python-stdnum')})"
+    assert r.out.decode("utf-8").splitlines() == [expected]
 
 
 # --- maps ------------------------------------------------------------------------------------
