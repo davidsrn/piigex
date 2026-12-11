@@ -574,6 +574,11 @@ only after the map.
   first line becomes `{{PERSON_1}} Ruiz wrote.`: "José" gets Jose Gomez's token, and
   "Ruiz", which has no anchor, stays in clear as before. Nothing redacted before is left
   in clear; only the token is shared.
+- Other spellings of a name found from an email address are capped to keep large
+  transcripts fast: at most 8 per word, and at most 64 in one transcript. Past that cap, a
+  person from a later email is matched only in the spelling the name was found in and its
+  plain ASCII form, so `Nuñez` after `Marta Núñez <marta.nunez@example.com>` can stay in
+  clear, as it did before.
 - Some identity lines name a place or a list instead of a person: a block of tab-separated
   counts such as `12<TAB>San Francisco` then `9<TAB>New York`, a two-field CSV row with a
   place and an email, or a mailing list with a person-like display name. These are
