@@ -1067,3 +1067,62 @@ def test_line_readers_read_crlf_as_lf(lf: str) -> None:
 )
 def test_quoted_escape_on_a_real_line_keeps_the_readers(text: str, expected: str) -> None:
     assert red(text).text == expected
+
+
+# A, review round 1: the display spelling is the most frequent written form, and the spellings
+# kept per key are capped, so many spellings of one key stay linear.
+
+
+@pytest.mark.parametrize(
+    ("text", "value"),
+    [
+        ("Ana Ruiz wrote. Rüiz here.\nana.ruiz@example.com\n", "Ana Ruiz"),
+        # "Will" is a common word, so will.hartley@ registers no person (as on dev); this is
+        # the same check with a name the mailbox registers.
+        (
+            "Ion Popescu wrote. Popescu said. Popéscu said. Popescu left.\n"
+            "ion.popescu@example.com\n",
+            "Ion Popescu",
+        ),
+        ("Marta Nuñez wrote. Núñez said. Núñez left.\nmarta.nunez@example.com\n", "Marta Núñez"),
+    ],
+)
+def test_mailbox_person_takes_the_most_frequent_spelling(text: str, value: str) -> None:
+    assert map_values(red(text)) == [value]
+
+
+def test_less_frequent_accented_spelling_is_still_redacted() -> None:
+    text = "Ana Ruiz wrote. Rüiz here.\nana.ruiz@example.com\n"
+    assert red(text).text == "{{PERSON_1}} wrote. {{PERSON_1}} here.\n{{EMAIL_1}}\n"
+
+
+def _spellings(n: int) -> list[str]:
+    import itertools
+
+    vowels = ["aáàâäã", "eéèêëē", "oóòôöõ", "iíìîïī", "uúùûüū"]
+    out: list[str] = []
+    for a, e, o, i, u in itertools.product(*vowels):
+        out.append(f"T{a}l{e}v{o}r{i}{u}")
+        if len(out) == n:
+            break
+    return out
+
+
+def test_many_spellings_of_one_mailbox_key_stay_linear() -> None:
+    def text(n: int) -> str:
+        lines = [f"Marta {w} wrote.\nmarta.talevoriu@example.com\n" for w in _spellings(n)]
+        return "".join(lines)
+
+    small = formats.read_segments(text(500), "text")
+    large = formats.read_segments(text(2000), "text")
+    ratios: list[float] = []
+    for _attempt in range(3):
+        t_small = t_large = float("inf")
+        for _ in range(3):
+            t_small = min(t_small, cpu_per_call(Registry.build, small, at_least=0.2))
+            t_large = min(t_large, cpu_per_call(Registry.build, large, at_least=0.2))
+        assert t_large < 20.0
+        ratios.append(t_large / t_small)
+        if ratios[-1] < 7:
+            return
+    pytest.fail(f"4n/n time ratios {ratios} are all 7 or more")
