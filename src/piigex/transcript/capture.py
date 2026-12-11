@@ -849,7 +849,10 @@ _OSC_END = r"(?:" + _BEL + "|" + _ESC + r"\\)"
 PROMPTS: tuple[re.Pattern[str], ...] = (
     re.compile(_PFX + _AT + ":" + _C + r"[~/][^\s$#%]{0,200}[ \t]?[$#%]", re.MULTILINE),
     re.compile(_PFX + r"\[" + _C + _AT + r"[ \t][^\]\n]{1,200}\][$#%]", re.MULTILINE),
-    re.compile(_PFX + _AT + r"[ \t]" + _C + r"[~/][^\s]{0,200}[ \t][%$#]", re.MULTILINE),
+    re.compile(
+        _PFX + _AT + r"[ \t]" + _C + r"(?:[~/][^\s]{0,200}|[\w.+-]{1,100})[ \t][%$#]",
+        re.MULTILINE,
+    ),
     re.compile(
         _PFX + _AT + r"[ \t]" + _C + r"(?:MINGW64|MINGW32|MSYS|UCRT64|CLANG64)(?![\w-])",
         re.MULTILINE,

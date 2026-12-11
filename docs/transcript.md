@@ -108,7 +108,8 @@ counted in the report.
   name alone, any case, with accents removed, ALL CAPS, joined by `_`, `-` or `.`
   (`Marta_Nunez_CV.pdf`), and inside JSON or URL escapes.
 - Account names in `C:\Users\<name>\`, `/home/<name>/`, `/Users/<name>/`, shell prompts
-  such as `mnunez@workbox:~$` and GitHub noreply addresses, and in Claude Code project
+  such as `mnunez@workbox:~$` or `ana@Anas-MacBook-Pro project %` and GitHub noreply
+  addresses, and in Claude Code project
   folder names (`C--Users-mnunez-repo`) once the account is known. An account that matches a person (`mnunez` for Marta
   Núñez) gets that person's token.
 - Host names from shell prompts, Windows default names (`DESKTOP-AB12CD3`) and names

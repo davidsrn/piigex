@@ -25,6 +25,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Injected tags such as `<system-reminder>` are checked block by block, as for Claude
   Code. Tool results, images and messages from other roles (`system`, `tool`) stay
   machine.
+- **zsh prompts outside the home directory.** A prompt was read only when the folder
+  after the host started with `~` or `/`, so the default macOS zsh prompt in any other
+  folder (`ana@Anas-MacBook-Pro project % git status`) left the account and host name in
+  clear. A prompt at the start of a line of the form `user@host folder %` or
+  `user@host folder $`, where the folder is one word, now registers both. An email
+  address followed by words is still not a prompt, since its host holds a dot.
 
 ## [0.9.0] - 2026-12-10
 
