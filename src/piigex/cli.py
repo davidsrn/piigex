@@ -40,15 +40,35 @@ def _build_scrubber(args: argparse.Namespace) -> Scrubber:
     )
 
 
-def _read_stdin_text(*, strict: bool = False) -> str:
-    # UTF-8 whatever the locale says. Bytes that are not UTF-8 are kept with
-    # surrogateescape and written back unchanged, unless strict. Line endings
-    # are kept as they are.
-    buf = getattr(sys.stdin, "buffer", None)
-    if buf is None:
-        return sys.stdin.read()
-    data: bytes = buf.read()
-    return data.decode("utf-8-sig", errors="strict" if strict else "surrogateescape")
+class _InputError(Exception):
+    pass
+
+
+def _read_scrub_input(path: str, *, as_json: bool, suffix: str) -> tuple[str, str]:
+    # The text to scan and the encoding to write it back in. Text is decoded as the
+    # transcript command decodes it; JSON is UTF-8, or UTF-16 or UTF-32 with a BOM.
+    # Line endings are kept as they are.
+    from piigex._encoding import BOMS, bom_run, decode_input
+
+    try:
+        if path == "-" and getattr(sys.stdin, "buffer", None) is None:
+            text, encoding = sys.stdin.read(), "utf-8"
+        else:
+            data = _read_input(path)
+            if not as_json:
+                return decode_input(data)
+            codec = next((enc for bom, enc, _ in BOMS if data.startswith(bom)), "utf-8")
+            text, encoding = data.decode(codec), "utf-8"
+    except OSError as exc:
+        raise _InputError(f"cannot read {path}: {exc.strerror or exc}") from None
+    except UnicodeDecodeError:
+        # RFC 8259: JSON exchanged between systems is UTF-8.
+        raise _InputError(f"JSON input must be UTF-8{suffix}") from None
+    except ValueError as exc:
+        raise _InputError(f"{exc}{suffix}") from None
+    if as_json:
+        text = text[len(bom_run(text)) :]
+    return text, encoding
 
 
 def _load_json(text: str) -> tuple[Any, str | None]:
@@ -97,6 +117,8 @@ def _scrub_refusal(args: argparse.Namespace) -> str | None:
 
 
 def _cmd_scrub(args: argparse.Namespace) -> int:
+    from piigex._encoding import CP1252_NOTE, bom_run, encode_text
+
     refusal = _scrub_refusal(args)
     if refusal:
         _err(f"{refusal}; nothing written")
@@ -109,10 +131,9 @@ def _cmd_scrub(args: argparse.Namespace) -> int:
         _err(exc.cli)
         return 2
     try:
-        text = _read_stdin_text(strict=args.json)
-    except UnicodeDecodeError:
-        # RFC 8259: JSON exchanged between systems is UTF-8.
-        _err("JSON input must be UTF-8; nothing written")
+        text, encoding = _read_scrub_input("-", as_json=args.json, suffix="; nothing written")
+    except _InputError as exc:
+        _err(str(exc))
         return 2
     tm = TokenMap() if args.map_path else None
     if args.json:
@@ -122,19 +143,24 @@ def _cmd_scrub(args: argparse.Namespace) -> int:
             return 2
         result = json.dumps(scrubber.clean_json(obj, token_map=tm))
     else:
-        result = scrubber.clean(text, token_map=tm)
+        if encoding == "cp1252":
+            _err(f"note: {CP1252_NOTE}")
+        # The byte order mark run is written back as it came and never scanned.
+        bom = bom_run(text)
+        result = bom + scrubber.clean(text[len(bom) :], token_map=tm)
     to_file = bool(args.output) and args.output != "-"
     staged: list[tuple[str, str]] = []
     try:
-        out = result.encode("utf-8", errors="surrogateescape")
+        out = encode_text(result, encoding)
         map_data = None
         if tm is not None:
-            from piigex.transcript.redactor import MIXED_UTF8, dump_map, encode_text
+            from piigex.transcript.redactor import dump_map
 
             value_map = tm.to_map()
-            if any("\udc80" <= c <= "\udcff" for c in text):
-                # Tells restore to read the reply as UTF-8 with the same stray bytes.
-                value_map["source_encoding"] = MIXED_UTF8
+            if encoding != "utf-8":
+                # Tells restore to read the reply in the input's encoding (with the
+                # same stray bytes when it was mixed).
+                value_map["source_encoding"] = encoding
             map_data = encode_text(dump_map(value_map), "utf-8")
     except UnicodeEncodeError:
         # A lone surrogate (from a JSON \ud800 escape, say) has no UTF-8 form.
@@ -179,15 +205,17 @@ def _cmd_scrub(args: argparse.Namespace) -> int:
 
 
 def _cmd_scan(args: argparse.Namespace) -> int:
+    from piigex._encoding import bom_run
+
     try:
         scrubber = _build_scrubber(args)
     except SelectionError as exc:
         _err(exc.cli)
         return 2
     try:
-        text = _read_stdin_text(strict=args.json)
-    except UnicodeDecodeError:
-        _err("JSON input must be UTF-8")
+        text, _ = _read_scrub_input("-", as_json=args.json, suffix="")
+    except _InputError as exc:
+        _err(str(exc))
         return 2
     if args.json:
         obj, json_error = _load_json(text)
@@ -196,7 +224,8 @@ def _cmd_scan(args: argparse.Namespace) -> int:
             return 2
         matches = scrubber.scan_json(obj)
     else:
-        matches = scrubber.scan(text)
+        # Offsets count code points after the byte order mark run.
+        matches = scrubber.scan(text[len(bom_run(text)) :])
     output = [
         {
             "name": m.name,

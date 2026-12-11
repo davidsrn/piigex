@@ -93,6 +93,36 @@ def listing(path: Path) -> list[str]:
 
 
 @pytest.mark.parametrize("variant", list(WITH_BOM))
+def test_scrub_keeps_encoding_and_bom(cli: Any, variant: str) -> None:
+    r = cli(["scrub"], enc(TEXT, variant))
+    assert (r.code, r.err) == (0, "")
+    assert r.out == enc(SCRUBBED, variant)
+
+
+@pytest.mark.parametrize("variant", list(WITH_BOM))
+def test_scan_offsets_count_after_the_bom_run(cli: Any, variant: str) -> None:
+    r = cli(["scan"], enc(TEXT, variant))
+    assert r.code == 0, r.err
+    matches = json.loads(r.out)
+    assert [m["value"] for m in matches] == [DNI, IBAN]
+    for m in matches:
+        assert TEXT[m["start"] : m["end"]] == m["value"]
+    assert matches[0]["start"] == TEXT.index(DNI)
+
+
+@pytest.mark.parametrize("variant", list(WITH_BOM))
+def test_scan_and_scrub_offsets_agree(cli: Any, variant: str) -> None:
+    data = enc(TEXT, variant)
+    _, codec, _ = WITH_BOM[variant]
+    scrubbed = cli(["scrub", "--detectors", "intl_iban"], data).out
+    run = 2 if variant.endswith("two-boms") else 1
+    text = scrubbed.decode(codec)
+    assert text[: run + 1] == "\ufeff" * run + "M"
+    [m] = json.loads(cli(["scan", "--detectors", "intl_iban"], data).out)
+    assert text[run:][: m["start"]] == TEXT[: m["start"]]
+
+
+@pytest.mark.parametrize("variant", list(WITH_BOM))
 def test_transcript_reads_every_bom_variant(cli: Any, tmp_path: Path, variant: str) -> None:
     src = tmp_path / "chat.txt"
     src.write_bytes(enc(CHAT, variant))
@@ -106,9 +136,104 @@ def test_transcript_reads_every_bom_variant(cli: Any, tmp_path: Path, variant: s
         assert value not in text
 
 
+@pytest.mark.parametrize("variant", WITHOUT_BOM)
+def test_bomless_wide_input_is_refused(cli: Any, tmp_path: Path, variant: str) -> None:
+    data = TEXT.encode(variant)
+    out, mp = tmp_path / "out.txt", tmp_path / "m.json"
+    r = cli(["scrub", "-o", str(out), "--map", str(mp)], data)
+    assert (r.code, r.out, r.err) == (2, b"", f"piigex: {NUL_ERROR}; nothing written\n")
+    assert listing(tmp_path) == []
+    r = cli(["scrub"], data)
+    assert (r.code, r.out) == (2, b"")
+    r = cli(["scan"], data)
+    assert (r.code, r.out, r.err) == (2, b"", f"piigex: {NUL_ERROR}\n")
+    src = tmp_path / "chat.txt"
+    src.write_bytes(CHAT.encode(variant))
+    r = cli(["transcript", str(src)])
+    assert r.code == 2 and "NUL characters" in r.err and r.out == b""
+
+
+def test_utf8_nul_is_kept_and_scanned(cli: Any) -> None:
+    r = cli(["scrub"], f"a\x00{DNI}".encode())
+    assert (r.code, r.out) == (0, b"a\x00{{ES_DNI}}")
+    r = cli(["scan"], f"a\x00{DNI}".encode())
+    assert [m["value"] for m in json.loads(r.out)] == [DNI]
+
+
+def test_cp1252_with_a_nul_is_not_refused(cli: Any) -> None:
+    data = "caf\xe9\x00 ".encode("cp1252") + DNI.encode()
+    r = cli(["scrub"], data)
+    assert r.code == 0 and r.out == b"caf\xe9\x00 {{ES_DNI}}"
+
+
+def test_scrub_notes_windows_1252(cli: Any) -> None:
+    data = f"Marta N\xfa\xf1ez {DNI}\r\n".encode("cp1252")
+    r = cli(["scrub"], data)
+    assert r.code == 0
+    assert r.out == data.replace(DNI.encode(), b"{{ES_DNI}}")
+    assert r.err == "piigex: note: input read as Windows-1252\n"
+
+
+def test_scan_cp1252_offsets_count_bytes(cli: Any) -> None:
+    data = f"N\xfa\xf1ez {DNI}".encode("cp1252")
+    [m] = json.loads(cli(["scan"], data).out)
+    assert (m["start"], m["end"]) == (6, 6 + len(DNI))
+
+
+def test_bad_bom_length_exits_2(cli: Any) -> None:
+    data = codecs.BOM_UTF16_LE + b"a\x00b"
+    r = cli(["scrub"], data)
+    assert r.code == 2 and "multiple of 2" in r.err and r.err.endswith("; nothing written\n")
+    r = cli(["scan"], data)
+    assert r.code == 2 and "multiple of 2" in r.err and r.out == b""
+
+
 # --- --json input ---------------------------------------------------------------------------
 
 PAYLOAD = {"name": "Marta Núñez", "dni": DNI, "iban": IBAN}
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        codecs.BOM_UTF16_LE + json.dumps(PAYLOAD, ensure_ascii=False).encode("utf-16-le"),
+        codecs.BOM_UTF16_BE + json.dumps(PAYLOAD, ensure_ascii=False).encode("utf-16-be"),
+        codecs.BOM_UTF32_LE + json.dumps(PAYLOAD, ensure_ascii=False).encode("utf-32-le"),
+        codecs.BOM_UTF8 * 2 + json.dumps(PAYLOAD, ensure_ascii=False).encode(),
+        codecs.BOM_UTF16_LE + ("\ufeff" + json.dumps(PAYLOAD)).encode("utf-16-le"),
+    ],
+    ids=["utf-16-le", "utf-16-be", "utf-32-le", "two-utf-8-boms", "utf-16-extra-feff"],
+)
+def test_json_input_with_a_bom(cli: Any, data: bytes) -> None:
+    r = cli(["scrub", "--json"], data)
+    assert r.code == 0, r.err
+    assert not r.out.startswith(codecs.BOM_UTF8)
+    assert json.loads(r.out.decode("utf-8")) == {
+        "name": "Marta Núñez",
+        "dni": "{{ES_DNI}}",
+        "iban": "{{IBAN}}",
+    }
+    r = cli(["scan", "--json"], data)
+    assert r.code == 0, r.err
+    assert [(m["value"], m["path"]) for m in json.loads(r.out)] == [(DNI, "dni"), (IBAN, "iban")]
+
+
+def test_json_input_in_windows_1252_exits_2(cli: Any, tmp_path: Path) -> None:
+    data = json.dumps(PAYLOAD, ensure_ascii=False).encode("cp1252")
+    out = tmp_path / "out.json"
+    r = cli(["scrub", "--json", "-o", str(out)], data)
+    assert (r.code, r.err) == (2, "piigex: JSON input must be UTF-8; nothing written\n")
+    assert listing(tmp_path) == []
+    r = cli(["scan", "--json"], data)
+    assert (r.code, r.err) == (2, "piigex: JSON input must be UTF-8\n")
+
+
+def test_scrub_json_map_has_no_source_encoding(cli: Any, tmp_path: Path) -> None:
+    mp = tmp_path / "m.json"
+    data = codecs.BOM_UTF16_LE + json.dumps(PAYLOAD).encode("utf-16-le")
+    r = cli(["scrub", "--json", "--map", str(mp)], data)
+    assert r.code == 0
+    assert "source_encoding" not in json.loads(mp.read_text(encoding="utf-8"))
 
 
 # --- two BOMs in a JSONL transcript ---------------------------------------------------------

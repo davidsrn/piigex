@@ -89,6 +89,31 @@ def decode_bytes(data: bytes) -> tuple[str, str]:
     return mixed, MIXED_UTF8
 
 
+def _wide_nuls(data: bytes) -> bool:
+    # UTF-16 or UTF-32 without a BOM: NUL bytes fill every second or every fourth
+    # position. More than half of them is enough, so one character outside Latin-1
+    # does not hide the pattern.
+    for width in (2, 4):
+        for offset in range(width):
+            slots = data[offset::width]
+            if slots and slots.count(0) * 2 > len(slots):
+                return True
+    return False
+
+
+def decode_input(data: bytes) -> tuple[str, str]:
+    # decode_bytes for scrub and scan. NUL characters are kept, except in input
+    # without a BOM that is not UTF-8 and has the NUL pattern of UTF-16 or UTF-32.
+    text, encoding = decode_bytes(data)
+    if (
+        encoding in ("cp1252", MIXED_UTF8)
+        and not data.startswith(codecs.BOM_UTF8)
+        and _wide_nuls(data)
+    ):
+        raise TranscriptFormatError(NUL_ERROR)
+    return text, encoding
+
+
 def _decode_cp1252(data: bytes) -> str:
     n = _utf8_bom_bytes(data)
     return BOM * (n // len(codecs.BOM_UTF8)) + data[n:].decode("cp1252")
