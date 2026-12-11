@@ -380,3 +380,39 @@ def test_mac_no_fire_on_too_few_pairs(mac_scrubber: Scrubber) -> None:
 
 def test_mac_no_fire_on_non_hex(mac_scrubber: Scrubber) -> None:
     assert mac_scrubber.scan("ZZ:11:22:33:44:55") == []
+
+
+# --- git remotes (docs/specs/eval-findings.md, G) --------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "git@github.com:northwind-books/payments.git",
+        "ssh://git@github.com/northwind-books/payments.git",
+        "ssh://git@ssh.dev.azure.com/v3/org/repo",
+        "git@gitlab.com:group/repo.git",
+        "git@bitbucket.org:team/repo.git",
+        "git@codeberg.org:ana/repo.git",
+    ],
+)
+def test_email_skips_public_forge_remotes(text: str) -> None:
+    assert Scrubber().clean(text) == text
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("git@git.northwind-books.com:ana/repo.git", "{{EMAIL}}:ana/repo.git"),
+        ("git@gitlab.example.com:group/sub/repo.git", "{{EMAIL}}:group/sub/repo.git"),
+        ("Mail git@example.com about it.", "Mail {{EMAIL}} about it."),
+        ("Mail git@github.com: they reply fast.", "Mail {{EMAIL}}: they reply fast."),
+        ("Mail git@github.com about it.", "Mail {{EMAIL}} about it."),
+        ("deploy@build-07.example.com:/tmp/x", "{{EMAIL}}:/tmp/x"),
+        ("Git@example.com:x and agit@example.com:x", "{{EMAIL}}:x and {{EMAIL}}:x"),
+        ("Git@github.com:x and agit@github.com:x", "{{EMAIL}}:x and {{EMAIL}}:x"),
+        ("git%40github.com:x", "{{EMAIL}}:x"),
+    ],
+)
+def test_email_other_git_addresses_as_on_dev(text: str, expected: str) -> None:
+    assert Scrubber().clean(text) == expected

@@ -4,16 +4,16 @@ build-backend = "hatchling.build"
 
 [project]
 name = "piigex"
-version = "0.9.0"
+version = "1.0.0"
 description = "Lightweight PII detection and redaction for structured identifiers using regex and checksum validation"
 readme = { file = "README.md", content-type = "text/markdown" }
 license = { file = "LICENSE" }
 authors = [{ name = "David Ramírez", email = "davidsrn@gmail.com" }]
 requires-python = ">=3.10"
-dependencies = ["python-stdnum>=1.20"]
+dependencies = ["python-stdnum>=1.20,<3"]
 keywords = ["pii", "privacy", "redaction", "gdpr", "regex", "anonymization", "compliance", "scrubbing"]
 classifiers = [
-    "Development Status :: 4 - Beta",
+    "Development Status :: 5 - Production/Stable",
     "Intended Audience :: Developers",
     "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent",
@@ -22,6 +22,7 @@ classifiers = [
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Security",
     "Topic :: Software Development :: Libraries :: Python Modules",
     "Topic :: Text Processing :: Filters",
@@ -60,6 +61,7 @@ include = [
     "/docs/coverage.md",
     "/docs/extending.md",
     "/docs/index.md",
+    "/docs/stability.md",
     "/docs/transcript.md",
     "/README.md",
     "/CHANGELOG.md",

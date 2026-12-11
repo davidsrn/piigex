@@ -11,7 +11,7 @@ from typing import Any, NamedTuple
 from piigex._fold import FOLDABLE, View, fold_text
 from piigex._prefilter import CATEGORIES, plan_lanes, searchable, shape, stands_alone
 from piigex.detectors import as_list, check_active, check_selection, get_detectors
-from piigex.detectors.base import Detector
+from piigex.detectors.base import EOL, VALUE_CAP, Detector
 from piigex.strategies import _EXACT, Hash, Mask, _canonical, _digest_form
 from piigex.tokens import TokenMap
 from piigex.types import Match
@@ -173,15 +173,23 @@ def _checked_spans(
     memo: dict[str, Any],
 ) -> list[tuple[int, int, bool, bool]]:
     # A value_spans hook that raises falls back to one redacted span over every
-    # named group that took part (in key: T = value, T and the value), so a
-    # crash never leaves a value in clear.
+    # named group that took part and is not empty (in key: T = value, T and the
+    # value), so a crash never leaves a value in clear. When only empty groups
+    # took part, the span runs from the first of them to the line end, at most
+    # VALUE_CAP characters.
     try:
         return det._value_spans(text, m, check, memo)
     except Exception:
-        spans = [m.span(g) for g in m.re.groupindex if m.start(g) >= 0]
-        if not spans:
+        took = [m.span(g) for g in m.re.groupindex if m.start(g) >= 0]
+        spans = [(s, e) for s, e in took if e > s]
+        if spans:
+            return [(min(s for s, _ in spans), max(e for _, e in spans), True, True)]
+        if not took:
             return []
-        return [(min(s for s, _ in spans), max(e for _, e in spans), True, True)]
+        start = min(s for s, _ in took)
+        eol = EOL.search(text, start, start + VALUE_CAP)
+        end = eol.start() if eol else min(start + VALUE_CAP, len(text))
+        return [(start, end, True, True)] if end > start else []
 
 
 def _at(value: str) -> str:
@@ -241,7 +249,9 @@ class Scrubber:
         exclude = as_list(exclude, "exclude")
         regions = as_list(regions, "regions")
         prefer = as_list(prefer, "prefer")
-        check_selection(detectors=detectors, regions=regions, exclude=exclude, prefer=prefer)
+        check_selection(
+            detectors=detectors, regions=regions, exclude=exclude, prefer=prefer, covered=()
+        )
         kind, impl = _strategy(strategy)
         self._kind = kind
         self._mask: Mask | None = impl if isinstance(impl, Mask) else None

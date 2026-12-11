@@ -7,6 +7,235 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-12
+
+First stable release. [docs/stability.md](docs/stability.md) says what every 1.x
+release keeps: the public API, detector and token names, the map format, and the CLI
+commands, flags and exit codes.
+
+### Added
+
+- **Stability policy.** [docs/stability.md](docs/stability.md) says what stays the same
+  across 1.x: the public API, detector and token names, the token format, the map format
+  from 0.9.0, and the documented CLI flags and report keys. It also lists what may change
+  in a minor release, the deprecation rule and the supported Python versions. Python 3.10
+  reached its end of life in October 2026 and is still supported in 1.0.
+- **`piigex --version`** prints the piigex and python-stdnum versions, for example
+  `piigex 1.0.0 (python-stdnum 2.2)`.
+- **Versions in maps and reports.** Maps from `scrub --map`, `TokenMap.to_map()` and the
+  transcript redactor now hold `piigex_version`. The transcript report holds
+  `piigex_version` and `stdnum_version`. The new field does not change which token a
+  value gets. `restore` reads maps with or without it, including maps written by 0.9.0,
+  and ignores fields it does not know.
+- **A file argument for `scrub` and `scan`.** `piigex scrub IN` and `piigex scan IN`
+  read the file instead of standard input; `-` or no argument still reads standard
+  input. In Windows PowerShell 5, which has no `<` and re-encodes piped text as ASCII,
+  this is the way to pass a file without losing accents. `scrub` refuses `-o` or
+  `--map` when it is the input, as `transcript` does.
+
+### Changed
+
+- With `validate=False`, `secrets_assignment` no longer redacts the code around the
+  strings of an expression value (`os.getenv(` in `password = os.getenv("PW")`); the
+  strings themselves are judged as described under Fixed.
+- The python-stdnum requirement is now `>=1.20,<3`, so a future python-stdnum 3 with
+  breaking changes is not installed by accident.
+- Python 3.14 is supported and listed in the classifiers.
+- CI runs the tests on Ubuntu, macOS and Windows with Python 3.10 to 3.14, plus one run
+  with the oldest supported python-stdnum (1.20). Lint, format check and mypy run once
+  with pinned versions, and the coverage report is kept as an XML artifact. A release
+  runs the same CI, checks that the tag matches the version in pyproject.toml, and
+  installs the built wheel in a fresh environment for a scrub, transcript and restore
+  round trip before it publishes.
+- The pseudonym note in docs/api.md now matches the stability policy. A `Hash` digest
+  stays the same across 1.x for the same matched text and digest form on the same
+  Python minor version, instead of being tied to one piigex version.
+
+- Selection errors are tidier. Spellings that differ only in case are listed once,
+  using the first spelling given. A selection with several problems, such as an
+  unknown region next to an opt-in-only region, reports them all in one message,
+  unknown names first. The CLI message for unknown detectors now names its flag,
+  `--detectors`. A `min_feasibility` that is not a string raises a `TypeError`.
+- `scrub` and `scan` decode their input as `transcript` does: UTF-16 and UTF-32 by
+  byte order mark, then UTF-8, then the Windows-1252 scoring. A file that reads as
+  Windows-1252 is read that way, so accented names match, with the note "input read
+  as Windows-1252", and `scrub` writes it back as Windows-1252 with the same bytes.
+  `scrub` writes UTF-16 and UTF-32 back in the same encoding, and `scrub --map`
+  records `source_encoding` for any input that is not plain UTF-8, so `restore`
+  gives back the original bytes. Plain UTF-8 input gives the same output as before.
+- `scrub` keeps a UTF-8 byte order mark in its output instead of dropping it. `scan`
+  offsets still count from after the mark.
+- `scrub --json` and `scan --json` also take UTF-16 or UTF-32 with a byte order mark.
+  The output of `scrub --json` is still UTF-8 without a mark.
+- Read and write errors name the path. A path that is a directory, or an output or
+  map whose directory does not exist, exits with status 2 before anything is read or
+  written, with messages such as `piigex: cannot write OUT: no such directory;
+  nothing written` and `piigex: cannot read map MAP: No such file or directory`, for
+  `scrub`, `scan`, `transcript` and `restore`. On Windows a directory used to give a
+  bare "Permission denied".
+- `--detectors ,` (a list made only of empty entries) now exits with status 2 and
+  `piigex: no detectors selected` for `scrub`, `scan` and `transcript` instead of
+  running the default set. `--detectors ""` still counts as not given.
+- File modes on POSIX. An output that is replaced keeps its mode instead of taking
+  the umask, and a rollback puts the previous file back with its previous mode
+  instead of 0600.
+- `intl_email` no longer matches `git@` remotes on github.com, gitlab.com, bitbucket.org,
+  codeberg.org and ssh.dev.azure.com. In `git@github.com:northwind-books/payments.git`
+  and `ssh://git@github.com/owner/repo` the match was `git@github.com`, so a remote
+  became `{{EMAIL}}:northwind-books/payments.git` in `piigex scrub` and in transcripts.
+  These remotes now stay as they are. This changes a match span. A self-hosted forge
+  (`git@git.example.com:ana/repo.git`) is still an email, because its host can name a
+  company or a person, and so are `git@github.com` in prose, `Git@` and `agit@`. In a
+  transcript the owner of a forge remote is then handled like the owner of an `https://`
+  remote: it is redacted when it matches a known account or person, or with
+  `--redact-remotes`.
+- Transcripts: an account that matches a person keeps its own `{{USER_n}}` token. Before,
+  `mnunez` for Marta Núñez took her `{{PERSON_1}}` token, so `restore` turned
+  `C:\Users\{{PERSON_1}}\projects` into `C:\Users\Marta Núñez\projects`, in the output,
+  in a Claude Code folder name and in a reply that quotes the path. The path now becomes
+  `C:\Users\{{USER_1}}\projects` and restores as it was written. Inside a path, prompt
+  or folder name the account also wins over a person's name at the same place, so
+  `C:\Users\marta\` gives `{{USER_1}}` too. The map links the account to the person:
+  its USER entry has `"person": "{{PERSON_1}}"` when that token is in the map, and
+  `restore` ignores the field. No redacted span gets shorter. A span can get longer when
+  an account holds a person's name: `C:\Users\marta.nunez2\x` and `/home/m.nunez/x`
+  now become one `{{USER_1}}` where the person token covered only part of the folder
+  name and the rest stayed in clear.
+
+### Fixed
+
+- **Secrets in typed code.** `secrets_assignment` left a secret in clear when the
+  assignment had a type annotation or the value was an expression, as in
+  `f(password: str="hunter22")`, `password: SecretStr = SecretStr("hunter22")`,
+  `password: List[str] = ['hunter22']` and
+  `api_key: str = os.environ["X"] or "sk_live_abc123def456"`. Each quoted string in an
+  expression value (calls, subscripts, lists, dicts, groups, and strings joined by `or`,
+  `and`, `??`, `||`, `+` or a ternary) is judged as if it stood alone after the key.
+  Strings with a `b`, `r`, `u` or `f` prefix are read too. The code around the strings,
+  types from the existing list, call names, dict keys, subscript keys and the first
+  argument of a lookup call (`os.getenv("PW")`, `config.get("api_key")`, `input(...)`)
+  stay as written. `key: T=value` without spaces reads like `key: T = value` when a quote
+  follows `=`, and inside an argument list when a letter or an opening bracket does. A
+  value whose bracket or quote is still open at the end of the line is redacted whole.
+  - Accepted over-redaction: a string passed by keyword is judged, so
+    `Field(..., description="Your password")` loses `Your password`.
+  - Accepted leak: strings on the lines after an open bracket are not read, so
+    `default="hunter22"` on the line after `Field(` stays.
+  - A plain word at the start of the value (not followed by `(`, or by `[` holding a
+    quoted string) keeps the redaction it had before, whatever operator follows, so
+    `password = PREFIX + "hunter22"` redacts `PREFIX` too. No value that 0.9.0 redacted
+    is left in clear.
+  - When a line turns into prose after part of an expression, the strings read up to
+    that point are still judged. Prose that starts before any operator or string
+    keeps the earlier output. The value stops where the prose starts, so a credential
+    key later on the line is read on its own.
+  - A mismatched closing bracket, or a bracket still open at the 4096-character limit,
+    redacts the value from its start to the end of the line or the limit.
+  - Accepted limits: a `;` ends the value even inside an open bracket, and a string
+    longer than 4096 characters is not judged.
+  - The engine's crash fallback for a `value_group` hook skips empty groups; when only
+    empty groups took part, it redacts from there to the end of the line.
+- **Chat JSON with content blocks.** In a generic message list, a `user`, `human` or
+  `assistant` message whose `content` is a list of blocks was read as machine text, so
+  "My name is Ana Ruiz." in a `text` block registered nothing and the name stayed in
+  clear. The `text` of `text`, `input_text` and `output_text` blocks and bare strings in
+  the list are now conversation, the shape the OpenAI and Anthropic message APIs use.
+  Injected tags such as `<system-reminder>` are checked block by block, as for Claude
+  Code. Tool results, images and messages from other roles (`system`, `tool`) stay
+  machine.
+- **zsh prompts outside the home directory.** A prompt was read only when the folder
+  after the host started with `~` or `/`, so the default macOS zsh prompt in any other
+  folder (`ana@Anas-MacBook-Pro project % git status`) left the account and host name in
+  clear. A prompt at the start of a line of the form `user@host folder %` or
+  `user@host folder $`, where the folder is one word, now registers both. An email
+  address followed by words is still not a prompt, since its host holds a dot.
+
+- Transcripts: a title on its own is no longer registered as a person. `Dear Mr.
+  Popescu,` in a JSON message or an unlabelled text line registered "Mr", so every
+  later "Mr" became a token. A name found from titles alone (`Mr`, `Mrs`, `Ms`, `Mx`,
+  `Dr`, `Prof`, `Sir`, `Madam`, `Herr`, `Frau`, `Sr`, `Sra`, `Srta`, `Mme`, `Mlle`,
+  `Dott`, `Dl`, `Dna`, `Dhr`, `Mevr`, `Domnul`, `Doamna`) is now skipped, and a title
+  that leads a longer name (`Dear Mr Popescu,`) is no alias of its own. Titles that are
+  also names are not on the list: `Pan`, `Pani`, `Sayın`, `Dona` and `Doña` in some
+  language, and `Sig`, a given name (Sigurd, Sigrid), so `Caro Sig. Popescu,` still
+  redacts "Sig". Names from `--name` and `--self` are exempt: they register even when
+  they are only a title, and keep every alias they had. Known limits: a person called
+  "Herr" or "Frau" as a surname, or "Herr" as a given name, is not found from the
+  title alone, so pass them with `--name`; `Dear Mx. Popescu,`, `Bonjour Mme.
+  Popescu,` and `Dear Mr. Rose,` still leave the surname in clear.
+- Transcripts: a Polish or Czech greeting with a title and one surname (`Cześć Pani
+  Kowalska,`, `Dzień dobry, Panie Nowak,`, `Ahoj Paní Nováková,`, `Dobrý den, pane
+  Novák,`) left the surname in clear. The surname now registers, the title stays
+  outside the token, and later mentions of the surname are redacted. A listed role after
+  the title (`Szanowny Panie Dyrektorze,`, `Szanowna Pani Senator,`, `Vážený pane
+  doktore,`), the cities Warszawa, Kraków, Praha and Brno, or a common word registers nothing;
+  other place names register as a surname.
+  Known limit: a vocative registers as written, so after `pane Nováku` a later "Novák"
+  stays in clear, and after `Pani Basiu` a later "Basia" does.
+- Transcripts: a greeting after a speaker label on the same line was not read, so
+  `User: Dear Ion Popescu,`, `User: Hi Ion,`, `**Assistant:** Dear Ana Ruiz,` and
+  `[10:42] Ana: Cześć Pani Kowalska,` left the name in clear in a pasted text chat. The
+  greeting readers now also run right after a label of one to three words, with an
+  optional `[10:42]` timestamp and a bold `**Name:**` form. The last word may be one to
+  three digits (`Speaker 1:`). A label that holds any other character (`key=value:`,
+  an email address, `> User:`, `- name:`) is no label here, and the rules after the
+  label are the same as at line start. File and host names with a dot (`app.py:`)
+  can count as a label. The assistant names Perplexity, Cursor and Qwen are now role
+  labels: `Hi Qwen,` registered "Qwen" before, so every `Qwen:` label became a token,
+  and now it registers nothing. Siri, Alexa, Bard and other assistant names that
+  people also have are still read as names. Known limits: `User:Hi Ion,` with no
+  space after the colon, quote markers, list bullets and WhatsApp-style prefixes are
+  not read. A full-name label (`Ana Ruiz:`) seen once in a text log, or found in a
+  JSON message at all, leaves the surname in clear when only a first-name greeting
+  (`Hi Ana,`) names her.
+- Transcripts: an accented name next to its own ASCII email stayed partly in clear.
+  `Ayşe Yılmaz <ayse.yilmaz@example.com>` became `Ayşe {{PERSON_1}} <{{EMAIL_1}}>`, and a
+  later "Ayşe" or "José" was not redacted, because the person was spelled from the
+  email's local part. The person now takes its spelling from the text: from the first
+  name found with the same two words, or else the spelling seen most often for each
+  word. When that name, or the most frequent spelling, is ASCII, the email's spelling is
+  kept, as before. The ASCII spelling stays a variant, and other spellings (`Núñez` and
+  `Nuñez`) are variants too. The map and `restore` give `Ayşe Yılmaz`. An all-caps name
+  (`AYŞE YILMAZ <ayse.yilmaz@example.com>`) takes a mixed-case spelling seen elsewhere,
+  or is title-cased, the Turkish way when the name holds a Turkish letter.
+- Transcripts: a shortlog or identity line inside a JSON string inside a JSON value was
+  not read. Codex writes some tool outputs as a JSON document in the `output` string, so
+  `17\tAna Ruiz <ar@example.com>\n` kept its tabs and line breaks as escapes and the
+  names stayed in clear. A string literal whose text holds a `\n` or `\t` escape is now
+  read as lines, including a literal cut short with no closing quote. The same applies
+  to such a string in code, so `print("17\tAli Demir <ali@example.com>\n")` registers
+  the name.
+- Transcripts: header lists and copy targets at a CRLF line end were not read.
+  `Attendees:` followed by `- Will Hartley` lines, a YAML `- name:` list and
+  `sftp mnunez@workbox` or `rsync -a src/ mnunez@workbox` at the end of a line stayed in
+  clear in a file with Windows line ends, while the LF copy was redacted. Both now read
+  the same.
+- Transcripts: the short name of a known host stayed in clear. Once
+  `build-07.example.internal` was found, `build-07` in a syslog line was not redacted.
+  The first label of a dotted host now gets the same token when it holds a digit and a
+  letter. A word label such as `printer` in `printer.lan`, or a year in `2024.lan`, is
+  not added, so the word stays in prose. For the `--self` host the first label always
+  counts: with `workbox.example.com` or `workbox.local`, a bare `workbox` is redacted
+  too.
+
+- **UTF-16 input to `scrub` and `scan`.** A file written by Windows PowerShell 5 `>`
+  or `Out-File` (UTF-16 with a byte order mark) was read as UTF-8, so nothing was
+  redacted and `scan` returned `[]`, with exit status 0. UTF-16 and UTF-32 with a byte
+  order mark are now read and written back as such. Input without a UTF-16 or UTF-32
+  mark where more than half of the bytes at one position in every 2 or every 4 are
+  NUL (UTF-16 or UTF-32 without a mark, ASCII-only text included, also after a UTF-8
+  mark) now exits with status 2 instead of passing through unredacted. Input shorter
+  than 8 bytes is not checked.
+- **Two byte order marks.** A transcript that starts with two U+FEFF, as Windows
+  PowerShell 5 writes when it pipes UTF-8, lost its first JSONL line to the text
+  reader. A name in that line stayed in clear and a session UUID was cut into tokens,
+  while the audit reported no failure. A leading run of byte order marks now counts as
+  one mark, is kept in the output and is skipped before parsing.
+- **Paths that differ only in case.** On macOS and other case-insensitive file systems
+  outside Windows, `-o out.json --map OUT.json` wrote the map and the output to one
+  file when neither existed yet. Such paths are now refused as the same file. In a
+  case-sensitive directory they are still two files.
+
 ## [0.9.0] - 2026-12-10
 
 ### Added

@@ -13,9 +13,10 @@ from typing import Any
 import pytest
 from _timing import cpu_per_call
 
+from piigex._version import PIIGEX_VERSION
 from piigex.transcript import capture, formats
 from piigex.transcript.capture import SelfIdentity
-from piigex.transcript.redactor import TranscriptRedactor, TranscriptResult
+from piigex.transcript.redactor import TranscriptRedactor, TranscriptResult, dump_map
 from piigex.transcript.registry import Registry
 from piigex.transcript.segments import Format, Segment
 
@@ -525,11 +526,11 @@ def test_noise(text: str, expected: list[str]) -> None:
 # --- no change -------------------------------------------------------------------------------
 
 # sha256 of the output bytes and the map JSON of each fixture, taken on dev before identity
-# anchors were added.
+# anchors were added. The map digest leaves out piigex_version, which changes every release.
 DIGESTS = {
     "chat_log.md": (
-        "68820b45d8d1f5d0bda793cb85fcb72ba99176415521b034f8230444818e6645",
-        "7c34ed7f785938b5ef4a48be2c87574ea8c9ac4b2a9791fb6a1af8e76c37373b",
+        "4c9ec0af737de3b6bea2a328c31e715ab5c467616a04f147a9d21e6db2e9ca59",
+        "3ccd19f78e930957b865f31825e4fb857babbebefba0c9bb1254e9ef0b5f3ea7",
     ),
     "chatgpt_conversations.json": (
         "83599d01e919a048e5e9164368eb3265a9c0c02cfb48ac322fb0143ca54464f8",
@@ -540,20 +541,20 @@ DIGESTS = {
         "4fc42350dd3f65edb6290b4fd426490cee84bc678128771ccbb58b622aec162c",
     ),
     "claude_code_session.jsonl": (
-        "567d5e0ec84356d8c0c8fcef2045670dcb36751674b0c484dd3a6615ad101074",
-        "4fc42350dd3f65edb6290b4fd426490cee84bc678128771ccbb58b622aec162c",
+        "1da240ed12fce640882d392f6373ba4c4850f058d5e092ada43a8614f59aa8e4",
+        "f6abe6a11d600ae4d7e29d122a4952284dd7bcfb9b43f3831f32feb7508657e1",
     ),
     "codex_session.jsonl": (
-        "c31e0184b3cbc444e9f719bb9365a247fa4076f4c5e7873c478884df5ae316ed",
-        "4fc42350dd3f65edb6290b4fd426490cee84bc678128771ccbb58b622aec162c",
+        "a1fa2ba9285464e5160a091fc54fe6dd83d131ffb1aa47aee654ea2e349c2094",
+        "f6abe6a11d600ae4d7e29d122a4952284dd7bcfb9b43f3831f32feb7508657e1",
     ),
     "e2e_chat.md": (
-        "065e6599702cffd9e2fb0e73da50108b7a5ce6c6760b4166cd94c5d6b72a586a",
-        "1783d0e9ab63946f06483564a3259a02aa917a9058535e49c58e60c4aa19e3a8",
+        "d12eb8480085e2ed7f3e33a67df824147d33265ede1f1fc670904e442b2e226d",
+        "b3833283ae3f00bd2c1980a5e23fdee67e41591e0415a70a1a5120f6dd75b12a",
     ),
     "e2e_claude_code.jsonl": (
-        "9e02e84e9ae9d92fe728dc6743577aa3bbd586c509598474896ac3cecabb30fa",
-        "e7995dfabca8e3834f6b9fdca4870e58e662c520b10d247e02c98ba76067eef1",
+        "561fe865dbd90857a79bdaadf5804a8b985be1fc4dd41735f23856c9fa184762",
+        "a61c4ff644c26f64c2a08adabd1bf96d166c9b9857ff7dca6365f2e7b65a3ba1",
     ),
     "generic_messages.json": (
         "2f8c6bf3e6a27f1338c8cd1a87cdc4c6d0869ed44c77fe5c1ff00c3026a9f041",
@@ -570,7 +571,9 @@ def test_fixture_digests_pin_every_transcript() -> None:
 def test_fixture_output_is_unchanged(name: str) -> None:
     res = TranscriptRedactor().redact_file(FIXTURES / "transcripts" / name)
     out = hashlib.sha256(res.to_bytes()).hexdigest()
-    mp = hashlib.sha256(res.map_json().encode("utf-8")).hexdigest()
+    assert res.token_map["piigex_version"] == PIIGEX_VERSION
+    unversioned = {k: v for k, v in res.token_map.items() if k != "piigex_version"}
+    mp = hashlib.sha256(dump_map(unversioned).encode("utf-8")).hexdigest()
     assert (out, mp) == DIGESTS[name]
 
 
@@ -794,3 +797,395 @@ def test_known_limits_register_nothing_as_on_dev(text: str) -> None:
 
 def test_header_value_after_a_no_break_space() -> None:
     assert red("owner:\u00a0Ana Ruiz").text == "owner:\u00a0{{PERSON_1}}"
+
+
+# --- eval findings (docs/specs/eval-findings.md) ----------------------------------------------
+# A: an accented name next to its own ASCII email takes its spelling from the text.
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "Ayşe Yılmaz <ayse.yilmaz@example.com>\nLater: Ayşe said hi.\n",
+            "{{PERSON_1}} <{{EMAIL_1}}>\nLater: {{PERSON_1}} said hi.\n",
+        ),
+        (
+            "Marta Núñez <marta.nunez@example.com>\nLater: Marta said hi.\n",
+            "{{PERSON_1}} <{{EMAIL_1}}>\nLater: {{PERSON_1}} said hi.\n",
+        ),
+        (
+            "José Gómez <jose.gomez@example.com>\nLater: José said hi.\n",
+            "{{PERSON_1}} <{{EMAIL_1}}>\nLater: {{PERSON_1}} said hi.\n",
+        ),
+        (
+            "Lucía Ferrandis <lucia.ferrandis@example.com>\nLater: Lucía said hi.\n",
+            "{{PERSON_1}} <{{EMAIL_1}}>\nLater: {{PERSON_1}} said hi.\n",
+        ),
+        (
+            "name,email\nAyşe Yılmaz,ayse.yilmaz@example.com\n",
+            "name,email\n{{PERSON_1}},{{EMAIL_1}}\n",
+        ),
+        ("Marta Núñez wrote.\nmarta.nunez@example.com\n", "{{PERSON_1}} wrote.\n{{EMAIL_1}}\n"),
+        (
+            "3a4b5c6 Ayşe Yılmaz <ayse.yilmaz@example.com> Retry failed refunds\n"
+            "Ayse fixed it, Ayşe said.\n",
+            "3a4b5c6 {{PERSON_1}} <{{EMAIL_1}}> Retry failed refunds\n"
+            "{{PERSON_1}} fixed it, {{PERSON_1}} said.\n",
+        ),
+        (
+            "Marta Núñez <marta.nunez@example.com>\nMarta Nuñez wrote it.\n",
+            "{{PERSON_1}} <{{EMAIL_1}}>\n{{PERSON_1}} wrote it.\n",
+        ),
+        (
+            "AYŞE YILMAZ <ayse.yilmaz@example.com>\nLater: Ayşe Yılmaz said hi.\n",
+            "{{PERSON_1}} <{{EMAIL_1}}>\nLater: {{PERSON_1}} said hi.\n",
+        ),
+    ],
+)
+def test_accented_name_beside_its_ascii_mailbox(text: str, expected: str) -> None:
+    assert red(text).text == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "value"),
+    [
+        ("Ayşe Yılmaz <ayse.yilmaz@example.com>\nLater: Ayşe said hi.\n", "Ayşe Yılmaz"),
+        ("AYŞE YILMAZ <ayse.yilmaz@example.com>\nLater: Ayşe Yılmaz said hi.\n", "Ayşe Yılmaz"),
+        ("Marta Núñez wrote.\nmarta.nunez@example.com\n", "Marta Núñez"),
+    ],
+)
+def test_accented_mailbox_person_keeps_the_written_spelling(text: str, value: str) -> None:
+    assert map_values(red(text)) == [value]
+
+
+def test_two_persons_with_one_surname_key() -> None:
+    res = red(
+        "Ana Nuñez <an@example.com>\nMarta Núñez <marta.nunez@example.com>\n"
+        "Later: Marta Núñez said hi.\n"
+    )
+    assert res.text == (
+        "{{PERSON_1}} <{{EMAIL_1}}>\n{{PERSON_2}} <{{EMAIL_2}}>\nLater: {{PERSON_2}} said hi.\n"
+    )
+    assert map_values(res) == ["Ana Nuñez", "Marta Núñez"]
+
+
+def test_second_spelling_of_a_mailbox_word_is_a_twin() -> None:
+    text = "Marta Núñez <marta.nunez@example.com>\nMarta Nuñez wrote it.\n"
+    reg = Registry.build(formats.read_segments(text, "text"))
+    assert [p.name for p in reg.persons] == ["Marta Núñez"]
+    assert reg.persons[0].twins == ((("Marta", "Nuñez"), ("Marta", "Nuñez"), False, False),)
+
+
+def test_local_part_spelling_is_a_twin_when_the_case_differs() -> None:
+    reg = Registry.build(formats.read_segments("Ana MacÉwan <ana.macewan@example.com>\n", "text"))
+    assert [p.name for p in reg.persons] == ["Ana MacÉwan"]
+    assert reg.persons[0].twins == ((("Ana", "Macewan"), ("Ana", "Macewan"), False, False),)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "Ayşe Yılmaz <ay@example.com>\nLater: Ayşe said hi.\n",
+            "{{PERSON_1}} <{{EMAIL_1}}>\nLater: {{PERSON_1}} said hi.\n",
+        ),
+        (
+            "Ali Demir <ali.demir@example.com>\nLater: Ali said hi.\n",
+            "{{PERSON_1}} <{{EMAIL_1}}>\nLater: Ali said hi.\n",
+        ),
+    ],
+)
+def test_mailbox_cases_as_on_dev(text: str, expected: str) -> None:
+    assert red(text).text == expected
+
+
+def test_ascii_mailbox_name_as_on_dev() -> None:
+    res = red("contact ana.ruiz@example.com\nAna will reply\n")
+    assert res.text == "contact {{EMAIL_1}}\n{{PERSON_1}} will reply\n"
+    assert map_values(res) == ["Ana Ruiz"]
+
+
+# C: a shortlog or identity line in a JSON string inside a JSON value.
+
+
+def nested(body: str) -> str:
+    outer = json.dumps({"type": "function_call_output", "output": json.dumps({"output": body})})
+    out = json.loads(red(outer, "json").text)["output"]
+    assert isinstance(out, str)
+    inner = json.loads(out)["output"]
+    assert isinstance(inner, str)
+    return inner
+
+
+C_NESTED = [
+    (
+        "    17\tAna Ruiz <ar@example.com>\n     3\tAli Demir <ali@example.com>\n",
+        "    17\t{{PERSON_1}} <{{EMAIL_1}}>\n     3\t{{PERSON_2}} <{{EMAIL_2}}>\n",
+    ),
+    ("    17\tAna Ruiz\n     3\tAli Demir", "    17\t{{PERSON_1}}\n     3\t{{PERSON_2}}"),
+    (
+        "    17\tAna Ruiz <ar@example.com>\n     3\tAli Demir <ali@example.com>",
+        "    17\t{{PERSON_1}} <{{EMAIL_1}}>\n     3\t{{PERSON_2}} <{{EMAIL_2}}>",
+    ),
+    ("Attendees:\n- Will Hartley\n- Ion Popescu", "Attendees:\n- {{PERSON_1}}\n- {{PERSON_2}}"),
+    ("    3\tAli Demir <ali@example.com>", "    3\t{{PERSON_1}} <{{EMAIL_1}}>"),
+    ('"Ali Demir" <ali@example.com>\n', '"{{PERSON_1}}" <{{EMAIL_1}}>\n'),
+    (
+        "Author: Ali Demir <ali@example.com>\\nDate: x\n",
+        "Author: {{PERSON_1}} <{{EMAIL_1}}>\\nDate: x\n",
+    ),
+]
+
+
+@pytest.mark.parametrize(("body", "expected"), C_NESTED)
+def test_identity_lines_in_a_json_string_inside_a_json_value(body: str, expected: str) -> None:
+    assert nested(body) == expected
+
+
+def test_identity_lines_in_a_truncated_json_string() -> None:
+    t = json.dumps(
+        {
+            "type": "function_call_output",
+            "output": '{"output": "    17\\tAna Ruiz <ar@example.com>\\n'
+            "     3\\tAli Demir <ali@example.com>\\n",
+        }
+    )
+    assert json.loads(red(t, "json").text)["output"] == (
+        '{"output": "    17\\t{{PERSON_1}} <{{EMAIL_1}}>\\n     3\\t{{PERSON_2}} <{{EMAIL_2}}>\\n'
+    )
+
+
+def test_plain_shortlog_as_on_dev() -> None:
+    text = "    17\tAna Ruiz <ar@example.com>\n     3\tAli Demir <ali@example.com>\n"
+    assert red(text).text == (
+        "    17\t{{PERSON_1}} <{{EMAIL_1}}>\n     3\t{{PERSON_2}} <{{EMAIL_2}}>\n"
+    )
+
+
+# D: CRLF line endings.
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "Attendees:\r\n- Will Hartley\r\n- Ion Popescu\r\n\r\nnotes\r\n",
+            "Attendees:\r\n- {{PERSON_1}}\r\n- {{PERSON_2}}\r\n\r\nnotes\r\n",
+        ),
+        (
+            "**Attendees:**\r\n- Will Hartley\r\n\r\nnotes\r\n",
+            "**Attendees:**\r\n- {{PERSON_1}}\r\n\r\nnotes\r\n",
+        ),
+        (
+            "authors:\r\n  - name: Will Hartley\r\n\r\nx\r\n",
+            "authors:\r\n  - name: {{PERSON_1}}\r\n\r\nx\r\n",
+        ),
+    ],
+)
+def test_header_lists_at_a_crlf_line_end(text: str, expected: str) -> None:
+    assert red(text).text == expected
+    lf = text.replace("\r\n", "\n")
+    assert red(lf).text == expected.replace("\r\n", "\n")
+
+
+_LINE_READERS = {
+    "header list": "Attendees:\n- Will Hartley\n- Ion Popescu\n\nnotes\n",
+    "header list bold": "**Attendees:**\n- Will Hartley\n\nnotes\n",
+    "header list yaml name": "authors:\n  - name: Will Hartley\n\nx\n",
+    "header list cff": "authors:\n  - given-names: Will\n    family-names: Hartley\n\nx\n",
+    "header value": "Reviewer: Will Hartley\nok\n",
+    "mail header": (
+        "From: Will Hartley <wh@example.com>\nTo: Ion Popescu <ip@example.com>\n\nok\n"
+    ),
+    "angle line": "Will Hartley <wh@example.com>\nok\n",
+    "shortlog -sne": (
+        "    17\tWill Hartley <wh@example.com>\n     9\tIon Popescu <ip@example.com>\n"
+    ),
+    "shortlog -sn": "    17\tWill Hartley\n     9\tIon Popescu\n",
+    "shortlog default": (
+        "Will Hartley (2):\n      Fix a\n      Fix b\n\nIon Popescu (1):\n      Fix c\n"
+    ),
+    "blame": "1a2b3c4d (Will Hartley 2026-11-03 09:41:00 +0100 20) x = 1\n",
+    "porcelain": "author Will Hartley\nauthor-mail <wh@example.com>\n",
+    "git author": "commit 1a2b3c4d\nAuthor: Will Hartley <wh@example.com>\nDate: x\n",
+    "git config": "git config --global user.name Will Hartley\nok\n",
+    "git section": "[user]\n\tname = Will Hartley\n\temail = wh@example.com\n",
+    "speaker labels": (
+        "Will Hartley: hi\nIon Popescu: hello\nWill Hartley: bye\nIon Popescu: ok\n"
+    ),
+    "signature": "Thanks for the help.\n\nBest regards,\nWill Hartley\n",
+    "salutation": "Dear Will Hartley,\nthanks\n",
+    "csv": "name,email\nWill Hartley,wh@example.com\nIon Popescu,ip@example.com\n",
+    "prompt": "mnunez@workbox:~/repo$ ls\nok\n",
+    "sftp end of line": "sftp mnunez@workbox\nok\n",
+    "scp colon": "scp a.txt mnunez@workbox:/tmp\nok\n",
+    "ssh": "ssh mnunez@workbox\nok\n",
+    "read view": "     1→Will Hartley <wh@example.com>\n     2→x\n",
+    "fence": "```\nWill Hartley <wh@example.com>\n```\nWill said hi.\n",
+}
+
+
+@pytest.mark.parametrize("lf", list(_LINE_READERS.values()), ids=list(_LINE_READERS))
+def test_line_readers_read_crlf_as_lf(lf: str) -> None:
+    crlf = lf.replace("\n", "\r\n")
+    assert red(crlf).text.replace("\r\n", "\n") == red(lf).text
+
+
+# C, review round 1: a quoted escape on a real line must not hide the names around it. The
+# line readers read the raw text and the escape view, so each case gives dev's output.
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            'name,email,note\nAli Demir,ali@example.com,"c\\nd"\nIon Popescu,ip@example.com,x\n',
+            'name,email,note\n{{PERSON_1}},{{EMAIL_1}},"c\\nd"\n{{PERSON_2}},{{EMAIL_2}},x\n',
+        ),
+        (
+            'name,email,"no\\tte"\nAli Demir,ali@example.com,x\nIon Popescu,ip@example.com,y\n',
+            'name,email,"no\\tte"\n{{PERSON_1}},{{EMAIL_1}},x\n{{PERSON_2}},{{EMAIL_2}},y\n',
+        ),
+        (
+            'Reviewers: Ana Ruiz, "x\\ty", Ali Demir\nok\n',
+            'Reviewers: {{PERSON_1}}, "x\\ty", {{PERSON_2}}\nok\n',
+        ),
+        (
+            'Attendees:\n- "x\\ty"\n- Will Hartley\n- Ion Popescu\n\nok\n',
+            'Attendees:\n- "x\\ty"\n- {{PERSON_1}}\n- {{PERSON_2}}\n\nok\n',
+        ),
+        (
+            'Attendees:\n- Will Hartley "x\\ty"\n- Ion Popescu\n\nok\n',
+            'Attendees:\n- {{PERSON_1}} "x\\ty"\n- {{PERSON_2}}\n\nok\n',
+        ),
+        (
+            '    17\tAna Ruiz "\\n"\n     3\tAli Demir\n',
+            '    17\tAna Ruiz "\\n"\n     3\t{{PERSON_1}}\n',
+        ),
+    ],
+)
+def test_quoted_escape_on_a_real_line_keeps_the_readers(text: str, expected: str) -> None:
+    assert red(text).text == expected
+
+
+# A, review round 1: the display spelling is the most frequent written form, and the spellings
+# kept per key are capped, so many spellings of one key stay linear.
+
+
+@pytest.mark.parametrize(
+    ("text", "value"),
+    [
+        ("Ana Ruiz wrote. Rüiz here.\nana.ruiz@example.com\n", "Ana Ruiz"),
+        # "Will" is a common word, so will.hartley@ registers no person (as on dev); this is
+        # the same check with a name the mailbox registers.
+        (
+            "Ion Popescu wrote. Popescu said. Popéscu said. Popescu left.\n"
+            "ion.popescu@example.com\n",
+            "Ion Popescu",
+        ),
+        ("Marta Nuñez wrote. Núñez said. Núñez left.\nmarta.nunez@example.com\n", "Marta Núñez"),
+    ],
+)
+def test_mailbox_person_takes_the_most_frequent_spelling(text: str, value: str) -> None:
+    assert map_values(red(text)) == [value]
+
+
+def test_less_frequent_accented_spelling_is_still_redacted() -> None:
+    text = "Ana Ruiz wrote. Rüiz here.\nana.ruiz@example.com\n"
+    assert red(text).text == "{{PERSON_1}} wrote. {{PERSON_1}} here.\n{{EMAIL_1}}\n"
+
+
+def _spellings(n: int) -> list[str]:
+    import itertools
+
+    vowels = ["aáàâäã", "eéèêëē", "oóòôöõ", "iíìîïī", "uúùûüū"]
+    out: list[str] = []
+    for a, e, o, i, u in itertools.product(*vowels):
+        out.append(f"T{a}l{e}v{o}r{i}{u}")
+        if len(out) == n:
+            break
+    return out
+
+
+def test_many_spellings_of_one_mailbox_key_stay_linear() -> None:
+    def text(n: int) -> str:
+        lines = [f"Marta {w} wrote.\nmarta.talevoriu@example.com\n" for w in _spellings(n)]
+        return "".join(lines)
+
+    small = formats.read_segments(text(500), "text")
+    large = formats.read_segments(text(2000), "text")
+    ratios: list[float] = []
+    for _attempt in range(3):
+        t_small = t_large = float("inf")
+        for _ in range(3):
+            t_small = min(t_small, cpu_per_call(Registry.build, small, at_least=0.2))
+            t_large = min(t_large, cpu_per_call(Registry.build, large, at_least=0.2))
+        assert t_large < 20.0
+        ratios.append(t_large / t_small)
+        if ratios[-1] < 7:
+            return
+    pytest.fail(f"4n/n time ratios {ratios} are all 7 or more")
+
+
+# A, review round 2: ASCII case forms share one bucket, and the mailbox twins of one
+# redaction have a budget.
+
+
+def test_ascii_case_forms_do_not_crowd_out_an_accented_spelling() -> None:
+    text = (
+        "Nunez NUNEZ NUnez NuNez NunEz NuneZ NUNez NUNEz.\nNúñez here.\n"
+        "marta.nunez@example.com\nMarta Núñez said. Núñez left.\n"
+    )
+    out = red(text).text
+    assert "Núñez" not in out
+    assert out.count("{{PERSON_1}}") >= 4
+
+
+def _first_names(n: int) -> list[str]:
+    import itertools
+
+    syllables = ["ka", "le", "mi", "no", "ru", "sa", "te", "vi", "zo", "pa", "bo", "du"]
+    out: list[str] = []
+    for a, b, c in itertools.product(syllables, repeat=3):
+        out.append((a + b + c).capitalize())
+        if len(out) == n:
+            break
+    return out
+
+
+_NUNEZ = "Núnez Nùnez Nûnez Nünez Nūnez Nŭnez Nůnez Nűnez"
+
+
+def _nunez_persons(n: int) -> str:
+    return "".join(f"{f.lower()}.nunez@example.com\n{_NUNEZ} {f}\n" for f in _first_names(n))
+
+
+def test_mailbox_twins_have_a_budget() -> None:
+    reg = Registry.build(formats.read_segments(_nunez_persons(100), "text"))
+    assert len(reg.persons) == 100
+    assert sum(len(p.twins) for p in reg.persons) <= 64
+
+
+# The literal 100 against 400 persons ratio is no bound here: pass 2 scans the text once per
+# person alternation, so dev itself grows about 15 times on this input. The twins must not
+# add to that: 400 persons with eight spellings each cost at most 6 times the same text with
+# one ASCII spelling, which has no twins (before the budget it was over 30 times).
+def test_mailbox_twins_keep_the_cost_of_many_persons_bounded() -> None:
+    accented = _nunez_persons(400)
+    plain = accented.replace(_NUNEZ, " ".join(["Nunez"] * 8))
+
+    def run(text: str) -> object:
+        return red(text).text
+
+    ratios: list[float] = []
+    for _attempt in range(3):
+        t_plain = t_accented = float("inf")
+        for _ in range(3):
+            t_plain = min(t_plain, cpu_per_call(run, plain, at_least=0.2))
+            t_accented = min(t_accented, cpu_per_call(run, accented, at_least=0.2))
+        assert t_accented < 20.0
+        ratios.append(t_accented / t_plain)
+        if ratios[-1] < 6:
+            return
+    pytest.fail(f"accented/plain time ratios {ratios} are all 6 or more")

@@ -1,0 +1,2 @@
+Ana Ruiz pays from {{IBAN_1}} with card {{CREDIT_CARD_1}}.
+DNI {{ES_DNI_1}}, mail {{EMAIL_1}}, again {{IBAN_1}}.

@@ -598,7 +598,7 @@ def test_tr_suffix_after_each_existing_cue_kind(text: str, expected: str) -> Non
     [
         (
             "my name is Ayşe Yılmaz'dır. See C:\\Users\\Yılmaz'dir\\file",
-            "my name is {{PERSON_1}}. See C:\\Users\\{{PERSON_1}}\\file",
+            "my name is {{PERSON_1}}. See C:\\Users\\{{USER_1}}\\file",
         ),
         (
             "my name is Ayşe Yılmaz'dır. cd /home/Yılmaz'dır/src",
@@ -606,11 +606,11 @@ def test_tr_suffix_after_each_existing_cue_kind(text: str, expected: str) -> Non
         ),
         (
             "my name is Ayşe Yılmaz'dır. C:\\Users\\Yılmaz’dır\\file",
-            "my name is {{PERSON_1}}. C:\\Users\\{{PERSON_1}}\\file",
+            "my name is {{PERSON_1}}. C:\\Users\\{{USER_1}}\\file",
         ),
         (
             "Hi Sol Nielsen'dır,\nC:\\Users\\Nielsen’dır\\x",
-            "Hi {{PERSON_1}},\nC:\\Users\\{{PERSON_1}}\\x",
+            "Hi {{PERSON_1}},\nC:\\Users\\{{USER_1}}\\x",
         ),
         (
             "my name is Ayşe Yılmaz’dır. Yılmaz'dır geldi.",
@@ -618,7 +618,7 @@ def test_tr_suffix_after_each_existing_cue_kind(text: str, expected: str) -> Non
         ),
         (
             "Dear Ana D'arvenne,\nSee C:\\Users\\D’arvenne’s\\file.txt",
-            "Dear {{PERSON_1}},\nSee C:\\Users\\{{PERSON_1}}\\file.txt",
+            "Dear {{PERSON_1}},\nSee C:\\Users\\{{USER_1}}\\file.txt",
         ),
     ],
 )
@@ -736,7 +736,9 @@ def test_pack_cue_in_tool_result_registers_nothing() -> None:
 
 # --- patterns --------------------------------------------------------------------------------
 
-_EXISTING_SOURCES = "afb1a621583914d9a6120a1302bef6d837ee04dc4d8613e37d4d81db64ec45f8"
+# Taken again in M8.7 (docs/specs/eval-findings.md, D): the sftp and rsync target pattern
+# (PATTERNS[30]) now ends at a CRLF line end too.
+_EXISTING_SOURCES = "024bb2c63d60303848441e223d3423195c4a75b7abaf020e3df6cba40fcf20db"
 
 
 def test_existing_pattern_sources_are_unchanged() -> None:

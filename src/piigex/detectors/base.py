@@ -5,6 +5,10 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable
 from typing import Any, ClassVar
 
+# How far a value_group value is read, and where a line ends.
+VALUE_CAP = 4096
+EOL = re.compile(r"[\r\n]")
+
 
 class Detector(ABC):
     name: ClassVar[str]

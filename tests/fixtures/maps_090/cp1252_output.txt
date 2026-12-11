@@ -1,0 +1,3 @@
+**User:** {{PERSON_1}} pays with card {{CREDIT_CARD_1}}.
+
+**Assistant:** Noted, {{PERSON_1}}. Her mail is {{EMAIL_1}}.

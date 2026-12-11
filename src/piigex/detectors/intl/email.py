@@ -25,7 +25,10 @@ class EmailDetector(Detector):
     default_enabled = True
 
     pattern = re.compile(
-        rf"(?<![A-Za-z0-9._%+\-]){_LOCAL}{{1,64}}"
+        r"(?<![A-Za-z0-9._%+\-])"
+        r"(?!git@(?:github\.com|gitlab\.com|bitbucket\.org|codeberg\.org|ssh\.dev\.azure\.com)"
+        r"[:/][A-Za-z0-9_~.-])"
+        rf"{_LOCAL}{{1,64}}"
         r"(?:@|%40)"
         rf"{_LABEL}(?:\.{_LABEL})*"
         r"\.(?:[Xx][Nn]--[A-Za-z0-9\-]{1,59}|[A-Za-z]{2,63})",

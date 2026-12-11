@@ -6,6 +6,7 @@ import re
 import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -14,6 +15,7 @@ from piigex.detectors import get_registry
 from piigex.tokens import TokenMap
 from piigex.transcript import capture
 from piigex.transcript.capture import SelfIdentity
+from piigex.transcript.redactor import TranscriptRedactor
 from piigex.transcript.registry import (
     ENCODED_ONLY_NOTE,
     MAP_WARNING,
@@ -213,10 +215,13 @@ def test_empty_text() -> None:
     assert Run(build([]))("") == ""
 
 
-def test_person_beats_account_at_same_span() -> None:
+def test_account_beats_person_at_same_span() -> None:
     reg = build([r"C:\Users\mnunez\x"], names=["Marta Núñez"])
     assert reg.accounts[0].person == 0
-    assert Run(reg)(r"C:\Users\mnunez\x mnunez") == (r"C:\Users\{{PERSON_1}}\x {{PERSON_1}}")
+    assert Run(reg)(r"C:\Users\mnunez\x mnunez") == (r"C:\Users\{{USER_1}}\x {{USER_1}}")
+    reg = build([r"C:\Users\marta\x"], names=["Marta Núñez"])
+    assert reg.accounts[0].person == 0
+    assert Run(reg)(r"C:\Users\marta\x Marta") == (r"C:\Users\{{USER_1}}\x {{PERSON_1}}")
 
 
 # --- accounts and hosts ------------------------------------------------------------------
@@ -295,27 +300,29 @@ def test_zsh_prompt_registers_account_host_and_person() -> None:
     assert person_names(reg) == ["Ana"]
     assert reg.accounts[0].person == 0
     run = Run(reg)
-    assert run(line) == "{{PERSON_1}}@{{HOST_1}} ~ % ls"
+    assert run(line) == "{{USER_1}}@{{HOST_1}} ~ % ls"
 
 
 def test_mac_users_path_links_to_person_in_prose() -> None:
     reg = build(["/Users/ana/repo", "Hi, my name is Ana Ruiz."])
     run = Run(reg)
-    assert run("/Users/ana/repo") == "/Users/{{PERSON_1}}/repo"
+    assert run("/Users/ana/repo") == "/Users/{{USER_1}}/repo"
     assert run("Ana Ruiz wrote it") == "{{PERSON_1}} wrote it"
-    assert [t for t in run.values.to_map()["tokens"] if "PERSON" in t] == ["{{PERSON_1}}"]
+    tokens = run.values.to_map()["tokens"]
+    assert [t for t in tokens if "PERSON" in t] == ["{{PERSON_1}}"]
+    assert tokens["{{USER_1}}"] == {"kind": "user", "value": "ana", "person": "{{PERSON_1}}"}
 
 
 def test_account_linked_by_initial_and_last() -> None:
     reg = build([r"C:\Users\aruiz\x"], names=["Ana Ruiz"])
     assert reg.accounts[0].person == 0
-    assert Run(reg)("aruiz here") == "{{PERSON_1}} here"
+    assert Run(reg)("aruiz here") == "{{USER_1}} here"
 
 
 def test_account_matching_two_persons_stays_unlinked() -> None:
     reg = build(["/home/ana/x"], names=["Ana Ruiz", "Ana Gil"])
     assert reg.accounts[0].person is None
-    assert Run(reg)("/home/ana/x") == "/home/{{PERSON_1}}/x"
+    assert Run(reg)("/home/ana/x") == "/home/{{USER_1}}/x"
     reg = build(["/home/aruiz/x"], names=["Ana Ruiz", "Ana Ruiz-Gil"])
     assert reg.accounts[0].person == 0
 
@@ -336,7 +343,7 @@ def test_git_remote_owner_matching_identity() -> None:
     assert reg.accounts[1].person == 0
     run = Run(reg, Scrubber(detectors=[], stable_tokens=True))
     assert run("git@github.com:mnunez/repo.git") == "git@github.com:{{USER_1}}/repo.git"
-    assert run("https://gitlab.com/ana-ruiz/x") == "https://gitlab.com/{{PERSON_1}}/x"
+    assert run("https://gitlab.com/ana-ruiz/x") == "https://gitlab.com/{{USER_2}}/x"
 
 
 def test_git_remote_owner_alias_of_existing_account() -> None:
@@ -396,7 +403,7 @@ def test_self_identity_mocked(monkeypatch: pytest.MonkeyPatch) -> None:
     assert reg.hosts[0].spread
     run = Run(reg)
     assert run(r"Marta at C:\Users\mnunez on DESKTOP-AB12CD3") == (
-        r"{{PERSON_1}} at C:\Users\{{PERSON_1}} on {{HOST_1}}"
+        r"{{PERSON_1}} at C:\Users\{{USER_1}} on {{HOST_1}}"
     )
 
 
@@ -586,19 +593,19 @@ def test_alias_patterns_are_linear() -> None:
             "\\007Marta" * 5_000,
             "\\00" * 16_666,
         ]:
-            start = time.perf_counter()
+            start = time.thread_time()
             for _ in pattern.finditer(text):
                 pass
-            assert time.perf_counter() - start < 1.0
+            assert time.thread_time() - start < 1.0
 
 
 def test_redact_is_fast_on_adversarial_input() -> None:
     reg = build(["/home/mnunez/x", "on DESKTOP-AB12CD3"], names=["Marta Núñez"])
     run = Run(reg, Scrubber(detectors=[], stable_tokens=True))
     text = "Marta mnunez " * 4_000
-    start = time.perf_counter()
+    start = time.thread_time()
     out = run(text)
-    assert time.perf_counter() - start < 1.0
+    assert time.thread_time() - start < 1.0
     assert "Marta" not in out
 
 
@@ -610,9 +617,9 @@ def test_prompt_with_linked_user_keeps_host_context() -> None:
     reg = build([line], names=["Marta Núñez"], zone="machine")
     run = Run(reg)
     out = run(line)
-    assert out == "{{PERSON_1}}@{{HOST_1}}:~/x$ ls"
+    assert out == "{{USER_1}}@{{HOST_1}}:~/x$ ls"
     assert reg.audit(out) == 0
-    assert reg.audit("{{PERSON_1}}@lab:~/x$ ls") == 1
+    assert reg.audit("{{USER_1}}@lab:~/x$ ls") == 1
 
 
 def test_prompt_host_with_alias_keeps_user_context() -> None:
@@ -782,12 +789,10 @@ def test_structural_value_replaced_only_on_exact_match() -> None:
     assert reg.audit("{{USER_1}}", structural=True) == 0
 
 
-def test_structural_value_linked_account_is_person() -> None:
+def test_structural_value_linked_account_is_user() -> None:
     reg = build(["/home/mnunez/x"], names=["Marta Núñez"])
     run = Run(reg)
-    assert reg.redact("mnunez", run.tm, run.scrubber, run.values, structural=True) == (
-        "{{PERSON_1}}"
-    )
+    assert reg.redact("mnunez", run.tm, run.scrubber, run.values, structural=True) == ("{{USER_1}}")
 
 
 # --- fix round 2 regressions -------------------------------------------------------------
@@ -1590,3 +1595,120 @@ def test_copy_command_forms_redact(line: str) -> None:
 def test_copy_command_abbreviation_registers_nothing() -> None:
     reg = build(["scp e.g. bob@workbox now", "# scp vs. bob@workbox later"])
     assert (reg.accounts, reg.hosts) == ([], [])
+
+
+# --- eval findings (docs/specs/eval-findings.md) ----------------------------------------------
+
+
+def _red(text: str, **kwargs: Any) -> str:
+    return TranscriptRedactor(**kwargs).redact_text(text, format="text").text
+
+
+# D: an sftp or rsync target at a CRLF line end.
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("sftp mnunez@workbox\r\nok\r\n", "sftp {{USER_1}}@{{HOST_1}}\r\nok\r\n"),
+        ("rsync -a src/ mnunez@workbox\r\nok\r\n", "rsync -a src/ {{USER_1}}@{{HOST_1}}\r\nok\r\n"),
+    ],
+)
+def test_copy_target_at_a_crlf_line_end(text: str, expected: str) -> None:
+    assert _red(text) == expected
+    assert _red(text.replace("\r\n", "\n")) == expected.replace("\r\n", "\n")
+
+
+# E: the first label of a dotted host.
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "The export on build-07.example.internal crashed.\nbuild-07 is down\n",
+            "The export on {{HOST_1}} crashed.\n{{HOST_1}} is down\n",
+        ),
+        (
+            "ssh deploy@build-07.example.internal 'journalctl'\n"
+            "Nov 12 07:58:01 build-07 refund-worker[2211]: starting\n",
+            "ssh {{EMAIL_1}} 'journalctl'\n"
+            "Nov 12 07:58:01 {{HOST_1}} refund-worker[2211]: starting\n",
+        ),
+        (
+            "mysql8.internal is up; mysql8 is the engine.\n",
+            "{{HOST_1}} is up; {{HOST_1}} is the engine.\n",
+        ),
+    ],
+)
+def test_host_label_with_a_digit_and_a_letter_is_redacted(text: str, expected: str) -> None:
+    assert _red(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "The printer.lan is down. Fix the printer.\n",
+            "The {{HOST_1}} is down. Fix the printer.\n",
+        ),
+        (
+            "db.example.internal and api.corp; the db and the api.\n",
+            "{{HOST_1}} and {{HOST_2}}; the db and the api.\n",
+        ),
+        (
+            "The export on docker-compose.local failed; docker-compose is down.\n",
+            "The export on {{HOST_1}} failed; docker-compose is down.\n",
+        ),
+        ("The 2024.lan share; 2024 was a year.\n", "The {{HOST_1}} share; 2024 was a year.\n"),
+        (
+            "Nov 12 07:58:01 build-07 refund-worker[2211]: starting\n",
+            "Nov 12 07:58:01 build-07 refund-worker[2211]: starting\n",
+        ),
+    ],
+)
+def test_host_label_without_a_digit_and_a_letter_as_on_dev(text: str, expected: str) -> None:
+    assert _red(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("host", "text", "expected"),
+    [
+        (
+            "workbox.example.com",
+            "ssh to workbox now; workbox.example.com is up\n",
+            "ssh to {{HOST_1}} now; {{HOST_1}} is up\n",
+        ),
+        (
+            "workbox.local",
+            "ping workbox; workbox.local answers\n",
+            "ping {{HOST_1}}; {{HOST_1}} answers\n",
+        ),
+    ],
+)
+def test_self_host_label_is_redacted(
+    monkeypatch: pytest.MonkeyPatch, host: str, text: str, expected: str
+) -> None:
+    monkeypatch.setattr(capture, "read_self_identity", lambda: SelfIdentity(None, None, host, ()))
+    assert _red(text, self_identity=True) == expected
+
+
+# G: git remotes on public forges are no emails.
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "git remote add origin git@github.com:northwind-books/payments.git\n",
+            "git remote add origin git@github.com:northwind-books/payments.git\n",
+        ),
+        (
+            "git@github.com:mnunez/repo.git\n/home/mnunez/x\n",
+            "git@github.com:{{USER_1}}/repo.git\n/home/{{USER_1}}/x\n",
+        ),
+        ("git@git.northwind-books.com:ana/repo.git\n", "{{EMAIL_1}}:ana/repo.git\n"),
+    ],
+)
+def test_forge_remote_is_no_email(text: str, expected: str) -> None:
+    assert _red(text) == expected

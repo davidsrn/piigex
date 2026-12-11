@@ -81,8 +81,11 @@ CASES: list[tuple[dict[str, Any], str]] = [
     ({"detectors": ["es_dni", ""]}, "unknown detector name(s): ''"),
     (
         {"detectors": ["zz_b", "es_dni", "aa_a", "us_phone", "ZZ_B"]},
-        "unknown detector name(s): 'aa_a', 'ZZ_B', 'zz_b'",
+        "unknown detector name(s): 'aa_a', 'zz_b'",
     ),
+    ({"regions": ["ZZ", "zz"]}, "unknown region code(s): 'ZZ'"),
+    ({"regions": ["xx", "il"]}, f"unknown region code(s): 'xx'; {IL_API}"),
+    ({"regions": ["il", "xx"]}, f"unknown region code(s): 'xx'; {IL_API}"),
     ({"regions": ["xx", "es", "es,intl"]}, "unknown region code(s): 'es,intl', 'xx'"),
     (
         {"detectors": ["es_dnii"], "regions": ["xx"], "exclude": ["nope"], "prefer": ["zz"]},
@@ -124,6 +127,14 @@ def test_get_detectors_rejects_unknown_entries(kwargs: dict[str, Any], message: 
     with pytest.raises(ValueError) as exc:
         get_detectors(**kwargs)
     assert str(exc.value) == message
+
+
+def test_non_str_min_feasibility_is_a_type_error() -> None:
+    with pytest.raises(TypeError) as exc:
+        get_detectors(min_feasibility=["high"])  # type: ignore[arg-type]
+    assert str(exc.value) == "min_feasibility must be str, not list"
+    with pytest.raises(TypeError, match="min_feasibility must be str, not NoneType"):
+        Scrubber(min_feasibility=None)  # type: ignore[arg-type]
 
 
 def test_scrubber_rejects_unknown_min_feasibility() -> None:
@@ -220,6 +231,7 @@ EMPTY: list[tuple[dict[str, Any], str]] = [
     ({"regions": ["il"]}, IL_API),
     ({"regions": ["es", "il"]}, IL_API),
     ({"regions": "IL"}, IL_API.replace("'il'", "'IL'")),
+    ({"regions": ["IL", "il"]}, IL_API.replace("'il'", "'IL'")),
     ({"regions": ["secrets"]}, SECRETS_API),
     ({"regions": ["es", "secrets"]}, SECRETS_API),
     (
@@ -270,6 +282,10 @@ def test_transcript_redactor_selection_that_selects_less() -> None:
             "regions entry 'SECRETS' conflicts with secrets=False",
         ),
         ({"regions": ["secrets", "il"], "secrets": False}, f"{CONFLICT_API}; {IL_API}"),
+        (
+            {"regions": ["xx", "secrets", "il"], "secrets": False},
+            f"unknown region code(s): 'xx'; {CONFLICT_API}; {IL_API}",
+        ),
         ({"regions": ["es"], "exclude": ES_DEFAULTS, "secrets": False}, "no detectors selected"),
         (
             {"detectors": ["es_dni"], "exclude": ["es_dni"], "secrets": False},
@@ -285,12 +301,18 @@ def test_transcript_redactor_selection_that_selects_less() -> None:
 # --- CLI ------------------------------------------------------------------------------------
 
 FLAGS: list[tuple[list[str], str]] = [
-    (["--detectors", "es_dnii"], "unknown detector name(s): 'es_dnii'"),
+    (["--detectors", "es_dnii"], "unknown detector name(s) in --detectors: 'es_dnii'"),
     (["--exclude", "es_dnii"], "unknown detector name(s) in --exclude: 'es_dnii'"),
     (["--regions", "xx"], "unknown region code(s): 'xx'"),
     (["--prefer", "zz"], "unknown region code(s) or detector name(s) in --prefer: 'zz'"),
-    (["--detectors", "es_dni,ZZ_B,aa_a"], "unknown detector name(s): 'aa_a', 'ZZ_B'"),
+    (
+        ["--detectors", "es_dni,ZZ_B,aa_a"],
+        "unknown detector name(s) in --detectors: 'aa_a', 'ZZ_B'",
+    ),
     (["--regions", "il"], IL_CLI),
+    (["--regions", "xx,il"], f"unknown region code(s): 'xx'; {IL_CLI}"),
+    (["--regions", "IL,il"], IL_CLI.replace("'il'", "'IL'")),
+    (["--regions", "ZZ,zz"], "unknown region code(s): 'ZZ'"),
 ]
 SCRUB_FLAGS: list[tuple[list[str], str]] = [
     (["--regions", "es,il"], IL_CLI),
@@ -343,7 +365,7 @@ def test_cli_transcript_rejects_a_bad_selection(
 def test_cli_transcript_stdin_bad_selection_prints_nothing(cli: Any) -> None:
     r = cli(["transcript", "-", "--detectors", "es_dnii"], TEXT.encode())
     assert (r.code, r.out) == (2, b"")
-    assert r.err == "piigex: unknown detector name(s): 'es_dnii'\n"
+    assert r.err == "piigex: unknown detector name(s) in --detectors: 'es_dnii'\n"
 
 
 @pytest.mark.parametrize("command", ["scrub", "scan"])
@@ -380,6 +402,8 @@ def test_cli_drops_empty_entries(cli: Any, command: str, flags: list[str]) -> No
     assert b"es_dni" in r.out or b"{{ES_DNI}}" in r.out
 
 
-def test_cli_only_commas_is_the_default_set(cli: Any) -> None:
+def test_cli_only_commas_selects_nothing(cli: Any) -> None:
     r = cli(["scrub", "--detectors", ","], TEXT.encode())
+    assert (r.code, r.out, r.err) == (2, b"", "piigex: no detectors selected\n")
+    r = cli(["scrub", "--detectors", ""], TEXT.encode())
     assert (r.code, r.out) == (0, b"Marta N\xc3\xba\xc3\xb1ez, DNI {{ES_DNI}}")

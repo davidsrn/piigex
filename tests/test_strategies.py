@@ -762,6 +762,7 @@ def test_to_map_format_and_reset() -> None:
     Scrubber(stable_tokens=True).clean(f"{DNI} {IBAN_ES_SPACED} {IBAN_ES}", token_map=tm)
     assert tm.to_map() == {
         "piigex_map": 1,
+        "piigex_version": piigex.__version__,
         "warning": MAP_WARNING,
         "tokens": {
             "{{ES_DNI_1}}": {"kind": "es_dni", "value": DNI},
@@ -888,7 +889,7 @@ def test_plain_map_has_no_aliases_or_source_encoding() -> None:
     tm = TokenMap()
     Scrubber(stable_tokens=True, token_map=tm).clean(TEXT)
     m = tm.to_map()
-    assert set(m) == {"piigex_map", "warning", "tokens"}
+    assert set(m) == {"piigex_map", "piigex_version", "warning", "tokens"}
     assert all(set(e) == {"kind", "value"} for e in m["tokens"].values())
 
 

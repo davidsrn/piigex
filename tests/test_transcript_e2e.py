@@ -85,10 +85,12 @@ CLAUDE_CODE = Case(
     fixture="e2e_claude_code.jsonl",
     names=("Bob Lane",),
     forms=_forms(
-        marta=["Marta Núñez", "Marta", "Núñez", "mnunez"],
+        marta=["Marta Núñez", "Marta", "Núñez"],
+        mnunez=["mnunez"],
         ana_gil=["Ana Gil"],
         ana_ruiz=["Ana Ruiz"],
-        bob=["Bob Lane", "Bob", "blane"],
+        bob=["Bob Lane", "Bob"],
+        blane=["blane"],
         host=["workbox"],
         iban=[IBAN_SPACED, IBAN],
         dni=[DNI],
@@ -105,7 +107,8 @@ CHAT = Case(
     names=("Bob Lane",),
     forms=_forms(
         jo=["Jo Park", "Jo"],
-        marta=["Marta Núñez", "Marta", "Núñez", "mnunez"],
+        marta=["Marta Núñez", "Marta", "Núñez"],
+        mnunez=["mnunez"],
         bob=["Bob Lane", "Bob"],
         ana_ruiz=["Ana Ruiz"],
         host=["workbox"],
@@ -398,21 +401,24 @@ def test_every_token_stands_for_one_value(case: Case) -> None:
     assert {k: frozenset(v) for k, v in seen.items()} == case.forms
 
 
-def test_claude_code_people_and_accounts_share_tokens() -> None:
+def test_claude_code_people_and_accounts_keep_own_tokens() -> None:
     result = api(CLAUDE_CODE)
     m = result.token_map
     marta = token_for(m, "Marta Núñez")
-    bob = token_for(m, "Bob Lane")
+    mnunez = token_for(m, "mnunez")
+    blane = token_for(m, "blane")
+    assert m["tokens"][mnunez]["person"] == marta
+    assert m["tokens"][blane]["person"] == token_for(m, "Bob Lane")
     first = json.loads(result.text.splitlines()[1])
     assert first["message"]["content"].startswith(f"Hi, my name is {marta}.")
-    assert first["cwd"] == f"C:\\Users\\{marta}\\projects\\ledger"
-    assert f"C--Users-{marta}-projects-ledger" in result.text
-    assert f"/Users/{bob}/ledger" in result.text
+    assert first["cwd"] == f"C:\\Users\\{mnunez}\\projects\\ledger"
+    assert f"C--Users-{mnunez}-projects-ledger" in result.text
+    assert f"/Users/{blane}/ledger" in result.text
     assert f"Author: {token_for(m, 'Ana Gil')} <{token_for(m, 'ana.gil@example.org')}>" in (
         result.text.replace("\\n", "\n")
     )
     assert f"\n{token_for(m, 'Ana Ruiz')}" in result.text.replace("\\n", "\n")
-    assert f"{marta}@{token_for(m, 'workbox')}:~/ledger$" in result.text
+    assert f"{mnunez}@{token_for(m, 'workbox')}:~/ledger$" in result.text
 
 
 def test_chat_speakers_keep_distinct_tokens() -> None:
@@ -424,7 +430,7 @@ def test_chat_speakers_keep_distinct_tokens() -> None:
     assert f"Hi {jo}. Almost." in result.text
     assert f"Thanks {marta}. Who" in result.text
     assert f"Author: {jo} <{token_for(m, 'jo.park@example.org')}>" in result.text
-    assert f"{marta}@{token_for(m, 'workbox')}:~/ledger$" in result.text
+    assert f"{token_for(m, 'mnunez')}@{token_for(m, 'workbox')}:~/ledger$" in result.text
     assert f"Kind regards,\n{token_for(m, 'Ana Ruiz')}\n" in result.text
 
 

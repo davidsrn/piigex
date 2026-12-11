@@ -125,7 +125,7 @@ def test_scrub_cp1252_bytes_round_trip(cli: Any, tmp_path: Path) -> None:
     assert r.code == 0
     assert out.read_bytes() == data.replace(IBAN.encode(), b"{{IBAN_1}}")
     m = json.loads(mp.read_text(encoding="utf-8"))
-    assert m["source_encoding"] == "utf-8+surrogateescape"
+    assert m["source_encoding"] == "cp1252"
     back = tmp_path / "back.txt"
     r = cli(["restore", str(out), "--map", str(mp), "-o", str(back)])
     assert r.code == 0 and back.read_bytes() == data
@@ -139,9 +139,9 @@ def test_scrub_stray_bytes_kept_without_map(cli: Any) -> None:
     assert r.out == b"caf\xe9 {{IBAN}} \xff\n"
 
 
-def test_scrub_reads_utf8_with_bom(cli: Any) -> None:
+def test_scrub_keeps_a_utf8_bom(cli: Any) -> None:
     r = cli(["scrub"], b"\xef\xbb\xbfMarta N\xc3\xba\xc3\xb1ez " + IBAN.encode())
-    assert r.out == "Marta Núñez {{IBAN}}".encode()
+    assert r.out == b"\xef\xbb\xbf" + "Marta Núñez {{IBAN}}".encode()
 
 
 def test_scrub_map_dash_refused(cli: Any, tmp_path: Path) -> None:

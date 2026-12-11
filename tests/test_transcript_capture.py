@@ -622,6 +622,11 @@ def test_account_contexts_negative(text: str) -> None:
         ("(venv) mnunez@workbox:/srv/app# ls", "mnunez", "workbox"),
         ("[mnunez@workbox repo]$ ls", "mnunez", "workbox"),
         ("ana@Anas-MacBook-Pro ~ % ls", "ana", "Anas-MacBook-Pro"),
+        ("ana@Anas-MacBook-Pro ~ % git status", "ana", "Anas-MacBook-Pro"),
+        ("ana@Anas-MacBook-Pro project % git status", "ana", "Anas-MacBook-Pro"),
+        ("ana@Anas-MacBook-Pro my-app.v2 % ls", "ana", "Anas-MacBook-Pro"),
+        ("ana@build01 project $ ls", "ana", "build01"),
+        ("[ana@build01 project]$ ls", "ana", "build01"),
         ("mnunez@DESKTOP-AB12CD3 MINGW64 ~/repo", "mnunez", "DESKTOP-AB12CD3"),
     ],
 )
@@ -629,6 +634,28 @@ def test_shell_prompts(line: str, user: str, host: str) -> None:
     hits = list(iter_contexts("output\n" + line))
     assert ("user", user) in [(h.kind, h.value) for h in hits]
     assert ("host", host) in [(h.kind, h.value) for h in hits]
+
+
+def test_zsh_prompt_outside_home_is_redacted() -> None:
+    out = red("ana@Anas-MacBook-Pro project % git status\nOn branch main")
+    assert "Anas-MacBook-Pro" not in out
+    assert "ana@" not in out
+    assert "project % git status" in out
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "ana@example.com project % done",
+        "ana@example.com is 50% done",
+        "ana@example.com and then some words",
+        "write to ana@example.com project files today",
+        "ana@workbox two words % done",
+        "ana@workbox project and more",
+    ],
+)
+def test_email_followed_by_words_is_not_a_prompt(text: str) -> None:
+    assert list(iter_contexts("output\n" + text)) == []
 
 
 @pytest.mark.parametrize(
@@ -858,6 +885,8 @@ _ADVERSARIAL = [
     "Hej " * 12_500,
     "Mvh\n" * 12_500,
     "benim adım " * 5_000,
+    '"' + '\\"' * 25_000 + "\\n",
+    '"' + "\\t" * 25_000,
 ]
 
 
@@ -867,10 +896,10 @@ def test_capture_patterns_are_linear(pattern: object) -> None:
 
     assert isinstance(pattern, re.Pattern)
     for text in _ADVERSARIAL:
-        start = time.perf_counter()
+        start = time.thread_time()
         for _ in pattern.finditer(text):
             pass
-        assert time.perf_counter() - start < 1.0, text[:20]
+        assert time.thread_time() - start < 1.0, text[:20]
 
 
 def test_capture_whole_pass_is_fast_on_adversarial_input() -> None:
@@ -1589,3 +1618,68 @@ def test_copy_command_abbreviations_and_prose_capture_nothing(text: str) -> None
 )
 def test_no_alias_surnames_still_register_the_name(text: str, expected: list[str]) -> None:
     assert names(text) == expected
+
+
+# --- escape view (docs/specs/eval-findings.md, C) -----------------------------------------
+
+
+def _escape_inputs() -> list[str]:
+    import json
+
+    from piigex.transcript import formats
+
+    bodies = [
+        "    17\tAna Ruiz <ar@example.com>\n     3\tAli Demir <ali@example.com>\n",
+        "    17\tAna Ruiz\n     3\tAli Demir",
+        "    17\tAna Ruiz <ar@example.com>\n     3\tAli Demir <ali@example.com>",
+        "Attendees:\n- Will Hartley\n- Ion Popescu",
+        "    3\tAli Demir <ali@example.com>",
+        '"Ali Demir" <ali@example.com>\n',
+        "Author: Ali Demir <ali@example.com>\\nDate: x\n",
+    ]
+    out: list[str] = []
+    for b in bodies:
+        doc = json.dumps({"type": "function_call_output", "output": json.dumps({"output": b})})
+        out.extend(s.text for s in formats.read_segments(doc, "json"))
+    out.append(
+        '{"output": "    17\\tAna Ruiz <ar@example.com>\\n     3\\tAli Demir <ali@example.com>\\n'
+    )
+    return out
+
+
+def _assert_aligned(text: str, view: str) -> None:
+    assert len(view) == len(text)
+    i = 0
+    while i < len(text):
+        if text[i] == "\\" and i + 1 < len(text):
+            if text[i + 1] not in 'ntr"':
+                assert view[i : i + 2] == text[i : i + 2]
+            i += 2
+            continue
+        if text[i] != '"':
+            assert view[i] == text[i], i
+        i += 1
+
+
+@pytest.mark.parametrize("text", _escape_inputs() + _ADVERSARIAL, ids=lambda t: t[:12])
+def test_escape_view_keeps_every_offset(text: str) -> None:
+    view = capture._escape_view(seg(text)).text
+    _assert_aligned(text, view)
+
+
+def test_escape_view_exact() -> None:
+    text = '{"output": "    3\\tAli \\"D\\" <a@b.c>\\n"}'
+    assert capture._escape_view(seg(text)).text == '{"output": \n    3\t Ali  "D " <a@b.c> \n\n}'
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "no escapes here",
+        '{"author": "Ana Ruiz"}',
+        '{\n  "author": "Ana Ruiz"\n}',
+        '"a\\\\nb"',
+    ],
+)
+def test_escape_view_leaves_literals_without_escapes(text: str) -> None:
+    assert capture._escape_view(seg(text)).text == text

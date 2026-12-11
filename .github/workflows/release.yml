@@ -4,19 +4,33 @@ on:
   push:
     tags: ["v*"]
 
+permissions:
+  contents: read
+
 jobs:
-  test:
+  check-tag:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -e ".[dev]"
-      - run: python -m pytest -q
+      - name: Check that the tag matches the pyproject version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
+          if [ "$TAG" != "v$version" ]; then
+            echo "Tag $TAG does not match the pyproject version $version"
+            exit 1
+          fi
+          echo "Tag $TAG matches the pyproject version $version"
+
+  ci:
+    uses: ./.github/workflows/ci.yml
 
   build:
-    needs: test
+    needs: [check-tag, ci]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -43,8 +57,53 @@ jobs:
           name: dist
           path: dist/
 
-  publish:
+  smoke:
     needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - name: Install the built wheel in a fresh venv
+        run: |
+          python -m venv "$RUNNER_TEMP/smoke"
+          "$RUNNER_TEMP/smoke/bin/python" -m pip install dist/*.whl
+          echo "$RUNNER_TEMP/smoke/bin" >> "$GITHUB_PATH"
+      - name: Scrub, transcript and restore round trip
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -eu
+          mkdir "$RUNNER_TEMP/work"
+          cd "$RUNNER_TEMP/work"
+          out=$(piigex --version)
+          echo "$out"
+          case "$out" in
+            "piigex ${TAG#v} (python-stdnum "*) ;;
+            *) echo "unexpected --version output"; exit 1 ;;
+          esac
+
+          printf 'DNI 12345678Z and IBAN ES9121000418450200051332\n' > in.txt
+          piigex scrub --map scrub-map.json -o scrubbed.txt < in.txt
+          grep -qF '{{ES_DNI_1}}' scrubbed.txt
+          if grep -qF '12345678Z' scrubbed.txt; then echo 'scrub left the DNI in clear'; exit 1; fi
+          piigex restore scrubbed.txt --map scrub-map.json -o restored.txt
+          cmp in.txt restored.txt
+
+          printf '**User:** I am Ana Ruiz, DNI 12345678Z.\n' > chat.md
+          piigex transcript chat.md --name "Ana Ruiz" -o chat-out.md --map chat-map.json
+          if grep -qF 'Ana Ruiz' chat-out.md; then echo 'transcript left the name in clear'; exit 1; fi
+          piigex restore chat-out.md --map chat-map.json -o chat-restored.md
+          cmp chat.md chat-restored.md
+
+          python -c 'import json, sys; m = json.load(open(sys.argv[1], encoding="utf-8")); sys.exit(0 if m["piigex_version"] == sys.argv[2] else "piigex_version in the map is " + repr(m["piigex_version"]))' chat-map.json "${TAG#v}"
+
+  publish:
+    needs: [build, smoke]
     runs-on: ubuntu-latest
     environment:
       name: pypi

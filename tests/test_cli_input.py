@@ -191,7 +191,8 @@ def test_scan_offsets_match_scrub_text(cli: Any) -> None:
     data = b"\xef\xbb\xbfcaf\xc3\xa9 " + IBAN.encode()
     scrubbed = cli(["scrub", "--detectors", "intl_iban"], data).out.decode()
     [m] = json.loads(cli(["scan", "--detectors", "intl_iban"], data).out)
-    assert scrubbed[: m["start"]] == "café "
+    assert scrubbed.startswith("\ufeff")
+    assert scrubbed.lstrip("\ufeff")[: m["start"]] == "café "
 
 
 def test_scan_keeps_stray_bytes_without_crashing(cli: Any) -> None:

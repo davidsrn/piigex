@@ -62,8 +62,9 @@ constructor raise `ValueError` naming each unknown entry, quoted, so a typo such
 as `detectors=["es_dnii"]` cannot leave text in clear. Entries are
 case-insensitive. `exclude` may name a detector that is not active. A single
 string counts as one entry: `regions="es,intl"` is the unknown code `'es,intl'`,
-so pass a list. An entry that is not a string raises `TypeError`, and an unknown
-`min_feasibility` raises `ValueError`. Each option is read once, so a generator
+so pass a list. An entry that is not a string raises `TypeError`, as does a
+`min_feasibility` that is not a string. An unknown `min_feasibility` raises
+`ValueError`. Each option is read once, so a generator
 works.
 
 A region whose detectors are all opt-in adds nothing to the default set. Naming
@@ -316,7 +317,11 @@ same value. One case keeps the form of the winner: a secret assignment value tha
 also a valid structured ID on the same span (`password=<IBAN>`) is hashed as the ID by
 default and exactly when `prefer` ranks `secrets_assignment` (or `secrets`) above the ID, so that `prefer`
 setting changes its digest. A detector's `normalize()` plays no part, so changing it does not change
-pseudonyms. Pseudonyms are stable for the same key, value and piigex version.
+pseudonyms. A digest stays the same across 1.x for the same key, `length`, matched text
+and digest form on the same Python minor version. For text outside ASCII it can differ
+between Python versions, because Unicode normalisation follows the Unicode data of the
+Python that runs it. A release that changes a match span, a digest form or the fold
+table says so under Changed. See [stability.md](stability.md).
 
 `key` must be `bytes` (a `str` or `bytearray` raises `TypeError`) of at least 16 bytes,
 and `length` must be 12 to 64. `repr(Hash(...))` leaves the key out, no error message
@@ -487,7 +492,8 @@ tm = TokenMap()
 s = Scrubber(stable_tokens=True)
 out = s.clean("DNI 12345678Z", token_map=tm)
 tm.to_map()
-# {"piigex_map": 1, "warning": "Contains the original values. Keep it local.",
+# {"piigex_map": 1, "piigex_version": "1.0.0",
+#  "warning": "Contains the original values. Keep it local.",
 #  "tokens": {"{{ES_DNI_1}}": {"kind": "es_dni", "value": "12345678Z"}}}
 restore(out, tm.to_map())  # -> "DNI 12345678Z"
 ```

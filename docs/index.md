@@ -15,6 +15,8 @@ regex plus checksum validation. No ML, no NLP, no large dependencies.
   and `piigex restore`, with stdin and JSON modes, `-o` output files and `--map` token maps.
 - [Extending](extending.md): how to add a detector for a new identifier or region.
 - [Benchmarks](benchmarks.md): how to measure throughput, and the numbers from the last run.
+- [Stability policy](stability.md): what stays the same across 1.x releases, what may
+  change in a minor release, and the supported Python versions.
 
 ## When to use piigex
 

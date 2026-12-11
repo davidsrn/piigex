@@ -11,6 +11,7 @@ from urllib.parse import quote, quote_plus
 
 from piigex._fold import fold_text
 from piigex._valuemap import MAP_WARNING, TOKEN_RE
+from piigex._version import PIIGEX_VERSION
 from piigex.core import Scrubber
 from piigex.detectors import get_registry
 from piigex.detectors.base import Detector
@@ -68,10 +69,21 @@ class ValueEntry:
 class ValueStore:
     def __init__(self) -> None:
         self._entries: dict[str, ValueEntry] = {}
+        self._links: dict[str, int] = {}
+        self._person_tokens: dict[int, str] = {}
 
     def record(self, token: str, kind: str, value: str, aliases: Sequence[str] = ()) -> None:
         if token not in self._entries:
             self._entries[token] = ValueEntry(kind, value, tuple(aliases))
+
+    # A USER token whose account is linked to a person. The map names the person's token
+    # only when that token was written too (note_person_token follows its record), and the
+    # link never allocates one.
+    def link(self, token: str, person: int) -> None:
+        self._links.setdefault(token, person)
+
+    def note_person_token(self, person: int, token: str) -> None:
+        self._person_tokens.setdefault(person, token)
 
     def get(self, token: str) -> ValueEntry | None:
         return self._entries.get(token)
@@ -91,8 +103,17 @@ class ValueStore:
             item: dict[str, Any] = {"kind": entry.kind, "value": entry.value}
             if entry.kind == "person":
                 item["aliases"] = list(entry.aliases)
+            pid = self._links.get(tok)
+            person = self._person_tokens.get(pid) if pid is not None else None
+            if person is not None:
+                item["person"] = person
             tokens[tok] = item
-        return {"piigex_map": 1, "warning": MAP_WARNING, "tokens": tokens}
+        return {
+            "piigex_map": 1,
+            "piigex_version": PIIGEX_VERSION,
+            "warning": MAP_WARNING,
+            "tokens": tokens,
+        }
 
 
 @dataclass
@@ -296,8 +317,10 @@ class Registry:
         reg._refresh_lookups()
         if any(a.rule == "encoded" and reg._encoded_match(a.tail) is None for a in ordered):
             reg.notes.append(ENCODED_ONLY_NOTE)
-        for host in sorted(cand.hosts, key=lambda h: h.order):
+        hosts = sorted(cand.hosts, key=lambda h: h.order)
+        for host in hosts:
             reg._add_host(host.value, host.always_spread)
+        reg._add_host_labels(hosts)
         reg._alias_suffix_hosts()
         reg._add_remotes(caps.remotes, redact_remotes)
         reg._link_accounts()
@@ -331,21 +354,81 @@ class Registry:
         self, caps: Captures, names: Sequence[NameCandidate]
     ) -> list[NameCandidate]:
         known = {lx.key(w) for c in names for w in c.words}
+        ordered = sorted(names, key=lambda c: c.order)
+        sources: dict[tuple[str, str], tuple[str, ...]] = {}
+        # A name word not seen in the text (from --name or --self) counts as a spelling too.
+        extra: dict[str, dict[str, None]] = {}
+        for c in ordered:
+            if len(c.words) >= 2:
+                sources.setdefault((lx.key(c.words[0]), lx.key(c.words[-1])), c.words)
+            for w in c.words:
+                forms = extra.setdefault(lx.key(w), {})
+                if len(forms) <= capture.SPELLINGS:
+                    forms[w] = None
+        spellings: dict[str, dict[str, int]] = {}
+
+        def spelled(k: str) -> dict[str, int]:
+            got = spellings.get(k)
+            if got is None:
+                got = dict(caps.written.get(k, {}))
+                for w in extra.get(k, {}):
+                    if w in got:
+                        continue
+                    if capture.is_ascii_case(w):
+                        if not any(capture.is_ascii_case(v) for v in got):
+                            got[w] = 0
+                    elif sum(not capture.is_ascii_case(v) for v in got) < capture.SPELLINGS:
+                        got[w] = 0
+                spellings[k] = got
+            return got
+
+        # One redaction adds at most _TWIN_BUDGET twins, in the order the mailboxes are
+        # confirmed; past it a mailbox gets no twins, as before, so the person alternation
+        # stays bounded.
+        budget = _TWIN_BUDGET
+        emitted: set[tuple[tuple[str, ...], tuple[str, ...]]] = set()
         out: list[NameCandidate] = []
         for mb in caps.mailboxes:
             if lx.is_mailbox_stop(mb.first) or lx.is_mailbox_stop(mb.last):
                 continue
-            first, last = mb.first.capitalize(), mb.last.capitalize()
-            words = (first, last)
+            local = (mb.first.capitalize(), mb.last.capitalize())
+            kf, kl = lx.key(local[0]), lx.key(local[1])
+            seen = (spelled(kf), spelled(kl))
+            words = _mailbox_words(local, sources.get((kf, kl)), seen)
             if not capture.acceptable(words, lexicon=True):
                 continue
-            keys = {lx.key(first), lx.key(last)}
-            if keys & caps.capitalized or keys & known:
-                out.append(NameCandidate(words, words, "confirm", mb.order, "mailbox"))
+            keys = {kf, kl}
+            if not (keys & caps.capitalized or keys & known):
+                continue
+            out.append(NameCandidate(words, words, "confirm", mb.order, "mailbox"))
+            # Every other spelling seen for a word, and the local part when its letter case
+            # differs, is a twin: the same person, matched in that spelling too.
+            alts: list[tuple[str, ...]] = []
+            for i in (0, 1):
+                for w in seen[i]:
+                    if w != words[i] and not w.isascii() and not w.isupper():
+                        alts.append(words[:i] + (w,) + words[i + 1 :])
+            if tuple(lx.fold(w) for w in words) != local:
+                alts.append(local)
+            for alt in dict.fromkeys(alts):
+                if (words, alt) in emitted:
+                    continue
+                if budget <= 0:
+                    break
+                budget -= 1
+                emitted.add((words, alt))
+                out.append(
+                    NameCandidate(
+                        words, words, "confirm", mb.order, "mailbox", raw_tokens=alt, raw_words=alt
+                    )
+                )
         return out
 
     def _merge(self, names: Sequence[NameCandidate], keep: Iterable[str] = ()) -> None:
         kept = {k for k in map(name_key, keep) if k}
+        # A candidate made only of core titles ("Mr", "Frau Dr") is no person, unless it is a
+        # seed. A candidate holding any other word is left as it is, so no name word is lost.
+        names = [c for c in names if c.strength == "seed" or not lx.is_title_only(c.words)]
         groups: dict[str, list[NameCandidate]] = {}
         for c in sorted(names, key=lambda c: c.order):
             groups.setdefault(_norm(c.name), []).append(c)
@@ -475,6 +558,20 @@ class Registry:
         self.hosts.append(host)
         self._hosts_by_key[host.key] = host
 
+    # The first label of a dotted host names the machine too ("build-07" for
+    # build-07.example.internal). It is added for the --self host always, and for any other
+    # host only when it holds a digit and a letter: a word label ("printer.lan") would redact
+    # the word in prose, and a digit-only label ("2024.lan") a year.
+    def _add_host_labels(self, hosts: Sequence[HostCandidate]) -> None:
+        for host in hosts:
+            if "." not in host.value:
+                continue
+            label = host.value.split(".", 1)[0]
+            if host.rule == "self" or (
+                any(ch.isdigit() for ch in label) and any(ch.isalpha() for ch in label)
+            ):
+                self._add_host(label, False)
+
     def _alias_suffix_hosts(self) -> None:
         for host in list(self.hosts):
             label = host.value.split(".", 1)[0].casefold()
@@ -569,7 +666,13 @@ class Registry:
                 last_at -= 1
             last = " ".join(toks[last_at:])
             core = toks[-1] if last_at < len(toks) - 1 else last
+            # A core title that leads the name ("Mr Popescu") is no alias of its own, so a later
+            # "Mr Ion" keeps its "Mr". In the surname place ("Ion Frau") it is a name word, and
+            # a seed keeps every alias it had.
+            leads = (first,) if not p.seed and lx.is_core_title(first) else ()
             for w in dict.fromkeys((first, last, core)):
+                if w in leads:
+                    continue
                 # Only a person found through the common-surname exception loses the
                 # single-word alias; anyone else keeps the alias they had before it.
                 if (
@@ -651,13 +754,9 @@ class Registry:
         spread: dict[str, bool] = {}
         for acc in self.accounts:
             plain, escaped = _account_forms(acc)
-            target = person_variants if acc.person is not None else spread
             for v in (plain if acc.spread else []) + escaped:
-                target[v] = True
-                if acc.person is not None:
-                    index.setdefault(_norm(v), set()).add(acc.person)
-                else:
-                    self._spread_index.setdefault(_norm(v), acc)
+                spread[v] = True
+                self._spread_index.setdefault(_norm(v), acc)
         for host in self.hosts:
             if host.spread:
                 spread[host.value] = True
@@ -697,13 +796,13 @@ class Registry:
     # --- pass 2 ---------------------------------------------------------------------------
 
     def _context_hits(self, text: str) -> tuple[list[_Hit], list[_Hit]]:
-        person: list[_Hit] = []
-        other: list[_Hit] = []
+        accounts: list[_Hit] = []
+        hosts: list[_Hit] = []
         for ctx in capture.iter_contexts(text):
             if ctx.kind == "host":
                 host = self._hosts_by_key.get(ctx.value.casefold())
                 if host is not None:
-                    other.append(_Hit(ctx.start, ctx.end, "host", host=host))
+                    hosts.append(_Hit(ctx.start, ctx.end, "host", host=host))
                 continue
             acc: Account | None = None
             end = ctx.end
@@ -715,11 +814,8 @@ class Registry:
                 acc = self._accounts_by_key.get(ctx.value.casefold())
             if acc is None:
                 continue
-            if acc.person is not None:
-                person.append(_Hit(ctx.start, end, "person", (acc.person,)))
-            else:
-                other.append(_Hit(ctx.start, end, "user", account=acc))
-        return person, other
+            accounts.append(_Hit(ctx.start, end, "user", account=acc))
+        return accounts, hosts
 
     def _alias_hits(self, sub: str, base: int) -> list[_Hit]:
         hits: list[_Hit] = []
@@ -792,23 +888,55 @@ class Registry:
     def registry_hits(self, text: str, occupied: Sequence[tuple[int, int]]) -> list[_Hit]:
         n = len(text)
         occ = sorted(occupied)
-        person_ctx, other_ctx = self._context_hits(text)
-        # An account hit for a person that stops before a case suffix or possessive in the
-        # same folder name ("C:\\Users\\Yılmaz’dır", "D’arvenne’s") takes it too: the whole
-        # folder name is the account, as it is when no person owns it.
-        for h in person_ctx:
+        account_ctx, host_ctx = self._context_hits(text)
+        # An account in a path, prompt or folder name keeps its own token, so it is accepted
+        # before the person aliases. An account hit for a person that stops before a case
+        # suffix or possessive in the same folder name ("C:\\Users\\Yılmaz’dır",
+        # "D’arvenne’s") takes it too: the whole folder name is the account, as it is when
+        # no person owns it.
+        for h in account_ctx:
+            if h.account is None or h.account.person is None:
+                continue
             sm = _SUFFIX.match(text, h.end)
             if sm is not None and sm.group()[1:].islower():
                 h.end = sm.end()
-        found = _accept(person_ctx, _SpanSet(occ))
+        # A cut account is handled as before the token split: a linked one is a person hit,
+        # any other is accepted after the person aliases.
+        first: list[_Hit] = []
+        later: list[_Hit] = []
+        for h in account_ctx:
+            if not self._cut_account(text, h):
+                first.append(h)
+            elif h.account is not None and h.account.person is not None:
+                first.append(_Hit(h.start, h.end, "person", (h.account.person,)))
+            else:
+                later.append(h)
+        found = _accept(first, _SpanSet(occ))
         clean: set[tuple[int, int]] = set()
         self._fill(text, _gaps(sorted(occ + _spans(found)), n), found, spread=False, clean=clean)
-        _widen_to_accounts(text, found, other_ctx)
         taken = sorted(occ + _spans(found))
-        others = _accept(other_ctx, _SpanSet(taken))
+        others = _accept(later + host_ctx, _SpanSet(taken))
         found.extend(others)
         self._fill(text, _gaps(sorted(taken + _spans(others)), n), found, spread=True, clean=clean)
         return found
+
+    # An account hit is cut when the text goes on with a letter or digit (the ASCII-only
+    # /home/ pattern reads "m.n" in "/home/m.núñez/") or when a person variant that starts
+    # at a word start inside it runs past its end ("Yılmaz'dır" from the "Y" of
+    # "/home/Yılmaz'dır/"). Taking it first would leave the rest of the name in clear.
+    def _cut_account(self, text: str, h: _Hit) -> bool:
+        if h.end < len(text) and text[h.end].isalnum():
+            return True
+        alias_re = self._alias_re
+        if alias_re is None:
+            return False
+        for i in range(h.start, h.end):
+            if i > h.start and (text[i - 1].isalnum() or not text[i].isalnum()):
+                continue
+            m = alias_re.match(text, i)
+            if m is not None and m.end() > h.end:
+                return True
+        return False
 
     def _structural_hit(self, text: str) -> _Hit | None:
         if not text or TOKEN_RE.fullmatch(text):
@@ -821,8 +949,6 @@ class Registry:
             return None
         acc = self._accounts_folded.get(k)
         if acc is not None:
-            if acc.person is not None:
-                return _Hit(0, len(text), "person", (acc.person,))
             return _Hit(0, len(text), "user", account=acc)
         host = self._hosts_folded.get(k)
         if host is not None:
@@ -890,10 +1016,13 @@ class Registry:
             p = self.persons[pid]
             tok = "{{PERSON_" + str(token_map.get("person", p.key)) + "}}"
             values.record(tok, "person", p.name, p.aliases)
+            values.note_person_token(pid, tok)
             return tok
         if h.kind == "user" and h.account is not None:
             tok = "{{USER_" + str(token_map.get("user", h.account.key)) + "}}"
             values.record(tok, "user", raw)
+            if h.account.person is not None:
+                values.link(tok, h.account.person)
             return tok
         assert h.host is not None
         tok = "{{HOST_" + str(token_map.get("host", h.host.canonical.key)) + "}}"
@@ -953,21 +1082,6 @@ def _accept(hits: Iterable[_Hit], taken: _SpanSet) -> list[_Hit]:
     return out
 
 
-# A person hit that starts where a longer account hit starts and stops at an apostrophe in it
-# ("D’arvenne" in "C:\\Users\\D’arvenne’s\\") takes the rest of the account, which would
-# otherwise be dropped for overlapping it, so the whole folder name stays redacted.
-def _widen_to_accounts(text: str, found: list[_Hit], accounts: Sequence[_Hit]) -> None:
-    by_start = {h.start: h for h in found}
-    starts = sorted(by_start)
-    for acc in accounts:
-        h = by_start.get(acc.start)
-        if h is None or acc.kind != "user" or acc.end <= h.end or text[h.end] not in "'’":
-            continue
-        i = bisect.bisect_right(starts, acc.start)
-        if i == len(starts) or starts[i] >= acc.end:
-            h.end = acc.end
-
-
 def _gaps(spans: Sequence[tuple[int, int]], n: int) -> list[tuple[int, int]]:
     out: list[tuple[int, int]] = []
     pos = 0
@@ -995,6 +1109,55 @@ def _apostrophes(variants: dict[str, bool]) -> None:
         if "'" in v or "’" in v:
             for other in (v.replace("’", "'"), v.replace("'", "’")):
                 _put(variants, (other,), insensitive)
+
+
+_TR_LETTERS = frozenset("ğĞıİşŞ")
+_TWIN_BUDGET = 64
+
+
+def _tr_title(word: str) -> str:
+    return word[:1] + word[1:].replace("I", "ı").replace("İ", "i").lower()
+
+
+# A mailbox person is spelled as the earliest name with the same two keys, unless both its
+# words are ASCII (the local part then, as before). An all-caps name, or no name at all, takes
+# each word from the spellings seen: the most frequent one not all upper case wins (the first
+# seen on a tie), else the all-caps form is title-cased (the Turkish way when a spelling of
+# the pair holds a Turkish letter). A word whose pick is ASCII keeps the local part.
+def _mailbox_words(
+    local: tuple[str, str],
+    source: tuple[str, ...] | None,
+    seen: tuple[dict[str, int], dict[str, int]],
+) -> tuple[str, str]:
+    if source is not None:
+        pair = (source[0], source[-1])
+        if all(w.isascii() for w in pair) and not any(w.isupper() for w in pair):
+            return local
+        if not any(w.isupper() for w in pair):
+            return pair
+    turkish = any(ch in _TR_LETTERS for forms in seen for w in forms for ch in w)
+    out: list[str] = []
+    for i in (0, 1):
+        forms = seen[i]
+        mixed = _most_seen(w for w in forms.items() if not w[0].isupper())
+        upper = _most_seen(w for w in forms.items() if w[0].isupper())
+        if mixed is not None:
+            out.append(local[i] if mixed.isascii() else mixed)
+        elif upper is not None and turkish:
+            out.append(_tr_title(upper))
+        elif upper is not None and not upper.isascii():
+            out.append(upper[:1] + upper[1:].lower())
+        else:
+            out.append(local[i])
+    return out[0], out[1]
+
+
+def _most_seen(items: Iterable[tuple[str, int]]) -> str | None:
+    best: tuple[str, int] | None = None
+    for item in items:
+        if best is None or item[1] > best[1]:
+            best = item
+    return None if best is None else best[0]
 
 
 def _group_twins(group: Sequence[NameCandidate]) -> tuple[Twin, ...]:
