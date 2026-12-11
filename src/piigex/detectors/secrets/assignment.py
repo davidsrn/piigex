@@ -6,7 +6,7 @@ from collections.abc import Callable
 from typing import Any
 
 from piigex.detectors import register
-from piigex.detectors.base import Detector
+from piigex.detectors.base import EOL, VALUE_CAP, Detector
 from piigex.detectors.secrets._keys import KEY, QUALIFIER_GUARD, is_secret_key
 from piigex.detectors.secrets._placeholder import is_placeholder, is_pure_placeholder
 
@@ -155,7 +155,6 @@ def _cut(text: str, s: int, e: int, lines: _Lines) -> int:
 # once, _decide picks the spans.
 _TOKEN = re.compile(r"[\"'`()\[\]{},;\r\n]|[ \t](?:#|//)")
 _QUOTE_CH = re.compile(r"[\"'`\r\n]")
-_EOL = re.compile(r"[\r\n]")
 _ITEM = re.compile(r"[A-Za-z0-9_$@.\\']+|[-+*/%<>=!&|^~?:]+|\S")
 _BODY = {
     q: re.compile(r"(?:(?!" + re.escape(q) + r")(?:[^\r\n\\]|\\[^\r\n]))*")
@@ -173,7 +172,7 @@ _OPWORDS = frozenset(
 _LOOKUP = frozenset({"get", "getenv", "fetch", "read", "getpass", "input", "prompt"})
 _PREFIX = frozenset("bBrRuUfF")
 _CLOSER = {"(": ")", "[": "]", "{": "}"}
-_CAP = 4096
+_CAP = VALUE_CAP
 
 _Spans = list[tuple[int, int, bool, bool]]
 
@@ -220,7 +219,7 @@ def _word(c: str) -> bool:
 
 
 def _line_end(text: str, i: int, limit: int) -> int:
-    e = _EOL.search(text, i, limit)
+    e = EOL.search(text, i, limit)
     return limit if e is None else e.start()
 
 
@@ -238,9 +237,12 @@ def _read(text: str, v: int, limit: int, grammar: bool) -> _Value:
     last_lit = False
     last_end = -1
     first_op = ""
+    head = False
+    brk = 0
 
     def gap(lo: int, hi: int) -> bool:
-        nonlocal expect, last_lit, last_end, first_op
+        # False when an item breaks the grammar; brk is where it starts.
+        nonlocal expect, last_lit, last_end, first_op, brk
         if lo >= hi:
             return True
         if frames:
@@ -259,6 +261,7 @@ def _read(text: str, v: int, limit: int, grammar: bool) -> _Value:
                 last_lit = False
             elif expect or it.start() != last_end:
                 if not expect:
+                    brk = it.start()
                     return False
                 expect = False
                 last_lit = False
@@ -275,11 +278,20 @@ def _read(text: str, v: int, limit: int, grammar: bool) -> _Value:
         return r
 
     while True:
-        t = _TOKEN.search(text, pos, limit) if pos < limit else None
+        # Tokens are searched in chunks so that prose stops the read early.
+        t = None
+        while pos < limit:
+            hi = min(limit, pos + 256)
+            t = _TOKEN.search(text, pos, hi)
+            if t is not None or hi == limit:
+                break
+            if not gap(pos, hi):
+                return stop(brk, prose=True)
+            pos = hi
         if t is None:
             end = max(pos, limit)
             if not gap(pos, end):
-                return stop(end, prose=True)
+                return stop(brk, prose=True)
             r.capped = end < n and text[end] not in "\r\n"
             return stop(end, bool(frames))
         p = t.start()
@@ -297,13 +309,13 @@ def _read(text: str, v: int, limit: int, grammar: bool) -> _Value:
                 esc = True
             elif ch == "'" and p > v and _word(text[p - 1]):
                 if not gap(pos, p):
-                    return stop(p, prose=True)
+                    return stop(brk, prose=True)
                 if not frames:
                     last_end = p + 1
                 pos = p + 1
                 continue
         if not gap(pos, start):
-            return stop(start, prose=True)
+            return stop(brk, prose=True)
         if ch in "\"'`":
             delim = "\\" + ch if esc else ch
             bm = _BODY[delim].match(text, p + 1)
@@ -312,6 +324,8 @@ def _read(text: str, v: int, limit: int, grammar: bool) -> _Value:
             end = be + len(delim) if closed else be
             lit = _Lit(start, start if esc else p)
             if frames:
+                if head:
+                    r.plain = False
                 f = frames[-1]
                 if f.kind == "{" and not text[f.arg : start].strip():
                     k = end
@@ -344,7 +358,10 @@ def _read(text: str, v: int, limit: int, grammar: bool) -> _Value:
                 r.items += 1
                 if p == last_end and not expect:
                     if ch != "{" and not first_op and r.first == "word":
-                        r.plain = False
+                        # A word called keeps nothing; one subscripted keeps its
+                        # 0.9.0 output unless the subscript holds a literal.
+                        r.plain = r.plain and ch == "["
+                        head = ch == "["
                 elif grammar and not expect:
                     return stop(p, prose=True)
                 else:
@@ -376,6 +393,7 @@ def _read(text: str, v: int, limit: int, grammar: bool) -> _Value:
                 frames[-1].other = True
             else:
                 last_end = p + 1
+                head = False
             pos = p + 1
             continue
         if ch == "," and frames:
@@ -400,6 +418,26 @@ def _judge(text: str, lits: list[_Lit], check: Callable[[str], bool], skip: int)
     return out
 
 
+def _next_quote(text: str, v: int, memo: dict[str, Any]) -> int:
+    # The first quote or line end in [v, v + _CAP), or -1; the last search is
+    # kept so that keys on a long line without quotes do not scan it again.
+    hi = v + _CAP
+    start = v
+    last = memo.get("quote")
+    if last is not None and last[0] <= v:
+        found, seen = last[1], last[2]
+        if found >= v:
+            return found if found < hi else -1
+        if found < 0:
+            start = max(v, seen)
+    found = -1
+    if start < hi:
+        q = _QUOTE_CH.search(text, start, hi)
+        found = -1 if q is None else q.start()
+    memo["quote"] = (v, found, max(hi, start))
+    return found
+
+
 def _expression(
     text: str, v: int, check: Callable[[str], bool], memo: dict[str, Any]
 ) -> tuple[_Spans, bool]:
@@ -420,9 +458,9 @@ def _expression(
             return [(cover[1], r.end, True, True)], True
         return _judge(text, r.lits, check, 0), True
     n = len(text)
-    q = _QUOTE_CH.search(text, v, v + _CAP)
-    if q is not None and text[q.start()] in "\r\n" or q is None and v + _CAP >= n:
-        end = n if q is None else q.start()
+    q = _next_quote(text, v, memo)
+    if q >= 0 and text[q] in "\r\n" or q < 0 and v + _CAP >= n:
+        end = n if q < 0 else q
         result: tuple[_Spans, bool] = ([], True)
         memo["cover"] = (v, max(end, v + 1), False, result)
         return result
