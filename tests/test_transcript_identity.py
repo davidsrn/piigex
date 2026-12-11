@@ -1126,3 +1126,66 @@ def test_many_spellings_of_one_mailbox_key_stay_linear() -> None:
         if ratios[-1] < 7:
             return
     pytest.fail(f"4n/n time ratios {ratios} are all 7 or more")
+
+
+# A, review round 2: ASCII case forms share one bucket, and the mailbox twins of one
+# redaction have a budget.
+
+
+def test_ascii_case_forms_do_not_crowd_out_an_accented_spelling() -> None:
+    text = (
+        "Nunez NUNEZ NUnez NuNez NunEz NuneZ NUNez NUNEz.\nNúñez here.\n"
+        "marta.nunez@example.com\nMarta Núñez said. Núñez left.\n"
+    )
+    out = red(text).text
+    assert "Núñez" not in out
+    assert out.count("{{PERSON_1}}") >= 4
+
+
+def _first_names(n: int) -> list[str]:
+    import itertools
+
+    syllables = ["ka", "le", "mi", "no", "ru", "sa", "te", "vi", "zo", "pa", "bo", "du"]
+    out: list[str] = []
+    for a, b, c in itertools.product(syllables, repeat=3):
+        out.append((a + b + c).capitalize())
+        if len(out) == n:
+            break
+    return out
+
+
+_NUNEZ = "Núnez Nùnez Nûnez Nünez Nūnez Nŭnez Nůnez Nűnez"
+
+
+def _nunez_persons(n: int) -> str:
+    return "".join(f"{f.lower()}.nunez@example.com\n{_NUNEZ} {f}\n" for f in _first_names(n))
+
+
+def test_mailbox_twins_have_a_budget() -> None:
+    reg = Registry.build(formats.read_segments(_nunez_persons(100), "text"))
+    assert len(reg.persons) == 100
+    assert sum(len(p.twins) for p in reg.persons) <= 64
+
+
+# The literal 100 against 400 persons ratio is no bound here: pass 2 scans the text once per
+# person alternation, so dev itself grows about 15 times on this input. The twins must not
+# add to that: 400 persons with eight spellings each cost at most 6 times the same text with
+# one ASCII spelling, which has no twins (before the budget it was over 30 times).
+def test_mailbox_twins_keep_the_cost_of_many_persons_bounded() -> None:
+    accented = _nunez_persons(400)
+    plain = accented.replace(_NUNEZ, " ".join(["Nunez"] * 8))
+
+    def run(text: str) -> object:
+        return red(text).text
+
+    ratios: list[float] = []
+    for _attempt in range(3):
+        t_plain = t_accented = float("inf")
+        for _ in range(3):
+            t_plain = min(t_plain, cpu_per_call(run, plain, at_least=0.2))
+            t_accented = min(t_accented, cpu_per_call(run, accented, at_least=0.2))
+        assert t_accented < 20.0
+        ratios.append(t_accented / t_plain)
+        if ratios[-1] < 6:
+            return
+    pytest.fail(f"accented/plain time ratios {ratios} are all 6 or more")

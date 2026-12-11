@@ -105,8 +105,7 @@ class Captures:
     mailboxes: list[MailboxCandidate] = field(default_factory=list)
     capitalized: frozenset[str] = frozenset()
     # The spellings seen for each key in `capitalized`, in the order first seen, with how
-    # often each was seen. At most SPELLINGS per key. A mailbox person takes its spelling
-    # from them.
+    # often each was seen (see Spellings). A mailbox person takes its spelling from them.
     written: dict[str, dict[str, int]] = field(default_factory=dict)
 
 
@@ -1979,23 +1978,52 @@ def _machine(seg: Segment, caps: Captures) -> None:
 SPELLINGS = 8
 
 
-def _capitalized(text: str, into: set[str], written: dict[str, dict[str, int]]) -> None:
+def is_ascii_case(word: str) -> bool:
+    return word.isascii() and not word.isupper()
+
+
+# Up to SPELLINGS distinct spellings per key that are not ASCII or are all caps, first seen
+# first. The ASCII spellings that are not all caps share one more bucket that keeps only the
+# most frequent of them, so case forms of an ASCII word never use up the slots.
+class Spellings:
+    def __init__(self) -> None:
+        self._slots: dict[str, dict[str, list[int]]] = {}
+        self._ascii: dict[str, dict[str, list[int]]] = {}
+        self._clock = 0
+
+    def add(self, k: str, word: str) -> None:
+        self._clock += 1
+        if is_ascii_case(word):
+            forms = self._ascii.setdefault(k, {})
+        else:
+            forms = self._slots.setdefault(k, {})
+            if word not in forms and len(forms) >= SPELLINGS:
+                return
+        entry = forms.get(word)
+        if entry is None:
+            forms[word] = [1, self._clock]
+        else:
+            entry[0] += 1
+
+    def written(self) -> dict[str, dict[str, int]]:
+        out: dict[str, dict[str, int]] = {}
+        for k in self._slots.keys() | self._ascii.keys():
+            items = list(self._slots.get(k, {}).items())
+            ascii_forms = self._ascii.get(k)
+            if ascii_forms:
+                items.append(max(ascii_forms.items(), key=lambda it: (it[1][0], -it[1][1])))
+            items.sort(key=lambda it: it[1][1])
+            out[k] = {w: e[0] for w, e in items}
+        return out
+
+
+def _capitalized(text: str, into: set[str], written: Spellings) -> None:
     for m in _ANY_WORD.finditer(_EMAILISH.sub(" ", text)):
         w = m.group()
         if w[0].isupper():
             k = lx.key(w)
             into.add(k)
-            add_spelling(written, k, w)
-
-
-def add_spelling(spellings: dict[str, dict[str, int]], k: str, word: str, seen: int = 1) -> None:
-    forms = spellings.get(k)
-    if forms is None:
-        spellings[k] = {word: seen}
-    elif word in forms:
-        forms[word] += seen
-    elif len(forms) < SPELLINGS:
-        forms[word] = seen
+            written.add(k, w)
 
 
 # --- identity anchors -----------------------------------------------------------------------
@@ -2789,6 +2817,7 @@ def capture(segments: Sequence[Segment]) -> Captures:
     caps = Captures()
     live = [s for s in segments if not s.opaque and not s.structural]
     capitalized: set[str] = set()
+    spellings = Spellings()
     for seg in live:
         if seg.zone == "conversation":
             _cue_names(seg, caps.names)
@@ -2799,10 +2828,11 @@ def capture(segments: Sequence[Segment]) -> Captures:
         _json_field(seg, caps.names)
         _identity_lines(seg, caps.names, git)
         _machine(seg, caps)
-        _capitalized(seg.text, capitalized, caps.written)
+        _capitalized(seg.text, capitalized, spellings)
     _speaker_labels(live, caps.names)
     _json_names(live, caps.names)
     caps.names.sort(key=lambda c: c.order)
     caps.capitalized = frozenset(capitalized)
+    caps.written = spellings.written()
     _identity_shape.cache_clear()
     return caps
