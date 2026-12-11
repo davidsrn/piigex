@@ -361,7 +361,12 @@ def test_unknown_format_rejected() -> None:
 def test_empty_input() -> None:
     res = red("")
     assert res.text == ""
-    assert res.token_map == {"piigex_map": 1, "warning": MAP_WARNING, "tokens": {}}
+    assert res.token_map == {
+        "piigex_map": 1,
+        "piigex_version": piigex.__version__,
+        "warning": MAP_WARNING,
+        "tokens": {},
+    }
     assert res.report["segments"] == 0
 
 
@@ -595,6 +600,8 @@ def test_report_never_contains_values() -> None:
         "unparsed_lines",
         "reserved",
         "notes",
+        "piigex_version",
+        "stdnum_version",
     }
 
 

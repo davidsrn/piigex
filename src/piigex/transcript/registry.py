@@ -11,6 +11,7 @@ from urllib.parse import quote, quote_plus
 
 from piigex._fold import fold_text
 from piigex._valuemap import MAP_WARNING, TOKEN_RE
+from piigex._version import PIIGEX_VERSION
 from piigex.core import Scrubber
 from piigex.detectors import get_registry
 from piigex.detectors.base import Detector
@@ -92,7 +93,12 @@ class ValueStore:
             if entry.kind == "person":
                 item["aliases"] = list(entry.aliases)
             tokens[tok] = item
-        return {"piigex_map": 1, "warning": MAP_WARNING, "tokens": tokens}
+        return {
+            "piigex_map": 1,
+            "piigex_version": PIIGEX_VERSION,
+            "warning": MAP_WARNING,
+            "tokens": tokens,
+        }
 
 
 @dataclass

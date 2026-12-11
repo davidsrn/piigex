@@ -13,9 +13,10 @@ from typing import Any
 import pytest
 from _timing import cpu_per_call
 
+from piigex._version import PIIGEX_VERSION
 from piigex.transcript import capture, formats
 from piigex.transcript.capture import SelfIdentity
-from piigex.transcript.redactor import TranscriptRedactor, TranscriptResult
+from piigex.transcript.redactor import TranscriptRedactor, TranscriptResult, dump_map
 from piigex.transcript.registry import Registry
 from piigex.transcript.segments import Format, Segment
 
@@ -525,7 +526,7 @@ def test_noise(text: str, expected: list[str]) -> None:
 # --- no change -------------------------------------------------------------------------------
 
 # sha256 of the output bytes and the map JSON of each fixture, taken on dev before identity
-# anchors were added.
+# anchors were added. The map digest leaves out piigex_version, which changes every release.
 DIGESTS = {
     "chat_log.md": (
         "68820b45d8d1f5d0bda793cb85fcb72ba99176415521b034f8230444818e6645",
@@ -570,7 +571,9 @@ def test_fixture_digests_pin_every_transcript() -> None:
 def test_fixture_output_is_unchanged(name: str) -> None:
     res = TranscriptRedactor().redact_file(FIXTURES / "transcripts" / name)
     out = hashlib.sha256(res.to_bytes()).hexdigest()
-    mp = hashlib.sha256(res.map_json().encode("utf-8")).hexdigest()
+    assert res.token_map["piigex_version"] == PIIGEX_VERSION
+    unversioned = {k: v for k, v in res.token_map.items() if k != "piigex_version"}
+    mp = hashlib.sha256(dump_map(unversioned).encode("utf-8")).hexdigest()
     assert (out, mp) == DIGESTS[name]
 
 

@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Literal, cast
 
 from piigex._valuemap import RestoredText, restore
+from piigex._version import PIIGEX_VERSION, stdnum_version
 from piigex.core import Scrubber
 from piigex.detectors import as_list, check_active, check_selection, get_detectors
 from piigex.detectors.base import Detector
@@ -816,6 +817,8 @@ def _report(
         "unparsed_lines": _unparsed_lines(text) if fmt == "jsonl" else 0,
         "reserved": reserved,
         "notes": list(dict.fromkeys(notes)),
+        "piigex_version": PIIGEX_VERSION,
+        "stdnum_version": stdnum_version(),
     }
 
 

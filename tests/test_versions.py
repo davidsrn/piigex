@@ -54,7 +54,7 @@ def cli(monkeypatch: pytest.MonkeyPatch) -> Any:
 
 
 def test_piigex_version_is_the_package_version() -> None:
-    assert pv.PIIGEX_VERSION == piigex.__version__
+    assert piigex.__version__ == pv.PIIGEX_VERSION
 
 
 def test_stdnum_version_comes_from_metadata() -> None:
