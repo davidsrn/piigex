@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 
 import piigex
+from piigex._valuemap import map_values
 from piigex.core import Scrubber
 from piigex.detectors import get_registry
 from piigex.presets import SECRET_DETECTORS
@@ -200,8 +201,9 @@ def test_structural_values_exact_match_only() -> None:
     }
     res = red(json.dumps(doc, ensure_ascii=False), names=["Marta Núñez"])
     out = json.loads(res.text)
-    # mnunez is a handle of the seeded person (first initial + last), so it links.
-    assert out["items"][0] == {"type": "{{PERSON_1}}", "role": "user"}
+    # mnunez is a handle of the seeded person (first initial + last), so it links to her,
+    # and it keeps its own token.
+    assert out["items"][0] == {"type": "{{USER_1}}", "role": "user"}
     assert out["items"][1] == {"role": "Head of Payroll, {{PERSON_1}}", "type": "text"}
 
 
@@ -288,7 +290,7 @@ def test_zones_only_affect_capture_pass_two_runs_everywhere() -> None:
     text = "\n".join(json.dumps(x, ensure_ascii=False) for x in lines) + "\n"
     res = red(text)
     second = json.loads(res.text.splitlines()[1])["message"]["content"][0]["content"]
-    assert second == "{{PERSON_1}} at /home/{{PERSON_1}}/x, my name is Jo Park, {{IBAN_1}}"
+    assert second == "{{PERSON_1}} at /home/{{USER_1}}/x, my name is Jo Park, {{IBAN_1}}"
 
 
 # --- formats -------------------------------------------------------------------------------
@@ -344,7 +346,7 @@ def test_nested_json_inside_string() -> None:
     res = red(json.dumps(doc))
     assert "Marta" not in res.text and "mnunez" not in res.text
     inner_out = json.loads(json.loads(res.text)["tool"])
-    assert inner_out == {"owner": "{{PERSON_1}}", "path": "C:\\Users\\{{PERSON_1}}\\x"}
+    assert inner_out == {"owner": "{{PERSON_1}}", "path": "C:\\Users\\{{USER_1}}\\x"}
     assert res.report["audit"]["failures"] == 0
 
 
@@ -580,6 +582,102 @@ def test_restore_rejects_bad_maps(bad: Any) -> None:
         restore("x", bad)
 
 
+# --- linked accounts keep their own token ---------------------------------------------------
+
+PRE = "my name is Marta Núñez\n"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            PRE + "cwd C:\\Users\\mnunez\\projects\\ledger\n",
+            "my name is {{PERSON_1}}\ncwd C:\\Users\\{{USER_1}}\\projects\\ledger\n",
+        ),
+        (
+            PRE + "cwd C:\\Users\\marta\\projects\n",
+            "my name is {{PERSON_1}}\ncwd C:\\Users\\{{USER_1}}\\projects\n",
+        ),
+        (PRE + "cd /home/marta.nunez/x\n", "my name is {{PERSON_1}}\ncd /home/{{USER_1}}/x\n"),
+        (PRE + "cd /home/nunez/x\n", "my name is {{PERSON_1}}\ncd /home/{{USER_1}}/x\n"),
+        (PRE + "cd /home/marta/src\n", "my name is {{PERSON_1}}\ncd /home/{{USER_1}}/src\n"),
+        (
+            PRE + "folder C--Users-mnunez-projects-ledger and C:\\Users\\mnunez\\x\n",
+            "my name is {{PERSON_1}}\n"
+            "folder C--Users-{{USER_1}}-projects-ledger and C:\\Users\\{{USER_1}}\\x\n",
+        ),
+    ],
+)
+def test_linked_account_keeps_its_user_token(text: str, expected: str) -> None:
+    res = red(text)
+    assert res.text == expected
+    assert restore(res.text, res.token_map) == text
+    user = res.token_map["tokens"]["{{USER_1}}"]
+    assert user["kind"] == "user"
+    assert user["person"] == "{{PERSON_1}}"
+
+
+def test_linked_account_map_names_the_person() -> None:
+    res = red(PRE + "cwd C:\\Users\\mnunez\\projects\\ledger\n")
+    assert res.token_map["tokens"] == {
+        "{{PERSON_1}}": {"kind": "person", "value": "Marta Núñez", "aliases": ["Marta", "Núñez"]},
+        "{{USER_1}}": {"kind": "user", "value": "mnunez", "person": "{{PERSON_1}}"},
+    }
+    assert {k for k in res.token_map if k != "tokens"} == {
+        "piigex_map",
+        "piigex_version",
+        "warning",
+    }
+
+
+def test_account_without_its_person_in_the_map_has_no_person_field() -> None:
+    res = red("cwd C:\\Users\\mnunez\\projects\n")
+    assert res.text == "cwd C:\\Users\\{{USER_1}}\\projects\n"
+    assert res.token_map["tokens"] == {"{{USER_1}}": {"kind": "user", "value": "mnunez"}}
+    # The person is known from names= but never written in this text: no PERSON token is
+    # allocated for the link, and the USER entry has no person field.
+    res = red("cwd C:\\Users\\mnunez\\projects\n", names=["Marta Núñez"])
+    assert res.text == "cwd C:\\Users\\{{USER_1}}\\projects\n"
+    assert res.token_map["tokens"] == {"{{USER_1}}": {"kind": "user", "value": "mnunez"}}
+
+
+def test_restore_reply_with_linked_account_and_person() -> None:
+    res = red(PRE + "cwd C:\\Users\\mnunez\\projects\\ledger\nmnunez pushed\n")
+    assert res.text == (
+        "my name is {{PERSON_1}}\ncwd C:\\Users\\{{USER_1}}\\projects\\ledger\n{{USER_1}} pushed\n"
+    )
+    m = res.token_map
+    reply = "Open C:\\Users\\{{USER_1}}\\projects\\ledger\\export.py and ask {{PERSON_1}}."
+    assert restore(reply, m) == (
+        "Open C:\\Users\\mnunez\\projects\\ledger\\export.py and ask Marta Núñez."
+    )
+    assert restore("ask {{USER_1}} about it", m) == "ask mnunez about it"
+
+
+def test_person_field_does_not_change_restore_or_map_values() -> None:
+    res = red(PRE + "cwd C:\\Users\\mnunez\\projects\\ledger\nmnunez pushed\n")
+    m = res.token_map
+    assert "person" in m["tokens"]["{{USER_1}}"]
+    bare = {
+        **m,
+        "tokens": {
+            tok: {k: v for k, v in entry.items() if k != "person"}
+            for tok, entry in m["tokens"].items()
+        },
+    }
+    assert map_values(m) == map_values(bare)
+    back, back_bare = restore(res.text, m), restore(res.text, bare)
+    assert back == back_bare
+    assert (back.restored, back.unknown) == (back_bare.restored, back_bare.unknown)
+
+
+def test_person_variant_past_the_account_end_keeps_the_person_token() -> None:
+    # The /home/ pattern is ASCII-only and reads the account as "Y"; the person variant that
+    # starts there runs past it, so the person hit wins and nothing is left in clear.
+    res = red("my name is Ayşe Yılmaz'dır. cd /home/Yılmaz'dır/src\n")
+    assert res.text == "my name is {{PERSON_1}}. cd /home/{{PERSON_1}}/src\n"
+
+
 # --- report and audit ----------------------------------------------------------------------
 
 
@@ -666,7 +764,7 @@ def test_self_identity_seeds_person(monkeypatch: pytest.MonkeyPatch) -> None:
         lambda: SelfIdentity("Jo Park", "jpark", "DESKTOP-AB12CD3", ()),
     )
     res = red("Jo pushed from C:\\Users\\jpark on DESKTOP-AB12CD3", self_identity=True)
-    assert res.text == "{{PERSON_1}} pushed from C:\\Users\\{{PERSON_1}} on {{HOST_1}}"
+    assert res.text == "{{PERSON_1}} pushed from C:\\Users\\{{USER_1}} on {{HOST_1}}"
 
 
 def test_redact_remotes_option() -> None:
@@ -750,7 +848,7 @@ def test_claude_code_fixture_details() -> None:
         assert a.get("uuid") == b.get("uuid")
         assert a.get("type") == b.get("type")
     assert "Meta Line" in res.text and "Hidden Note" in res.text
-    assert json.loads(out[0])["cwd"] == "C:\\Users\\{{PERSON_1}}\\projects\\informe"
+    assert json.loads(out[0])["cwd"] == "C:\\Users\\{{USER_1}}\\projects\\informe"
 
 
 def test_chat_log_round_trip_lines() -> None:

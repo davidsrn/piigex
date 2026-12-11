@@ -215,10 +215,13 @@ def test_empty_text() -> None:
     assert Run(build([]))("") == ""
 
 
-def test_person_beats_account_at_same_span() -> None:
+def test_account_beats_person_at_same_span() -> None:
     reg = build([r"C:\Users\mnunez\x"], names=["Marta Núñez"])
     assert reg.accounts[0].person == 0
-    assert Run(reg)(r"C:\Users\mnunez\x mnunez") == (r"C:\Users\{{PERSON_1}}\x {{PERSON_1}}")
+    assert Run(reg)(r"C:\Users\mnunez\x mnunez") == (r"C:\Users\{{USER_1}}\x {{USER_1}}")
+    reg = build([r"C:\Users\marta\x"], names=["Marta Núñez"])
+    assert reg.accounts[0].person == 0
+    assert Run(reg)(r"C:\Users\marta\x Marta") == (r"C:\Users\{{USER_1}}\x {{PERSON_1}}")
 
 
 # --- accounts and hosts ------------------------------------------------------------------
@@ -297,27 +300,29 @@ def test_zsh_prompt_registers_account_host_and_person() -> None:
     assert person_names(reg) == ["Ana"]
     assert reg.accounts[0].person == 0
     run = Run(reg)
-    assert run(line) == "{{PERSON_1}}@{{HOST_1}} ~ % ls"
+    assert run(line) == "{{USER_1}}@{{HOST_1}} ~ % ls"
 
 
 def test_mac_users_path_links_to_person_in_prose() -> None:
     reg = build(["/Users/ana/repo", "Hi, my name is Ana Ruiz."])
     run = Run(reg)
-    assert run("/Users/ana/repo") == "/Users/{{PERSON_1}}/repo"
+    assert run("/Users/ana/repo") == "/Users/{{USER_1}}/repo"
     assert run("Ana Ruiz wrote it") == "{{PERSON_1}} wrote it"
-    assert [t for t in run.values.to_map()["tokens"] if "PERSON" in t] == ["{{PERSON_1}}"]
+    tokens = run.values.to_map()["tokens"]
+    assert [t for t in tokens if "PERSON" in t] == ["{{PERSON_1}}"]
+    assert tokens["{{USER_1}}"] == {"kind": "user", "value": "ana", "person": "{{PERSON_1}}"}
 
 
 def test_account_linked_by_initial_and_last() -> None:
     reg = build([r"C:\Users\aruiz\x"], names=["Ana Ruiz"])
     assert reg.accounts[0].person == 0
-    assert Run(reg)("aruiz here") == "{{PERSON_1}} here"
+    assert Run(reg)("aruiz here") == "{{USER_1}} here"
 
 
 def test_account_matching_two_persons_stays_unlinked() -> None:
     reg = build(["/home/ana/x"], names=["Ana Ruiz", "Ana Gil"])
     assert reg.accounts[0].person is None
-    assert Run(reg)("/home/ana/x") == "/home/{{PERSON_1}}/x"
+    assert Run(reg)("/home/ana/x") == "/home/{{USER_1}}/x"
     reg = build(["/home/aruiz/x"], names=["Ana Ruiz", "Ana Ruiz-Gil"])
     assert reg.accounts[0].person == 0
 
@@ -338,7 +343,7 @@ def test_git_remote_owner_matching_identity() -> None:
     assert reg.accounts[1].person == 0
     run = Run(reg, Scrubber(detectors=[], stable_tokens=True))
     assert run("git@github.com:mnunez/repo.git") == "git@github.com:{{USER_1}}/repo.git"
-    assert run("https://gitlab.com/ana-ruiz/x") == "https://gitlab.com/{{PERSON_1}}/x"
+    assert run("https://gitlab.com/ana-ruiz/x") == "https://gitlab.com/{{USER_2}}/x"
 
 
 def test_git_remote_owner_alias_of_existing_account() -> None:
@@ -398,7 +403,7 @@ def test_self_identity_mocked(monkeypatch: pytest.MonkeyPatch) -> None:
     assert reg.hosts[0].spread
     run = Run(reg)
     assert run(r"Marta at C:\Users\mnunez on DESKTOP-AB12CD3") == (
-        r"{{PERSON_1}} at C:\Users\{{PERSON_1}} on {{HOST_1}}"
+        r"{{PERSON_1}} at C:\Users\{{USER_1}} on {{HOST_1}}"
     )
 
 
@@ -612,9 +617,9 @@ def test_prompt_with_linked_user_keeps_host_context() -> None:
     reg = build([line], names=["Marta Núñez"], zone="machine")
     run = Run(reg)
     out = run(line)
-    assert out == "{{PERSON_1}}@{{HOST_1}}:~/x$ ls"
+    assert out == "{{USER_1}}@{{HOST_1}}:~/x$ ls"
     assert reg.audit(out) == 0
-    assert reg.audit("{{PERSON_1}}@lab:~/x$ ls") == 1
+    assert reg.audit("{{USER_1}}@lab:~/x$ ls") == 1
 
 
 def test_prompt_host_with_alias_keeps_user_context() -> None:
@@ -784,12 +789,10 @@ def test_structural_value_replaced_only_on_exact_match() -> None:
     assert reg.audit("{{USER_1}}", structural=True) == 0
 
 
-def test_structural_value_linked_account_is_person() -> None:
+def test_structural_value_linked_account_is_user() -> None:
     reg = build(["/home/mnunez/x"], names=["Marta Núñez"])
     run = Run(reg)
-    assert reg.redact("mnunez", run.tm, run.scrubber, run.values, structural=True) == (
-        "{{PERSON_1}}"
-    )
+    assert reg.redact("mnunez", run.tm, run.scrubber, run.values, structural=True) == ("{{USER_1}}")
 
 
 # --- fix round 2 regressions -------------------------------------------------------------

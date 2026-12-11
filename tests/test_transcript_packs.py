@@ -598,7 +598,7 @@ def test_tr_suffix_after_each_existing_cue_kind(text: str, expected: str) -> Non
     [
         (
             "my name is Ayşe Yılmaz'dır. See C:\\Users\\Yılmaz'dir\\file",
-            "my name is {{PERSON_1}}. See C:\\Users\\{{PERSON_1}}\\file",
+            "my name is {{PERSON_1}}. See C:\\Users\\{{USER_1}}\\file",
         ),
         (
             "my name is Ayşe Yılmaz'dır. cd /home/Yılmaz'dır/src",
@@ -606,11 +606,11 @@ def test_tr_suffix_after_each_existing_cue_kind(text: str, expected: str) -> Non
         ),
         (
             "my name is Ayşe Yılmaz'dır. C:\\Users\\Yılmaz’dır\\file",
-            "my name is {{PERSON_1}}. C:\\Users\\{{PERSON_1}}\\file",
+            "my name is {{PERSON_1}}. C:\\Users\\{{USER_1}}\\file",
         ),
         (
             "Hi Sol Nielsen'dır,\nC:\\Users\\Nielsen’dır\\x",
-            "Hi {{PERSON_1}},\nC:\\Users\\{{PERSON_1}}\\x",
+            "Hi {{PERSON_1}},\nC:\\Users\\{{USER_1}}\\x",
         ),
         (
             "my name is Ayşe Yılmaz’dır. Yılmaz'dır geldi.",
@@ -618,7 +618,7 @@ def test_tr_suffix_after_each_existing_cue_kind(text: str, expected: str) -> Non
         ),
         (
             "Dear Ana D'arvenne,\nSee C:\\Users\\D’arvenne’s\\file.txt",
-            "Dear {{PERSON_1}},\nSee C:\\Users\\{{PERSON_1}}\\file.txt",
+            "Dear {{PERSON_1}},\nSee C:\\Users\\{{USER_1}}\\file.txt",
         ),
     ],
 )

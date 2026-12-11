@@ -529,8 +529,8 @@ def test_noise(text: str, expected: list[str]) -> None:
 # anchors were added. The map digest leaves out piigex_version, which changes every release.
 DIGESTS = {
     "chat_log.md": (
-        "68820b45d8d1f5d0bda793cb85fcb72ba99176415521b034f8230444818e6645",
-        "7c34ed7f785938b5ef4a48be2c87574ea8c9ac4b2a9791fb6a1af8e76c37373b",
+        "4c9ec0af737de3b6bea2a328c31e715ab5c467616a04f147a9d21e6db2e9ca59",
+        "3ccd19f78e930957b865f31825e4fb857babbebefba0c9bb1254e9ef0b5f3ea7",
     ),
     "chatgpt_conversations.json": (
         "83599d01e919a048e5e9164368eb3265a9c0c02cfb48ac322fb0143ca54464f8",
@@ -541,20 +541,20 @@ DIGESTS = {
         "4fc42350dd3f65edb6290b4fd426490cee84bc678128771ccbb58b622aec162c",
     ),
     "claude_code_session.jsonl": (
-        "567d5e0ec84356d8c0c8fcef2045670dcb36751674b0c484dd3a6615ad101074",
-        "4fc42350dd3f65edb6290b4fd426490cee84bc678128771ccbb58b622aec162c",
+        "1da240ed12fce640882d392f6373ba4c4850f058d5e092ada43a8614f59aa8e4",
+        "f6abe6a11d600ae4d7e29d122a4952284dd7bcfb9b43f3831f32feb7508657e1",
     ),
     "codex_session.jsonl": (
-        "c31e0184b3cbc444e9f719bb9365a247fa4076f4c5e7873c478884df5ae316ed",
-        "4fc42350dd3f65edb6290b4fd426490cee84bc678128771ccbb58b622aec162c",
+        "a1fa2ba9285464e5160a091fc54fe6dd83d131ffb1aa47aee654ea2e349c2094",
+        "f6abe6a11d600ae4d7e29d122a4952284dd7bcfb9b43f3831f32feb7508657e1",
     ),
     "e2e_chat.md": (
-        "065e6599702cffd9e2fb0e73da50108b7a5ce6c6760b4166cd94c5d6b72a586a",
-        "1783d0e9ab63946f06483564a3259a02aa917a9058535e49c58e60c4aa19e3a8",
+        "d12eb8480085e2ed7f3e33a67df824147d33265ede1f1fc670904e442b2e226d",
+        "b3833283ae3f00bd2c1980a5e23fdee67e41591e0415a70a1a5120f6dd75b12a",
     ),
     "e2e_claude_code.jsonl": (
-        "9e02e84e9ae9d92fe728dc6743577aa3bbd586c509598474896ac3cecabb30fa",
-        "e7995dfabca8e3834f6b9fdca4870e58e662c520b10d247e02c98ba76067eef1",
+        "561fe865dbd90857a79bdaadf5804a8b985be1fc4dd41735f23856c9fa184762",
+        "a61c4ff644c26f64c2a08adabd1bf96d166c9b9857ff7dca6365f2e7b65a3ba1",
     ),
     "generic_messages.json": (
         "2f8c6bf3e6a27f1338c8cd1a87cdc4c6d0869ed44c77fe5c1ff00c3026a9f041",

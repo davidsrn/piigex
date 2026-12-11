@@ -69,10 +69,20 @@ class ValueEntry:
 class ValueStore:
     def __init__(self) -> None:
         self._entries: dict[str, ValueEntry] = {}
+        self._links: dict[str, int] = {}
+        self._person_tokens: dict[int, str] = {}
 
     def record(self, token: str, kind: str, value: str, aliases: Sequence[str] = ()) -> None:
         if token not in self._entries:
             self._entries[token] = ValueEntry(kind, value, tuple(aliases))
+
+    # A USER token whose account is linked to a person. The map names the person's token
+    # only when that token was written too; the link never allocates one.
+    def link(self, token: str, person: int) -> None:
+        self._links.setdefault(token, person)
+
+    def person_token(self, person: int, token: str) -> None:
+        self._person_tokens.setdefault(person, token)
 
     def get(self, token: str) -> ValueEntry | None:
         return self._entries.get(token)
@@ -92,6 +102,10 @@ class ValueStore:
             item: dict[str, Any] = {"kind": entry.kind, "value": entry.value}
             if entry.kind == "person":
                 item["aliases"] = list(entry.aliases)
+            pid = self._links.get(tok)
+            person = self._person_tokens.get(pid) if pid is not None else None
+            if person is not None and person in self._entries:
+                item["person"] = person
             tokens[tok] = item
         return {
             "piigex_map": 1,
@@ -711,13 +725,9 @@ class Registry:
         spread: dict[str, bool] = {}
         for acc in self.accounts:
             plain, escaped = _account_forms(acc)
-            target = person_variants if acc.person is not None else spread
             for v in (plain if acc.spread else []) + escaped:
-                target[v] = True
-                if acc.person is not None:
-                    index.setdefault(_norm(v), set()).add(acc.person)
-                else:
-                    self._spread_index.setdefault(_norm(v), acc)
+                spread[v] = True
+                self._spread_index.setdefault(_norm(v), acc)
         for host in self.hosts:
             if host.spread:
                 spread[host.value] = True
@@ -757,13 +767,13 @@ class Registry:
     # --- pass 2 ---------------------------------------------------------------------------
 
     def _context_hits(self, text: str) -> tuple[list[_Hit], list[_Hit]]:
-        person: list[_Hit] = []
-        other: list[_Hit] = []
+        accounts: list[_Hit] = []
+        hosts: list[_Hit] = []
         for ctx in capture.iter_contexts(text):
             if ctx.kind == "host":
                 host = self._hosts_by_key.get(ctx.value.casefold())
                 if host is not None:
-                    other.append(_Hit(ctx.start, ctx.end, "host", host=host))
+                    hosts.append(_Hit(ctx.start, ctx.end, "host", host=host))
                 continue
             acc: Account | None = None
             end = ctx.end
@@ -775,11 +785,8 @@ class Registry:
                 acc = self._accounts_by_key.get(ctx.value.casefold())
             if acc is None:
                 continue
-            if acc.person is not None:
-                person.append(_Hit(ctx.start, end, "person", (acc.person,)))
-            else:
-                other.append(_Hit(ctx.start, end, "user", account=acc))
-        return person, other
+            accounts.append(_Hit(ctx.start, end, "user", account=acc))
+        return accounts, hosts
 
     def _alias_hits(self, sub: str, base: int) -> list[_Hit]:
         hits: list[_Hit] = []
@@ -852,20 +859,33 @@ class Registry:
     def registry_hits(self, text: str, occupied: Sequence[tuple[int, int]]) -> list[_Hit]:
         n = len(text)
         occ = sorted(occupied)
-        person_ctx, other_ctx = self._context_hits(text)
-        # An account hit for a person that stops before a case suffix or possessive in the
-        # same folder name ("C:\\Users\\Yılmaz’dır", "D’arvenne’s") takes it too: the whole
-        # folder name is the account, as it is when no person owns it.
-        for h in person_ctx:
+        account_ctx, host_ctx = self._context_hits(text)
+        # An account in a path, prompt or folder name keeps its own token, so it is accepted
+        # before the person aliases. An account hit for a person that stops before a case
+        # suffix or possessive in the same folder name ("C:\\Users\\Yılmaz’dır",
+        # "D’arvenne’s") takes it too: the whole folder name is the account, as it is when
+        # no person owns it.
+        for h in account_ctx:
+            if h.account is None or h.account.person is None:
+                continue
             sm = _SUFFIX.match(text, h.end)
             if sm is not None and sm.group()[1:].islower():
                 h.end = sm.end()
-        found = _accept(person_ctx, _SpanSet(occ))
+        # A person variant that starts where the account hit starts and runs past its end
+        # wins: the ASCII-only /home/ pattern reads "Y" in "/home/Yılmaz'dır/", and taking
+        # that account first would leave the rest of the name in clear.
+        if self._alias_re is not None:
+            alias_re = self._alias_re
+            account_ctx = [
+                h
+                for h in account_ctx
+                if (m := alias_re.match(text, h.start)) is None or m.end() <= h.end
+            ]
+        found = _accept(account_ctx, _SpanSet(occ))
         clean: set[tuple[int, int]] = set()
         self._fill(text, _gaps(sorted(occ + _spans(found)), n), found, spread=False, clean=clean)
-        _widen_to_accounts(text, found, other_ctx)
         taken = sorted(occ + _spans(found))
-        others = _accept(other_ctx, _SpanSet(taken))
+        others = _accept(host_ctx, _SpanSet(taken))
         found.extend(others)
         self._fill(text, _gaps(sorted(taken + _spans(others)), n), found, spread=True, clean=clean)
         return found
@@ -881,8 +901,6 @@ class Registry:
             return None
         acc = self._accounts_folded.get(k)
         if acc is not None:
-            if acc.person is not None:
-                return _Hit(0, len(text), "person", (acc.person,))
             return _Hit(0, len(text), "user", account=acc)
         host = self._hosts_folded.get(k)
         if host is not None:
@@ -950,10 +968,13 @@ class Registry:
             p = self.persons[pid]
             tok = "{{PERSON_" + str(token_map.get("person", p.key)) + "}}"
             values.record(tok, "person", p.name, p.aliases)
+            values.person_token(pid, tok)
             return tok
         if h.kind == "user" and h.account is not None:
             tok = "{{USER_" + str(token_map.get("user", h.account.key)) + "}}"
             values.record(tok, "user", raw)
+            if h.account.person is not None:
+                values.link(tok, h.account.person)
             return tok
         assert h.host is not None
         tok = "{{HOST_" + str(token_map.get("host", h.host.canonical.key)) + "}}"
@@ -1011,21 +1032,6 @@ def _accept(hits: Iterable[_Hit], taken: _SpanSet) -> list[_Hit]:
         out.append(h)
         last_end = h.end
     return out
-
-
-# A person hit that starts where a longer account hit starts and stops at an apostrophe in it
-# ("D’arvenne" in "C:\\Users\\D’arvenne’s\\") takes the rest of the account, which would
-# otherwise be dropped for overlapping it, so the whole folder name stays redacted.
-def _widen_to_accounts(text: str, found: list[_Hit], accounts: Sequence[_Hit]) -> None:
-    by_start = {h.start: h for h in found}
-    starts = sorted(by_start)
-    for acc in accounts:
-        h = by_start.get(acc.start)
-        if h is None or acc.kind != "user" or acc.end <= h.end or text[h.end] not in "'’":
-            continue
-        i = bisect.bisect_right(starts, acc.start)
-        if i == len(starts) or starts[i] >= acc.end:
-            h.end = acc.end
 
 
 def _gaps(spans: Sequence[tuple[int, int]], n: int) -> list[tuple[int, int]]:
