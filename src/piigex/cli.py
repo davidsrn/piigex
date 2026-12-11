@@ -96,9 +96,12 @@ def _stream_is(fd: int, path: str) -> bool:
 def _scrub_refusal(args: argparse.Namespace) -> str | None:
     map_path: str | None = args.map_path
     output: str | None = args.output
-    if output and output != "-" and _stream_is(0, output):
+    source: str = args.input
+    from_stdin = source == "-"
+    to_file = bool(output) and output != "-"
+    if to_file and (_same_file(source, output) or (from_stdin and _stream_is(0, str(output)))):
         return "refusing to write the output over the input"
-    if not (output and output != "-") and sys.stdout is None:
+    if not to_file and sys.stdout is None:
         return "standard output is closed; use -o FILE"
     if not map_path:
         return None
@@ -109,7 +112,7 @@ def _scrub_refusal(args: argparse.Namespace) -> str | None:
         return fmt_error.replace("used with a token_map", "used with --map")
     if _same_file(map_path, output):
         return "the map and the output must be different files"
-    if _stream_is(0, map_path):
+    if _same_file(map_path, source) or (from_stdin and _stream_is(0, map_path)):
         return "refusing to write the map over the input"
     if _stream_is(1, map_path):
         return "refusing to write the map over the file standard output goes to"
@@ -131,7 +134,9 @@ def _cmd_scrub(args: argparse.Namespace) -> int:
         _err(exc.cli)
         return 2
     try:
-        text, encoding = _read_scrub_input("-", as_json=args.json, suffix="; nothing written")
+        text, encoding = _read_scrub_input(
+            args.input, as_json=args.json, suffix="; nothing written"
+        )
     except _InputError as exc:
         _err(str(exc))
         return 2
@@ -213,7 +218,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         _err(exc.cli)
         return 2
     try:
-        text, _ = _read_scrub_input("-", as_json=args.json, suffix="")
+        text, _ = _read_scrub_input(args.input, as_json=args.json, suffix="")
     except _InputError as exc:
         _err(str(exc))
         return 2
@@ -628,7 +633,17 @@ def _add_common_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--json",
         action="store_true",
-        help="Parse stdin as JSON, walk the structure, and scan string values only.",
+        help="Parse the input as JSON, walk the structure, and scan string values only.",
+    )
+
+
+def _add_input_arg(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "input",
+        nargs="?",
+        default="-",
+        metavar="IN",
+        help="File to read, or - for stdin (the default).",
     )
 
 
@@ -737,7 +752,10 @@ def main(argv: list[str] | None = None) -> None:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    scrub_p = sub.add_parser("scrub", help="Read stdin, write scrubbed output to stdout or -o.")
+    scrub_p = sub.add_parser(
+        "scrub", help="Read IN or stdin, write scrubbed output to stdout or -o."
+    )
+    _add_input_arg(scrub_p)
     _add_common_args(scrub_p)
     scrub_p.add_argument("--token-format", default="{{{name}}}", dest="token_format")
     scrub_p.add_argument("--stable-tokens", action="store_true", dest="stable_tokens")
@@ -752,7 +770,8 @@ def main(argv: list[str] | None = None) -> None:
     )
     scrub_p.set_defaults(func=_cmd_scrub)
 
-    scan_p = sub.add_parser("scan", help="Read stdin, write JSON matches to stdout.")
+    scan_p = sub.add_parser("scan", help="Read IN or stdin, write JSON matches to stdout.")
+    _add_input_arg(scan_p)
     _add_common_args(scan_p)
     scan_p.set_defaults(func=_cmd_scan)
 

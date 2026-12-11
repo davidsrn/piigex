@@ -100,6 +100,26 @@ def test_scrub_keeps_encoding_and_bom(cli: Any, variant: str) -> None:
 
 
 @pytest.mark.parametrize("variant", list(WITH_BOM))
+def test_scrub_file_map_and_restore_give_back_the_bytes(
+    cli: Any, tmp_path: Path, variant: str
+) -> None:
+    src, out, mp, back = (tmp_path / n for n in ("in.txt", "out.txt", "m.json", "back.txt"))
+    src.write_bytes(enc(TEXT, variant))
+    r = cli(["scrub", str(src), "-o", str(out), "--map", str(mp)])
+    assert (r.code, r.out) == (0, b""), r.err
+    assert out.read_bytes() == enc(MAPPED, variant)
+    m = json.loads(mp.read_text(encoding="utf-8"))
+    assert m.get("source_encoding") == WITH_BOM[variant][2]
+    assert m["tokens"] == {
+        "{{ES_DNI_1}}": {"kind": "es_dni", "value": DNI},
+        "{{IBAN_1}}": {"kind": "intl_iban", "value": IBAN},
+    }
+    r = cli(["restore", str(out), "--map", str(mp), "-o", str(back)])
+    assert r.code == 0, r.err
+    assert back.read_bytes() == src.read_bytes()
+
+
+@pytest.mark.parametrize("variant", list(WITH_BOM))
 def test_scan_offsets_count_after_the_bom_run(cli: Any, variant: str) -> None:
     r = cli(["scan"], enc(TEXT, variant))
     assert r.code == 0, r.err
@@ -270,6 +290,58 @@ def test_two_bom_jsonl_parses(cli: Any, tmp_path: Path) -> None:
 
 
 # --- IN for scrub and scan ------------------------------------------------------------------
+
+
+def test_scrub_and_scan_take_a_file(cli: Any, tmp_path: Path) -> None:
+    src = tmp_path / "in.txt"
+    src.write_bytes(TEXT.encode())
+    r = cli(["scrub", str(src)])
+    assert (r.code, r.out) == (0, SCRUBBED.encode())
+    r = cli(["scrub", "-"], TEXT.encode())
+    assert (r.code, r.out) == (0, SCRUBBED.encode())
+    r = cli(["scan", str(src)])
+    assert [m["value"] for m in json.loads(r.out)] == [DNI, IBAN]
+    r = cli(["scan", "-"], TEXT.encode())
+    assert [m["value"] for m in json.loads(r.out)] == [DNI, IBAN]
+    js = tmp_path / "in.json"
+    js.write_bytes(json.dumps(PAYLOAD).encode())
+    r = cli(["scrub", "--json", str(js)])
+    assert json.loads(r.out)["dni"] == "{{ES_DNI}}"
+    out = tmp_path / "out.txt"
+    r = cli(["scrub", "--detectors", "es_dni", str(src), "-o", str(out)])
+    assert r.code == 0 and out.read_bytes() == TEXT.replace(DNI, "{{ES_DNI}}").encode()
+
+
+def test_scrub_file_ignores_stdin(cli: Any, tmp_path: Path) -> None:
+    src = tmp_path / "in.txt"
+    src.write_bytes(f"DNI {DNI}".encode())
+    r = cli(["scrub", str(src)], b"other " + IBAN.encode())
+    assert r.out == b"DNI {{ES_DNI}}"
+
+
+@pytest.mark.parametrize("flag", ["-o", "--map"])
+def test_scrub_refuses_to_write_over_its_input(cli: Any, tmp_path: Path, flag: str) -> None:
+    src = tmp_path / "in.txt"
+    src.write_bytes(TEXT.encode())
+    r = cli(["scrub", str(src), flag, str(src)])
+    what = "output" if flag == "-o" else "map"
+    assert (r.code, r.out) == (2, b"")
+    assert r.err == f"piigex: refusing to write the {what} over the input; nothing written\n"
+    assert src.read_bytes() == TEXT.encode() and listing(tmp_path) == ["in.txt"]
+    alias = str(tmp_path / "." / "in.txt")
+    r = cli(["scrub", str(src), flag, alias])
+    assert r.code == 2 and src.read_bytes() == TEXT.encode()
+
+
+def test_scrub_missing_input(cli: Any, tmp_path: Path) -> None:
+    missing = tmp_path / "nope.txt"
+    out = tmp_path / "out.txt"
+    r = cli(["scrub", str(missing), "-o", str(out)])
+    assert (r.code, r.out) == (2, b"")
+    assert r.err == f"piigex: cannot read {missing}: No such file or directory\n"
+    assert listing(tmp_path) == []
+    r = cli(["scan", str(missing)])
+    assert (r.code, r.err) == (2, f"piigex: cannot read {missing}: No such file or directory\n")
 
 
 # --- messages that name the path ------------------------------------------------------------
