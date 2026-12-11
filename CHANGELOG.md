@@ -67,9 +67,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `--detectors ,` (a list made only of empty entries) now exits with status 2 and
   `piigex: no detectors selected` for `scrub`, `scan` and `transcript` instead of
   running the default set. `--detectors ""` still counts as not given.
-- File modes on POSIX. A new map is 0600, a new output follows the umask, an output
-  that is replaced keeps its mode, and a rollback puts the previous file back with its
-  previous mode instead of 0600.
+- File modes on POSIX. An output that is replaced keeps its mode instead of taking
+  the umask, and a rollback puts the previous file back with its previous mode
+  instead of 0600.
 
 ### Fixed
 
@@ -84,9 +84,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **UTF-16 input to `scrub` and `scan`.** A file written by Windows PowerShell 5 `>`
   or `Out-File` (UTF-16 with a byte order mark) was read as UTF-8, so nothing was
   redacted and `scan` returned `[]`, with exit status 0. UTF-16 and UTF-32 with a byte
-  order mark are now read and written back as such. Input without a mark that is not
-  UTF-8 and has the NUL pattern of UTF-16 or UTF-32 now exits with status 2 instead
-  of passing through unredacted.
+  order mark are now read and written back as such. Input without a UTF-16 or UTF-32
+  mark where more than half of the bytes at one position in every 2 or every 4 are
+  NUL (UTF-16 or UTF-32 without a mark, ASCII-only text included, also after a UTF-8
+  mark) now exits with status 2 instead of passing through unredacted. Input shorter
+  than 8 bytes is not checked.
 - **Two byte order marks.** A transcript that starts with two U+FEFF, as Windows
   PowerShell 5 writes when it pipes UTF-8, lost its first JSONL line to the text
   reader. A name in that line stayed in clear and a session UUID was cut into tokens,

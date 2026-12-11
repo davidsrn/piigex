@@ -56,14 +56,17 @@ rules are under Encodings in [transcript.md](transcript.md#encodings)). UTF-16 a
 UTF-32 are read when the input starts with their byte order mark, which is what Windows
 PowerShell 5 `>` and `Out-File` write. Anything else is read as UTF-8. Input that is
 not valid UTF-8 is scored: a file that reads as Windows-1252 is read that way, so
-accented names match, and `piigex: note: input read as Windows-1252` is printed on
-stderr. Otherwise the bytes that are not UTF-8 are kept as they are. `scrub` writes the
+accented names match. `scrub` (like `transcript`) then prints
+`piigex: note: input read as Windows-1252` on stderr; `scan` prints no note. Otherwise the bytes that are not UTF-8 are kept as they are. `scrub` writes the
 output in the input's encoding, with the same byte order mark, so only the identifiers
 change. A UTF-8 byte order mark is kept too (earlier versions dropped it). A leading run
 of byte order marks counts as one mark and is kept as it is. Line endings are kept.
-Input without a byte order mark that is not valid UTF-8, and where more than half of
-every second or every fourth byte is NUL (UTF-16 or UTF-32 without a mark), exits
-with status 2 and nothing written. Other NUL characters are kept. Before 0.9.0 `scrub`
+Input of at least 8 bytes without a UTF-16 or UTF-32 byte order mark, where more than
+half of the bytes at one position in every 2 or every 4 are NUL (UTF-16 or UTF-32
+without a mark), exits with status 2 and nothing written. Leading UTF-8 byte order
+marks are skipped before this check. Other NUL characters are kept, so text such as
+a `find -print0` list passes. A `-print0` list made only of one-letter names, such as
+`./a`, `./b`, `./c`, has a NUL at every fourth byte and is refused. Before 0.9.0 `scrub`
 used the locale encoding, which is often Windows-1252 on Windows.
 
 With `--json` the input must be UTF-8, with or without a byte order mark, or UTF-16 or

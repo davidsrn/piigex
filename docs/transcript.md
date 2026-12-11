@@ -111,9 +111,10 @@ differences for `scrub` and `scan` are in the last item.
 - `scrub` and `scan` decode their input with the same rules, and `scrub` writes it
   back the same way and records `source_encoding` in its map. They have no leak
   audit, so stray bytes are kept without the `stray_bytes` check. They keep NUL
-  characters and refuse only input without a byte order mark that is not valid UTF-8
-  and where more than half of every second or every fourth byte is NUL, as in UTF-16
-  or UTF-32 without a mark. With `--json` they take UTF-8, with or without a byte
+  characters and refuse only input of at least 8 bytes without a UTF-16 or UTF-32
+  byte order mark where more than half of the bytes at one position in every 2 or
+  every 4 are NUL, as in UTF-16 or UTF-32 without a mark. Leading UTF-8 byte order
+  marks are skipped before this check. With `--json` they take UTF-8, with or without a byte
   order mark, or UTF-16 or UTF-32 with one, and write UTF-8.
 
 ## What is redacted
