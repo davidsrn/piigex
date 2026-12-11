@@ -41,6 +41,19 @@ BOMS: tuple[tuple[bytes, str, int], ...] = (
 )
 
 
+def bom_run(text: str) -> str:
+    # A leading run of U+FEFF counts as one byte order mark (PowerShell 5 can write
+    # two). It is kept in the output and skipped before scanning and parsing.
+    return text[: len(text) - len(text.lstrip(BOM))]
+
+
+def _utf8_bom_bytes(data: bytes) -> int:
+    n = 0
+    while data.startswith(codecs.BOM_UTF8, n):
+        n += len(codecs.BOM_UTF8)
+    return n
+
+
 def decode_bytes(data: bytes) -> tuple[str, str]:
     # UTF-32 BOMs start with the UTF-16 ones, so they are checked first. UTF-8 is
     # decoded with surrogateescape: stray bytes survive the round trip unchanged
@@ -63,11 +76,11 @@ def decode_bytes(data: bytes) -> tuple[str, str]:
     except UnicodeDecodeError:
         pass
     # Invalid UTF-8 is scored: more invalid high bytes than valid multi-byte UTF-8
-    # sequences (a UTF-8 BOM does not count) means a Windows-1252 file, read as such
+    # sequences (UTF-8 BOMs do not count) means a Windows-1252 file, read as such
     # so accented names match. Anything else is mixed: stray bytes are kept with
     # surrogateescape and the audit checks them against a Windows-1252 reading.
     mixed = data.decode("utf-8", errors="surrogateescape")
-    body = data[len(codecs.BOM_UTF8) :] if data.startswith(codecs.BOM_UTF8) else data
+    body = data[_utf8_bom_bytes(data) :]
     if len(ESCAPED.findall(mixed)) > len(UTF8_MULTIBYTE.findall(body)):
         try:
             return _decode_cp1252(data), "cp1252"
@@ -77,16 +90,16 @@ def decode_bytes(data: bytes) -> tuple[str, str]:
 
 
 def _decode_cp1252(data: bytes) -> str:
-    if data.startswith(codecs.BOM_UTF8):
-        return BOM + data[len(codecs.BOM_UTF8) :].decode("cp1252")
-    return data.decode("cp1252")
+    n = _utf8_bom_bytes(data)
+    return BOM * (n // len(codecs.BOM_UTF8)) + data[n:].decode("cp1252")
 
 
 def encode_text(text: str, encoding: str) -> bytes:
     if encoding in ("utf-8", MIXED_UTF8):
         return text.encode("utf-8", errors="surrogateescape")
-    if encoding == "cp1252" and text.startswith(BOM):
-        return codecs.BOM_UTF8 + text[len(BOM) :].encode("cp1252")
+    run = bom_run(text) if encoding == "cp1252" else ""
+    if run:
+        return codecs.BOM_UTF8 * len(run) + text[len(run) :].encode("cp1252")
     return text.encode(encoding)
 
 
@@ -100,7 +113,7 @@ def decode_as(data: bytes, source: object) -> tuple[str, str, str | None]:
             if bom is None:
                 return data.decode("utf-8", errors="surrogateescape"), source, None
         elif source == "cp1252":
-            body = data[len(codecs.BOM_UTF8) :] if data.startswith(codecs.BOM_UTF8) else data
+            body = data[_utf8_bom_bytes(data) :]
             if bom is None and not (_strict_utf8(body) and _UTF8_EVIDENT.search(body)):
                 try:
                     return _decode_cp1252(data), source, None

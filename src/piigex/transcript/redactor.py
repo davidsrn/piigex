@@ -640,7 +640,7 @@ def _cut_values(
 
 def _unparsed_lines(text: str) -> int:
     n = 0
-    body = text[1:] if text.startswith(formats.BOM) else text
+    body = text.lstrip(formats.BOM)
     for line in body.split("\n"):
         line = line.rstrip("\r")
         if not line.strip():
