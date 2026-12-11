@@ -671,6 +671,41 @@ def test_person_field_does_not_change_restore_or_map_values() -> None:
     assert (back.restored, back.unknown) == (back_bare.restored, back_bare.unknown)
 
 
+TR_PRE = "my name is Ayşe Yılmaz\n"
+
+
+# The ASCII-only /home/ and /Users/ patterns cut an account at the first other letter. A cut
+# account, or one that a person variant runs past from a word start inside it, is handled as
+# before the token split: the person token wins and nothing that was redacted before is left
+# in clear.
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (PRE + "cd /home/m.núñez/x\n", "cd /home/m.{{PERSON_1}}/x\n"),
+        (PRE + "cd /home/m.núñez", "cd /home/m.{{PERSON_1}}"),
+        (PRE + "cd /home/m_núñez/x\n", "cd /home/m_{{PERSON_1}}/x\n"),
+        (PRE + "cd /home/x.núñez/x\n", "cd /home/x.{{PERSON_1}}/x\n"),
+        (PRE + "cd /home/dev-núñez/x\n", "cd /home/dev-{{PERSON_1}}/x\n"),
+        (PRE + "cd /Users/m.núñez/x\n", "cd /Users/m.{{PERSON_1}}/x\n"),
+        (PRE + "cd /home/marta-núñez2/x\n", "cd /home/{{PERSON_1}}-núñez2/x\n"),
+        (PRE + "cd /home/nunez.martá/x\n", "cd /home/{{PERSON_1}}.martá/x\n"),
+        (TR_PRE + "cd /home/a.yılmaz/x\n", "cd /home/a.{{PERSON_1}}/x\n"),
+        (TR_PRE + "cd /Users/a.yılmaz/x\n", "cd /Users/a.{{PERSON_1}}/x\n"),
+        (TR_PRE + "cd /home/dev.yılmaz/x\n", "cd /home/dev.{{PERSON_1}}/x\n"),
+    ],
+)
+def test_cut_account_keeps_the_person_token(text: str, expected: str) -> None:
+    res = red(text)
+    assert res.text.split("\n", 1)[1] == expected
+    assert "{{USER_" not in res.text
+
+
+def test_whole_account_with_a_person_variant_keeps_its_user_token() -> None:
+    res = red(PRE + "C:\\Users\\m.núñez\\x\n")
+    assert res.text == "my name is {{PERSON_1}}\nC:\\Users\\{{USER_1}}\\x\n"
+    assert restore(res.text, res.token_map) == PRE + "C:\\Users\\m.núñez\\x\n"
+
+
 def test_person_variant_past_the_account_end_keeps_the_person_token() -> None:
     # The /home/ pattern is ASCII-only and reads the account as "Y"; the person variant that
     # starts there runs past it, so the person hit wins and nothing is left in clear.

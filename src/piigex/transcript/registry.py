@@ -77,11 +77,12 @@ class ValueStore:
             self._entries[token] = ValueEntry(kind, value, tuple(aliases))
 
     # A USER token whose account is linked to a person. The map names the person's token
-    # only when that token was written too; the link never allocates one.
+    # only when that token was written too (note_person_token follows its record), and the
+    # link never allocates one.
     def link(self, token: str, person: int) -> None:
         self._links.setdefault(token, person)
 
-    def person_token(self, person: int, token: str) -> None:
+    def note_person_token(self, person: int, token: str) -> None:
         self._person_tokens.setdefault(person, token)
 
     def get(self, token: str) -> ValueEntry | None:
@@ -104,7 +105,7 @@ class ValueStore:
                 item["aliases"] = list(entry.aliases)
             pid = self._links.get(tok)
             person = self._person_tokens.get(pid) if pid is not None else None
-            if person is not None and person in self._entries:
+            if person is not None:
                 item["person"] = person
             tokens[tok] = item
         return {
@@ -881,24 +882,43 @@ class Registry:
             sm = _SUFFIX.match(text, h.end)
             if sm is not None and sm.group()[1:].islower():
                 h.end = sm.end()
-        # A person variant that starts where the account hit starts and runs past its end
-        # wins: the ASCII-only /home/ pattern reads "Y" in "/home/Yılmaz'dır/", and taking
-        # that account first would leave the rest of the name in clear.
-        if self._alias_re is not None:
-            alias_re = self._alias_re
-            account_ctx = [
-                h
-                for h in account_ctx
-                if (m := alias_re.match(text, h.start)) is None or m.end() <= h.end
-            ]
-        found = _accept(account_ctx, _SpanSet(occ))
+        # A cut account is handled as before the token split: a linked one is a person hit,
+        # any other is accepted after the person aliases.
+        first: list[_Hit] = []
+        later: list[_Hit] = []
+        for h in account_ctx:
+            if not self._cut_account(text, h):
+                first.append(h)
+            elif h.account is not None and h.account.person is not None:
+                first.append(_Hit(h.start, h.end, "person", (h.account.person,)))
+            else:
+                later.append(h)
+        found = _accept(first, _SpanSet(occ))
         clean: set[tuple[int, int]] = set()
         self._fill(text, _gaps(sorted(occ + _spans(found)), n), found, spread=False, clean=clean)
         taken = sorted(occ + _spans(found))
-        others = _accept(host_ctx, _SpanSet(taken))
+        others = _accept(later + host_ctx, _SpanSet(taken))
         found.extend(others)
         self._fill(text, _gaps(sorted(taken + _spans(others)), n), found, spread=True, clean=clean)
         return found
+
+    # An account hit is cut when the text goes on with a letter or digit (the ASCII-only
+    # /home/ pattern reads "m.n" in "/home/m.núñez/") or when a person variant that starts
+    # at a word start inside it runs past its end ("Yılmaz'dır" from the "Y" of
+    # "/home/Yılmaz'dır/"). Taking it first would leave the rest of the name in clear.
+    def _cut_account(self, text: str, h: _Hit) -> bool:
+        if h.end < len(text) and text[h.end].isalnum():
+            return True
+        alias_re = self._alias_re
+        if alias_re is None:
+            return False
+        for i in range(h.start, h.end):
+            if i > h.start and (text[i - 1].isalnum() or not text[i].isalnum()):
+                continue
+            m = alias_re.match(text, i)
+            if m is not None and m.end() > h.end:
+                return True
+        return False
 
     def _structural_hit(self, text: str) -> _Hit | None:
         if not text or TOKEN_RE.fullmatch(text):
@@ -978,7 +998,7 @@ class Registry:
             p = self.persons[pid]
             tok = "{{PERSON_" + str(token_map.get("person", p.key)) + "}}"
             values.record(tok, "person", p.name, p.aliases)
-            values.person_token(pid, tok)
+            values.note_person_token(pid, tok)
             return tok
         if h.kind == "user" and h.account is not None:
             tok = "{{USER_" + str(token_map.get("user", h.account.key)) + "}}"
