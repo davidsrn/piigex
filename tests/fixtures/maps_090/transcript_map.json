@@ -1,0 +1,42 @@
+{
+  "piigex_map": 1,
+  "tokens": {
+    "{{EMAIL_1}}": {
+      "kind": "intl_email",
+      "value": "ion.popescu@example.com"
+    },
+    "{{ES_DNI_1}}": {
+      "kind": "es_dni",
+      "value": "12345678Z"
+    },
+    "{{IBAN_1}}": {
+      "kind": "intl_iban",
+      "value": "DE89370400440532013000"
+    },
+    "{{PERSON_1}}": {
+      "aliases": [
+        "Ana",
+        "Ruiz"
+      ],
+      "kind": "person",
+      "value": "Ana Ruiz"
+    },
+    "{{PERSON_2}}": {
+      "aliases": [
+        "Ion",
+        "Popescu"
+      ],
+      "kind": "person",
+      "value": "Ion Popescu"
+    },
+    "{{PERSON_3}}": {
+      "aliases": [
+        "Marta",
+        "Núñez"
+      ],
+      "kind": "person",
+      "value": "Marta Núñez"
+    }
+  },
+  "warning": "Contains the original values. Keep it local."
+}

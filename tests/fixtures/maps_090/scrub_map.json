@@ -1,0 +1,22 @@
+{
+  "piigex_map": 1,
+  "tokens": {
+    "{{CREDIT_CARD_1}}": {
+      "kind": "intl_credit_card",
+      "value": "4111111111111111"
+    },
+    "{{EMAIL_1}}": {
+      "kind": "intl_email",
+      "value": "ana.ruiz@example.com"
+    },
+    "{{ES_DNI_1}}": {
+      "kind": "es_dni",
+      "value": "12345678Z"
+    },
+    "{{IBAN_1}}": {
+      "kind": "intl_iban",
+      "value": "ES9121000418450200051332"
+    }
+  },
+  "warning": "Contains the original values. Keep it local."
+}
