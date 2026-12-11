@@ -11,7 +11,7 @@ from typing import Any, NamedTuple
 from piigex._fold import FOLDABLE, View, fold_text
 from piigex._prefilter import CATEGORIES, plan_lanes, searchable, shape, stands_alone
 from piigex.detectors import as_list, check_active, check_selection, get_detectors
-from piigex.detectors.base import Detector
+from piigex.detectors.base import EOL, VALUE_CAP, Detector
 from piigex.strategies import _EXACT, Hash, Mask, _canonical, _digest_form
 from piigex.tokens import TokenMap
 from piigex.types import Match
@@ -165,9 +165,6 @@ def _gates(dets: list[Detector]) -> dict[str, tuple[re.Pattern[str], re.Pattern[
     return out
 
 
-_EOL = re.compile(r"[\r\n]")
-
-
 def _checked_spans(
     det: Detector,
     text: str,
@@ -179,7 +176,7 @@ def _checked_spans(
     # named group that took part and is not empty (in key: T = value, T and the
     # value), so a crash never leaves a value in clear. When only empty groups
     # took part, the span runs from the first of them to the line end, at most
-    # 4096 characters.
+    # VALUE_CAP characters.
     try:
         return det._value_spans(text, m, check, memo)
     except Exception:
@@ -190,8 +187,8 @@ def _checked_spans(
         if not took:
             return []
         start = min(s for s, _ in took)
-        eol = _EOL.search(text, start, start + 4096)
-        end = eol.start() if eol else min(start + 4096, len(text))
+        eol = EOL.search(text, start, start + VALUE_CAP)
+        end = eol.start() if eol else min(start + VALUE_CAP, len(text))
         return [(start, end, True, True)] if end > start else []
 
 
