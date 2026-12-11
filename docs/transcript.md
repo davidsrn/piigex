@@ -234,10 +234,10 @@ without the ending.
 Speaker labels that are the word for "user" or "assistant" in one of these languages
 ("Użytkownik:", "Asystent:", "Kullanıcı:", "Käyttäjä:", "Användare:", "Bruker:",
 "Utilizator:", also written without diacritics) count as role labels, like "User:". They
-never register as people. So do the assistant names Perplexity, Cursor, Qwen, Pi, Bing,
-Siri, Alexa, Jarvis and Bard: "Qwen:" stays in clear, and a greeting to one of them ("Hi
-Qwen,") registers nothing. A longer name that holds one ("Hi Siri Hansen,") still
-registers.
+never register as people. So do the assistant names Perplexity, Cursor and Qwen:
+"Qwen:" stays in clear, and a greeting to one of them ("Hi Qwen,") registers nothing.
+Assistant names that people also have, such as Siri, Alexa or Bard, are read as names,
+so a "Siri:" label can become a token.
 
 ## What is not redacted
 
@@ -489,11 +489,14 @@ only after the map.
   space after the colon (`User:Hi Ion,`), after a `> ` quote marker or a list bullet,
   after a WhatsApp-style `12/03/2026, 10:42 - Ana Ruiz:` prefix, or in the middle of a
   sentence (`Thanks, and hi Ion,`). Put the name on its own line or pass it with
-  `--name`.
+  `--name`. A label holding `/`, `@`, `=` or another sign is no label here, but file
+  and host names with a dot (`app.py:`, `workbox.local:`) can count as one.
 - Greetings use first names and labels use full names, so in `Ana Ruiz: Hi Ion,` and
   `Ion Popescu: Hi Ana,` with each label seen once, only "Ion" and "Ana" register and
-  the surnames stay in clear. A label seen at least twice, next to another label,
-  registers in full.
+  the surnames stay in clear. In a plain-text log, a label seen at least twice, next to
+  another label, registers in full. Labels inside JSON messages never register, so
+  `Marta Núñez: Hi Ion,` in a JSON message leaves "Núñez" in clear however often it
+  appears.
 - Inflected later mentions are not found. After "Nazywam się Anna Kowalska", the forms
   "Kowalskiej" and the vocative "Anno" stay; after "Olen Aino Virtanen", so does
   "Virtasen". A greeting in the vocative works the other way round: "Dobrý den, pane
