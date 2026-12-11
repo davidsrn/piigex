@@ -1,0 +1,142 @@
+"""How every command decodes its input and writes it back in the same encoding."""
+
+from __future__ import annotations
+
+import codecs
+import re
+
+from piigex.transcript.segments import TranscriptFormatError
+
+BOM = "\ufeff"
+ESCAPED = re.compile("[\udc80-\udcff]")
+UTF8_MULTIBYTE = re.compile(
+    rb"[\xc2-\xdf][\x80-\xbf]|\xe0[\xa0-\xbf][\x80-\xbf]|[\xe1-\xec\xee\xef][\x80-\xbf]{2}"
+    rb"|\xed[\x80-\x9f][\x80-\xbf]|\xf0[\x90-\xbf][\x80-\xbf]{2}"
+    rb"|[\xf1-\xf3][\x80-\xbf]{3}|\xf4[\x80-\x8f][\x80-\xbf]{2}"
+)
+# UTF-8 sequences that Windows-1252 text almost never produces: a 2-byte sequence
+# led by C2/C3 (Windows-1252 "Â"/"Ã" before a symbol) or any 3- or 4-byte sequence.
+# An uppercase accented letter before NBSP or a curly quote ("É\xa0", "É”") is a valid
+# 2-byte UTF-8 sequence too, so it is not taken as evidence of UTF-8.
+_UTF8_EVIDENT = re.compile(
+    rb"[\xc2\xc3][\x80-\xbf]|[\xe0-\xef][\x80-\xbf]{2}|[\xf0-\xf4][\x80-\xbf]{3}"
+)
+CP1252_NOTE = "input read as Windows-1252"
+MIXED_UTF8 = "utf-8+surrogateescape"
+_SOURCE_ENCODINGS = frozenset(
+    {"cp1252", MIXED_UTF8, "utf-16-le", "utf-16-be", "utf-32-le", "utf-32-be"}
+)
+_CP1252_FALLBACK_NOTE = (
+    "output has characters that do not exist in Windows-1252, so it was written as UTF-8"
+)
+NUL_ERROR = (
+    "input contains NUL characters: it is probably UTF-16 or UTF-32 without a byte "
+    "order mark, or binary. Convert it to UTF-8 first"
+)
+BOMS: tuple[tuple[bytes, str, int], ...] = (
+    (codecs.BOM_UTF32_LE, "utf-32-le", 4),
+    (codecs.BOM_UTF32_BE, "utf-32-be", 4),
+    (codecs.BOM_UTF16_LE, "utf-16-le", 2),
+    (codecs.BOM_UTF16_BE, "utf-16-be", 2),
+)
+
+
+def decode_bytes(data: bytes) -> tuple[str, str]:
+    # UTF-32 BOMs start with the UTF-16 ones, so they are checked first. UTF-8 is
+    # decoded with surrogateescape: stray bytes survive the round trip unchanged
+    # and the valid UTF-8 around them is still scanned.
+    for bom, encoding, width in BOMS:
+        if data.startswith(bom):
+            if len(data) % width:
+                raise TranscriptFormatError(
+                    f"input starts with a {encoding.upper()} byte order mark but its "
+                    f"length is not a multiple of {width} bytes"
+                )
+            try:
+                return data.decode(encoding), encoding
+            except UnicodeDecodeError as exc:
+                raise TranscriptFormatError(
+                    f"input is not valid {encoding.upper()} at byte {exc.start}"
+                ) from exc
+    try:
+        return data.decode("utf-8"), "utf-8"
+    except UnicodeDecodeError:
+        pass
+    # Invalid UTF-8 is scored: more invalid high bytes than valid multi-byte UTF-8
+    # sequences (a UTF-8 BOM does not count) means a Windows-1252 file, read as such
+    # so accented names match. Anything else is mixed: stray bytes are kept with
+    # surrogateescape and the audit checks them against a Windows-1252 reading.
+    mixed = data.decode("utf-8", errors="surrogateescape")
+    body = data[len(codecs.BOM_UTF8) :] if data.startswith(codecs.BOM_UTF8) else data
+    if len(ESCAPED.findall(mixed)) > len(UTF8_MULTIBYTE.findall(body)):
+        try:
+            return _decode_cp1252(data), "cp1252"
+        except UnicodeDecodeError:
+            pass
+    return mixed, MIXED_UTF8
+
+
+def _decode_cp1252(data: bytes) -> str:
+    if data.startswith(codecs.BOM_UTF8):
+        return BOM + data[len(codecs.BOM_UTF8) :].decode("cp1252")
+    return data.decode("cp1252")
+
+
+def encode_text(text: str, encoding: str) -> bytes:
+    if encoding in ("utf-8", MIXED_UTF8):
+        return text.encode("utf-8", errors="surrogateescape")
+    if encoding == "cp1252" and text.startswith(BOM):
+        return codecs.BOM_UTF8 + text[len(BOM) :].encode("cp1252")
+    return text.encode(encoding)
+
+
+def decode_as(data: bytes, source: object) -> tuple[str, str, str | None]:
+    # Decode a reply with the encoding the map recorded for the redacted input, so
+    # restore writes the values back the way the original file had them. A reply
+    # that is clearly in another encoding falls back to detection, with a note.
+    if isinstance(source, str) and source in _SOURCE_ENCODINGS:
+        bom = next((b for b, enc, _ in BOMS if data.startswith(b)), None)
+        if source == MIXED_UTF8:
+            if bom is None:
+                return data.decode("utf-8", errors="surrogateescape"), source, None
+        elif source == "cp1252":
+            body = data[len(codecs.BOM_UTF8) :] if data.startswith(codecs.BOM_UTF8) else data
+            if bom is None and not (_strict_utf8(body) and _UTF8_EVIDENT.search(body)):
+                try:
+                    return _decode_cp1252(data), source, None
+                except UnicodeDecodeError:
+                    pass
+        else:
+            expected = next(b for b, enc, _ in BOMS if enc == source)
+            if bom == expected:
+                try:
+                    return data.decode(source), source, None
+                except UnicodeDecodeError:
+                    pass
+        text, encoding = decode_bytes(data)
+        return (
+            text,
+            encoding,
+            f"the input is not {source} like the redacted file; its encoding was detected",
+        )
+    text, encoding = decode_bytes(data)
+    return text, encoding, None
+
+
+def _strict_utf8(data: bytes) -> bool:
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    return True
+
+
+def encode_output(text: str, encoding: str) -> tuple[bytes, str | None]:
+    # Windows-1252 output falls back to UTF-8 when a character does not fit, which
+    # can only come from a restored value: tokens are ASCII.
+    if encoding == "cp1252":
+        try:
+            return encode_text(text, "cp1252"), None
+        except UnicodeEncodeError:
+            return encode_text(text, "utf-8"), _CP1252_FALLBACK_NOTE
+    return encode_text(text, encoding), None
