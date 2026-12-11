@@ -21,6 +21,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `piigex_version` and `stdnum_version`. The new field does not change which token a
   value gets. `restore` reads maps with or without it, including maps written by 0.9.0,
   and ignores fields it does not know.
+- **A file argument for `scrub` and `scan`.** `piigex scrub IN` and `piigex scan IN`
+  read the file instead of standard input; `-` or no argument still reads standard
+  input. In Windows PowerShell 5, which has no `<` and re-encodes piped text as ASCII,
+  this is the way to pass a file without losing accents. `scrub` refuses `-o` or
+  `--map` when it is the input, as `transcript` does.
 
 ### Changed
 
@@ -42,6 +47,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   unknown region next to an opt-in-only region, reports them all in one message,
   unknown names first. The CLI message for unknown detectors now names its flag,
   `--detectors`. A `min_feasibility` that is not a string raises a `TypeError`.
+- `scrub` and `scan` decode their input as `transcript` does: UTF-16 and UTF-32 by
+  byte order mark, then UTF-8, then the Windows-1252 scoring. A file that reads as
+  Windows-1252 is read that way, so accented names match, with the note "input read
+  as Windows-1252", and `scrub` writes it back as Windows-1252 with the same bytes.
+  `scrub` writes UTF-16 and UTF-32 back in the same encoding, and `scrub --map`
+  records `source_encoding` for any input that is not plain UTF-8, so `restore`
+  gives back the original bytes. Plain UTF-8 input gives the same output as before.
+- `scrub` keeps a UTF-8 byte order mark in its output instead of dropping it. `scan`
+  offsets still count from after the mark.
+- `scrub --json` and `scan --json` also take UTF-16 or UTF-32 with a byte order mark.
+  The output of `scrub --json` is still UTF-8 without a mark.
+- Read and write errors name the path. A path that is a directory, or an output or
+  map whose directory does not exist, exits with status 2 before anything is read or
+  written, with messages such as `piigex: cannot write OUT: no such directory;
+  nothing written` and `piigex: cannot read map MAP: No such file or directory`, for
+  `scrub`, `scan`, `transcript` and `restore`. On Windows a directory used to give a
+  bare "Permission denied".
+- `--detectors ,` (a list made only of empty entries) now exits with status 2 and
+  `piigex: no detectors selected` for `scrub`, `scan` and `transcript` instead of
+  running the default set. `--detectors ""` still counts as not given.
+- File modes on POSIX. A new map is 0600, a new output follows the umask, an output
+  that is replaced keeps its mode, and a rollback puts the previous file back with its
+  previous mode instead of 0600.
 
 ### Fixed
 
@@ -53,6 +81,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Injected tags such as `<system-reminder>` are checked block by block, as for Claude
   Code. Tool results, images and messages from other roles (`system`, `tool`) stay
   machine.
+- **UTF-16 input to `scrub` and `scan`.** A file written by Windows PowerShell 5 `>`
+  or `Out-File` (UTF-16 with a byte order mark) was read as UTF-8, so nothing was
+  redacted and `scan` returned `[]`, with exit status 0. UTF-16 and UTF-32 with a byte
+  order mark are now read and written back as such. Input without a mark that is not
+  UTF-8 and has the NUL pattern of UTF-16 or UTF-32 now exits with status 2 instead
+  of passing through unredacted.
+- **Two byte order marks.** A transcript that starts with two U+FEFF, as Windows
+  PowerShell 5 writes when it pipes UTF-8, lost its first JSONL line to the text
+  reader. A name in that line stayed in clear and a session UUID was cut into tokens,
+  while the audit reported no failure. A leading run of byte order marks now counts as
+  one mark, is kept in the output and is skipped before parsing.
+- **Paths that differ only in case.** On macOS and other case-insensitive file systems
+  outside Windows, `-o out.json --map OUT.json` wrote the map and the output to one
+  file when neither existed yet. Such paths are now refused as the same file. In a
+  case-sensitive directory they are still two files.
 
 ## [0.9.0] - 2026-12-10
 
