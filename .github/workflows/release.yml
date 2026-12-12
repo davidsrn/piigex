@@ -46,7 +46,10 @@ jobs:
           import glob, sys, zipfile
           whl = glob.glob("dist/*.whl")[0]
           names = zipfile.ZipFile(whl).namelist()
-          missing = [f for f in ["LICENSE", "README.md", "py.typed"] if not any(f in n for n in names)]
+          missing = [f for f in ["LICENSE", "py.typed"] if not any(f in n for n in names)]
+          meta = zipfile.ZipFile(whl).read(next(n for n in names if n.endswith(".dist-info/METADATA"))).decode()
+          if "Description-Content-Type: text/markdown" not in meta or "\n# piigex\n" not in meta:
+              missing.append("README.md in METADATA")
           if missing:
               print("Missing from wheel:", missing)
               sys.exit(1)
