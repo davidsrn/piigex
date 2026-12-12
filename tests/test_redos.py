@@ -102,8 +102,8 @@ def test_scrubber_scan_is_linear(registry_results: dict[str, Result], job_id: st
 
 def test_harness_flags_hanging_patterns() -> None:
     jobs = [
-        Job("exponential_letters", PATTERN, r"(a+)+$"),
-        Job("exponential_digits", PATTERN, r"(\d+)*x"),
+        Job("exponential_letters", PATTERN, r"((a+)+)+$"),
+        Job("exponential_digits", PATTERN, r"((\d+)+)+x"),
         Job("polynomial", PATTERN, r"\d*\d*\d*x"),
     ]
     results = run_probes(jobs, workers=len(jobs), probe_timeout=2.0, cfg=Config(n=5_000))
