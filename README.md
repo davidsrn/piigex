@@ -260,23 +260,27 @@ modules under `src/piigex/detectors/<iso2>/`.
 
 ## Comparison
 
-Install sizes measured with `du -sh` against a clean venv (baseline pip/setuptools
-excluded), Python 3.13. Presidio spaCy model (`en_core_web_lg`, downloaded separately)
-adds a further 560 MB.
+Install sizes are how much site-packages grows when each library goes into a clean
+Python 3.13 venv, bytecode included, measured with `du` on 2026-12-12. Presidio's
+default analyzer also needs the spaCy model `en_core_web_lg`, a separate download of
+about 560 MB.
 
-| Library | Approach | Net install size | Structured IDs | Requires ML |
-|---------|----------|------------------|----------------|-------------|
-| **piigex** | regex + checksum | **~8.1 MB** | 127 (93 default + 34 opt-in) | No |
-| commonregex | regex only | ~6 KB | None | No |
-| piiregex | regex only | ~4 KB | None | No |
-| scrubadub | regex + optional NLP | ~335 MB | Limited (IBAN only) | Optional |
-| Microsoft Presidio | NLP + ML | ~200 MB + model | Via custom recognizers | Yes (default) |
+| Library | Approach | Net install size | Country-specific IDs | Requires ML |
+|---------|----------|------------------|----------------------|-------------|
+| **piigex** 1.0.0 | regex + checksum | **~8 MB** | 98 from 42 countries (85 on by default) | No |
+| commonregex 1.5.4 | regex only | ~40 KB | None | No |
+| piiregex 0.0.2 | regex only | ~40 KB | None | No |
+| scrubadub 2.0.1 | regex + optional NLP | ~340 MB | 5: US SSN and four UK IDs (SSN on by default) | Optional |
+| Presidio analyzer 2.2.366 | NLP + regex + checksum | ~215 MB + model | 76 from 18 countries (6 on by default for English) | Yes (default) |
 
-Size breakdown for piigex: in a fresh venv, the 1.0.0 wheel installs 2.4 MB for piigex
-including bytecode, plus 5.6 MB for `python-stdnum` 2.2, about 8.1 MB in total. scrubadub 2.x
-pulls in scipy, numpy, scikit-learn, phonenumbers, faker, nltk, regex, and dateparser
-as transitive dependencies. Most of its install weight is
-that ML/data stack, not the detection code.
+Country-specific IDs exclude emails, phone numbers, IP addresses, credit cards and
+secrets; most of these libraries detect some of those too. Presidio reaches further
+outside Europe (India, Korea and South Africa, for example). In the EU, piigex covers
+24 member states and Presidio covers six.
+
+piigex's 8 MB is 2.4 MB for piigex itself and 5.6 MB for `python-stdnum` 2.2.
+scrubadub 2.x pulls in scipy, numpy, scikit-learn, phonenumbers, faker, nltk, regex
+and dateparser, and that ML and data stack accounts for most of its size.
 
 Throughput: the default `Scrubber().clean` ran at a median of 3.5 MB/s on a 10 MB mixed
 corpus, and 1.8 MB/s with all 127 detectors on. These are the medians of three runs
