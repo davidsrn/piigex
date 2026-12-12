@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The author email in the package metadata is now davidsrnfire@gmail.com.
+
 ## [1.0.0] - 2026-12-12
 
 First stable release. [docs/stability.md](docs/stability.md) says what every 1.x
