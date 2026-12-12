@@ -18,7 +18,7 @@ touch src/piigex/detectors/xx/__init__.py
 ```
 
 `intl/` is reserved for identifiers that aren't tied to one country (IBAN,
-BIC, credit card, email, IP addresses, MAC, EU VAT).
+BIC, credit card, email, IP addresses, MAC, EU VAT, E.164 phone numbers).
 
 ## 2. Write the detector module
 

@@ -79,7 +79,7 @@ piigex.clean_json(payload)
 for m in piigex.scan_json(payload):
     print(f"{m.path}: {m.name}")
 # user.email: intl_email
-# user.iban:  intl_iban
+# user.iban: intl_iban
 ```
 
 The CLI exposes the same behaviour with `--json`:
@@ -261,14 +261,14 @@ adds a further 560 MB.
 
 | Library | Approach | Net install size | Structured IDs | Requires ML |
 |---------|----------|------------------|----------------|-------------|
-| **piigex** | regex + checksum | **~7.7 MB** | 127 (93 default + 34 opt-in) | No |
+| **piigex** | regex + checksum | **~8.1 MB** | 127 (93 default + 34 opt-in) | No |
 | commonregex | regex only | ~6 KB | None | No |
 | piiregex | regex only | ~4 KB | None | No |
 | scrubadub | regex + optional NLP | ~335 MB | Limited (IBAN only) | Optional |
 | Microsoft Presidio | NLP + ML | ~200 MB + model | Via custom recognizers | Yes (default) |
 
-Size breakdown for piigex: in a fresh venv, the 0.9.0 wheel installs 2.2 MB for piigex
-including bytecode, plus 5.5 MB for `python-stdnum` 2.2, about 7.7 MB in total. scrubadub 2.x
+Size breakdown for piigex: in a fresh venv, the 1.0.0 wheel installs 2.4 MB for piigex
+including bytecode, plus 5.6 MB for `python-stdnum` 2.2, about 8.1 MB in total. scrubadub 2.x
 pulls in scipy, numpy, scikit-learn, phonenumbers, faker, nltk, regex, and dateparser
 as transitive dependencies. Most of its install weight is
 that ML/data stack, not the detection code.

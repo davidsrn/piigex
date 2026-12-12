@@ -118,7 +118,7 @@ commands, flags and exit codes.
   follows `=`, and inside an argument list when a letter or an opening bracket does. A
   value whose bracket or quote is still open at the end of the line is redacted whole.
   - Accepted over-redaction: a string passed by keyword is judged, so
-    `Field(..., description="Your password")` loses `Your password`.
+    `password = Field(..., description="Your password")` loses `Your password`.
   - Accepted leak: strings on the lines after an open bracket are not read, so
     `default="hunter22"` on the line after `Field(` stays.
   - A plain word at the start of the value (not followed by `(`, or by `[` holding a

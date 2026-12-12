@@ -323,7 +323,7 @@ keeps its `)`.
   `key = value`, and `T` is redacted too unless it is one of the types above.
   `password: str = "hunter22"` becomes `password: str = "{{SECRETS_ASSIGNMENT_1}}"`.
 
-`password` is no longer a placeholder here: `password=password` is redacted.
+`password` does not count as a placeholder here, so `password=password` is redacted.
 
 A value that is an expression rather than one quoted string is read string by string.
 Each quoted string in it is judged as if it stood alone after the key, and the code
@@ -357,7 +357,7 @@ and `c ? a : b`.
   when a closing bracket does not match the open one: `password = f("a"] "hunter22")`
   becomes `password = {{SECRETS_ASSIGNMENT_1}}`.
 - A plain word at the start of the value, one not followed by `(`, or by `[` holding a
-  quoted string, keeps the redaction it had before this change, whatever follows it.
+  quoted string, is redacted the same way it is without an expression, whatever follows it.
   In prose that word is often the secret, so `password: hunter22 -> "new pass"` redacts
   both, `password: hunter22[0] + "abcd5678"` redacts `hunter22[0]` and the string, and
   `password = PREFIX + "hunter22"` becomes
@@ -383,8 +383,8 @@ word:
 - `api_key=api_key`, `auth: AuthConfig` and `def f(api_key=api_key):` lose the value
   after the key, `api_key):` included in the last one.
 - A string passed by keyword to a call is judged like any other, so
-  `Field(..., description="Your password")` loses `Your password`, and
-  `getpass(prompt="Password: ")` loses `Password: `.
+  `password = Field(..., description="Your password")` loses `Your password`, and
+  `password = getpass(prompt="Password: ")` loses `Password: `.
 
 Strings on the lines after an open bracket are not read. In
 
@@ -569,8 +569,7 @@ only after the map.
   `bank` also appear in coding prose, so `Swift PACKAGES and SETTINGS` redacts both
   words. The gate reads each value on its own: in
   `{"bic": "DEUTDEFF", "note": "pay to DEUTDEFF"}` the value under `bic` is redacted
-  and the same code in `note` is not. Both limits hold for now and will be
-  revisited with the transcript precision profile.
+  and the same code in `note` is not.
 - Names need an anchor (see above). Pass people who are only mentioned with `--name`
   or a names file.
 - A greeting is read at the start of a line or right after a speaker label of one to
