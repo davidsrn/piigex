@@ -206,7 +206,11 @@ def _cmd_scrub(args: argparse.Namespace) -> int:
         if json_error:
             _err(f"{json_error}; nothing written")
             return 2
-        result = json.dumps(scrubber.clean_json(obj, token_map=tm))
+        try:
+            result = json.dumps(scrubber.clean_json(obj, token_map=tm))
+        except RecursionError:
+            _err("invalid JSON input: nesting too deep; nothing written")
+            return 2
     else:
         if encoding == "cp1252":
             _err(f"note: {CP1252_NOTE}")
@@ -294,7 +298,11 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         if json_error:
             _err(json_error)
             return 2
-        matches = scrubber.scan_json(obj)
+        try:
+            matches = scrubber.scan_json(obj)
+        except RecursionError:
+            _err("invalid JSON input: nesting too deep")
+            return 2
     else:
         # Offsets count code points after the byte order mark run.
         matches = scrubber.scan(text[len(bom_run(text)) :])
