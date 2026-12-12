@@ -38,11 +38,11 @@ commands, flags and exit codes.
 - With `validate=False`, `secrets_assignment` no longer redacts the code around the
   strings of an expression value (`os.getenv(` in `password = os.getenv("PW")`); the
   strings themselves are judged as described under Fixed.
-- The python-stdnum requirement is now `>=1.20,<3`, so a future python-stdnum 3 with
+- The python-stdnum requirement is now `>=2.2,<3`, so a future python-stdnum 3 with
   breaking changes is not installed by accident.
 - Python 3.14 is supported and listed in the classifiers.
 - CI runs the tests on Ubuntu, macOS and Windows with Python 3.10 to 3.14, plus one run
-  with the oldest supported python-stdnum (1.20). Lint, format check and mypy run once
+  with the oldest supported python-stdnum (2.2). Lint, format check and mypy run once
   with pinned versions, and the coverage report is kept as an XML artifact. A release
   runs the same CI, checks that the tag matches the version in pyproject.toml, and
   installs the built wheel in a fresh environment for a scrub, transcript and restore
