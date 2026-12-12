@@ -59,7 +59,7 @@ not valid UTF-8 is scored: a file that reads as Windows-1252 is read that way, s
 accented names match. `scrub` (like `transcript`) then prints
 `piigex: note: input read as Windows-1252` on stderr; `scan` prints no note. Otherwise the bytes that are not UTF-8 are kept as they are. `scrub` writes the
 output in the input's encoding, with the same byte order mark, so only the identifiers
-change. A UTF-8 byte order mark is kept too (earlier versions dropped it). A leading run
+change. A UTF-8 byte order mark is kept too. A leading run
 of byte order marks counts as one mark and is kept as it is. Line endings are kept.
 Input of at least 8 bytes without a UTF-16 or UTF-32 byte order mark, where more than
 half of the bytes at one position in every 2 or every 4 are NUL (UTF-16 or UTF-32
@@ -203,8 +203,8 @@ piigex scan notes.txt
 
 PowerShell 7 (`pwsh`) pipes keep the accents, and
 `cmd /c "piigex scrub < notes.txt > out.txt"` passes the bytes through unchanged. In
-PowerShell 5 always write with `-o OUT`, because `>` and `|` re-encode piigex's output
-too. piigex reads UTF-16 files, which is what PowerShell 5 `>` and `Out-File` write, and
+PowerShell 5 always write `scrub` and `transcript` output with `-o OUT`, because `>` and
+`|` re-encode piigex's output too (`scan` output is ASCII JSON, so it is safe). piigex reads UTF-16 files, which is what PowerShell 5 `>` and `Out-File` write, and
 writes them back as UTF-16 with the same byte order mark.
 
 ## Exit codes

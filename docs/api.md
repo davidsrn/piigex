@@ -68,12 +68,13 @@ so pass a list. An entry that is not a string raises `TypeError`, as does a
 works.
 
 A region whose detectors are all opt-in adds nothing to the default set. Naming
-one in `regions` therefore raises `ValueError`, and the message lists its
-detectors so you can name them in `detectors=[...]`:
+one in `regions` therefore raises a `ValueError` (the `SelectionError` subclass from
+`piigex.detectors`; catch `ValueError`), and the message lists its detectors so you can
+name them in `detectors=[...]`:
 
 ```python
 Scrubber(regions=["es", "il"])
-# ValueError: region(s) with only opt-in detectors: 'il' (il_idnr); name them with detectors=[...]
+# SelectionError: region(s) with only opt-in detectors: 'il' (il_idnr); name them with detectors=[...]
 Scrubber(detectors=["il_idnr"])  # fine
 ```
 
@@ -298,8 +299,8 @@ files and runs, so two exports redacted with the same key can still be joined on
 redacted column:
 
 ```python
-s = Scrubber(strategy=Hash(key=key))  # key: bytes, at least 16 of them
-s.clean("DNI 12345678Z")  # -> "DNI {{ES_DNI_3fa9c0d1e2b4}}" (digest depends on the key)
+s = Scrubber(strategy=Hash(key=b"sixteen byte key"))  # key: bytes, at least 16 of them
+s.clean("DNI 12345678Z")  # -> "DNI {{ES_DNI_f0369c07c964}}" (digest depends on the key)
 ```
 
 The digest is the first `length` hex characters of HMAC-SHA256 over a canonical form
@@ -513,9 +514,11 @@ from piigex import TranscriptRedactor, restore
 
 r = TranscriptRedactor(
     names=["Marta Núñez"], self_identity=False, redact_remotes=False,
-    detectors=None, exclude=None, regions=None, prefer=None, secrets=True,
+    detectors=None, exclude=None, regions=None, prefer=None, secrets=True, keep=(),
 )
 result = r.redact_file("session.jsonl")  # or redact_text(s), redact_bytes(b), redact_json(obj)
+# redact_text, redact_bytes and redact_file take format= ("auto", the default, "jsonl", "json" or "text");
+# redact_text and redact_bytes also take filename= to help detect the format
 result.text        # redacted output in the input's format
 result.token_map   # the map file content as a dict
 result.report      # counts, audit failures and warnings, notes

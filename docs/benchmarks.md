@@ -59,7 +59,7 @@ text, and every value in them is fictional.
 
 ## Results
 
-### 0.9.0, 10 MB corpus
+### 10 MB corpus (last measured on 0.9.0)
 
 Measured on 2026-12-10 on a slow Windows 11 virtual machine, Python 3.13.
 `python scripts/bench.py` was run three times with its default settings: the 10 MB

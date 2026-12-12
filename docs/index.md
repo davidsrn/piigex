@@ -65,7 +65,7 @@ Command line:
 
 ```sh
 echo "DNI 12345678Z and IBAN GB29NWBK60161331926819" | piigex scrub
-# -> "DNI {{ES_DNI}} and IBAN {{IBAN}}"
+# -> DNI {{ES_DNI}} and IBAN {{IBAN}}
 ```
 
 For region-scoped scrubbing, stable tokens, persistent token maps, and
