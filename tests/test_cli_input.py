@@ -90,9 +90,10 @@ def test_invalid_json_exits_2(cli: Any, command: str, payload: bytes) -> None:
     assert "Traceback" not in r.err
 
 
+@pytest.mark.parametrize("depth", [5_000, 100_000])
 @pytest.mark.parametrize("command", ["scrub", "scan"])
-def test_too_deep_json_exits_2(cli: Any, command: str) -> None:
-    r = cli([command, "--json"], b"[" * 100_000 + b"]" * 100_000)
+def test_too_deep_json_exits_2(cli: Any, command: str, depth: int) -> None:
+    r = cli([command, "--json"], b"[" * depth + b"]" * depth)
     assert r.code == 2
     assert r.err == "piigex: invalid JSON input: nesting too deep" + (
         "; nothing written\n" if command == "scrub" else "\n"
