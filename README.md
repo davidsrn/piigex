@@ -1,5 +1,10 @@
 # piigex
 
+[![tests](https://img.shields.io/github/actions/workflow/status/davidsrn/piigex/ci.yml?branch=main&logo=github&label=tests)](https://github.com/davidsrn/piigex/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/piigex)](https://pypi.org/project/piigex/)
+[![Python](https://img.shields.io/pypi/pyversions/piigex)](https://pypi.org/project/piigex/)
+[![license](https://img.shields.io/github/license/davidsrn/piigex)](https://github.com/davidsrn/piigex/blob/main/LICENSE)
+
 A small PII detection and redaction library for structured identifiers. It uses regex
 plus checksum validation. It needs no ML model or NLP pipeline, and its only runtime
 dependency is `python-stdnum`.
