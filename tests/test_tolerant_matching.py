@@ -16,6 +16,7 @@ import unicodedata
 from typing import Any
 
 import pytest
+from _redos_harness import Config, _check_growth, repeat
 from test_es import _nie
 from test_prefilter import TEXTS
 
@@ -23,6 +24,7 @@ from piigex import Scrubber, TokenMap, clean, restore, scan
 from piigex.cli import main
 from piigex.detectors import _REGISTRY, register
 from piigex.detectors.base import Detector
+from piigex.presets import SECRET_DETECTORS
 from piigex.strategies import Hash, Mask
 from piigex.transcript import capture
 from piigex.transcript.capture import SelfIdentity
@@ -307,3 +309,302 @@ def test_value_group_over_floor_matches_masks_a_fixed_run(stubs: list[str]) -> N
     text = "password=QQ-RR\u200bSS ok"
     assert [m.name for m in frag.scan(text)] == ["secrets_assignment"]
     assert frag.clean(text) == "password=******** ok"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected_clean", "expected_val"),
+    [
+        ("DB_PASS\u200bWORD=hunter22", "DB_PASS\u200bWORD={{SECRETS_ASSIGNMENT}}", "hunter22"),
+        ("DB_PASSWORD\uff1dhunter22", "DB_PASSWORD\uff1d{{SECRETS_ASSIGNMENT}}", "hunter22"),
+        (
+            "DB_PASSWORD\uff1d\uff02hunter22\uff02",
+            "DB_PASSWORD\uff1d\uff02{{SECRETS_ASSIGNMENT}}\uff02",
+            "hunter22",
+        ),
+        (
+            "DB_PASSWORD\uff1d\uff02correct horse\uff02",
+            "DB_PASSWORD\uff1d\uff02{{SECRETS_ASSIGNMENT}}\uff02",
+            "correct horse",
+        ),
+        (
+            "DB_PASSWORD\uff1d\uff07hunter22\uff07",
+            "DB_PASSWORD\uff1d\uff07{{SECRETS_ASSIGNMENT}}\uff07",
+            "hunter22",
+        ),
+        (
+            "DB_PASSWORD\u00a0=\u00a0hunter22",
+            "DB_PASSWORD\u00a0=\u00a0{{SECRETS_ASSIGNMENT}}",
+            "hunter22",
+        ),
+        (
+            "DB_PASSWORD\u00a0= hunter22",
+            "DB_PASSWORD\u00a0= {{SECRETS_ASSIGNMENT}}",
+            "hunter22",
+        ),
+        (
+            "DB_PASSWORD=hunter22\u200b",
+            "DB_PASSWORD={{SECRETS_ASSIGNMENT}}",
+            "hunter22\u200b",
+        ),
+        (
+            "DB_PASSWORD=\u200bhunter22",
+            "DB_PASSWORD={{SECRETS_ASSIGNMENT}}",
+            "\u200bhunter22",
+        ),
+        (
+            'DB_PASSWORD="\u200bhunter22\u200b"',
+            'DB_PASSWORD="{{SECRETS_ASSIGNMENT}}"',
+            "\u200bhunter22\u200b",
+        ),
+    ],
+)
+def test_assignment_folds_keys_operators_quotes_and_spaces(
+    text: str, expected_clean: str, expected_val: str
+) -> None:
+    s = Scrubber(detectors=list(SECRET_DETECTORS))
+    matches = [m for m in s.scan(text) if m.valid]
+    assert len(matches) == 1
+    m = matches[0]
+    assert (m.name, m.value, m.valid) == ("secrets_assignment", expected_val, True)
+    assert m.value == text[m.start : m.end]
+    assert s.clean(text) == expected_clean
+
+    tm = TokenMap()
+    stable = Scrubber(detectors=list(SECRET_DETECTORS), stable_tokens=True, token_map=tm)
+    out = stable.clean(text)
+    assert out == expected_clean.replace("{{SECRETS_ASSIGNMENT}}", "{{SECRETS_ASSIGNMENT_1}}")
+    assert restore(out, tm.to_map()) == text
+
+    masked = Scrubber(detectors=list(SECRET_DETECTORS), strategy=Mask(keep=2)).clean(text)
+    assert masked == text[: m.start] + "********" + text[m.end :]
+
+    htm = TokenMap()
+    hash_s = Scrubber(detectors=list(SECRET_DETECTORS), strategy=Hash(key=KEY), token_map=htm)
+    hashed = hash_s.clean(text)
+    digest = hmac.new(KEY, expected_val.encode("utf-8"), hashlib.sha256).hexdigest()[:12]
+    assert hashed == expected_clean.replace(
+        "{{SECRETS_ASSIGNMENT}}", f"{{{{SECRETS_ASSIGNMENT_{digest}}}}}"
+    )
+    assert restore(hashed, htm.to_map()) == text
+
+
+@pytest.mark.parametrize(
+    ("text", "expected_vals", "expected_clean"),
+    [
+        (
+            "DB_PASSWORD=\uff02correct horse\uff02",
+            ["\uff02", "correct horse"],
+            "DB_PASSWORD={{SECRETS_ASSIGNMENT}}{{SECRETS_ASSIGNMENT}}\uff02",
+        ),
+        (
+            "DB_PASSWORD=\uff02hunter22\uff02",
+            ["\uff02", "hunter22", "\uff02"],
+            "DB_PASSWORD={{SECRETS_ASSIGNMENT}}{{SECRETS_ASSIGNMENT}}{{SECRETS_ASSIGNMENT}}",
+        ),
+        (
+            "DB_PASSWORD=\u00a0hunter22",
+            ["\u00a0", "hunter22"],
+            "DB_PASSWORD={{SECRETS_ASSIGNMENT}}{{SECRETS_ASSIGNMENT}}",
+        ),
+        (
+            "DB_PASSWORD=hunter22\u00a0next",
+            ["hunter22", "\u00a0next"],
+            "DB_PASSWORD={{SECRETS_ASSIGNMENT}}{{SECRETS_ASSIGNMENT}}",
+        ),
+    ],
+)
+def test_assignment_preserves_floor_invariant_with_ascii_equals(
+    text: str, expected_vals: list[str], expected_clean: str
+) -> None:
+    s = Scrubber(detectors=list(SECRET_DETECTORS))
+    matches = [m for m in s.scan(text) if m.valid]
+    assert [m.value for m in matches] == expected_vals
+    assert all(m.value == text[m.start : m.end] for m in matches)
+    assert s.clean(text) == expected_clean
+
+    tm = TokenMap()
+    out = Scrubber(detectors=list(SECRET_DETECTORS), stable_tokens=True, token_map=tm).clean(text)
+    assert restore(out, tm.to_map()) == text
+
+    masked = Scrubber(detectors=list(SECRET_DETECTORS), strategy=Mask(keep=2)).clean(text)
+    assert masked == text[: matches[0].start] + "********" * len(matches) + text[matches[-1].end :]
+
+    htm = TokenMap()
+    hash_s = Scrubber(detectors=list(SECRET_DETECTORS), strategy=Hash(key=KEY), token_map=htm)
+    hashed = hash_s.clean(text)
+    assert restore(hashed, htm.to_map()) == text
+
+
+def test_assignment_hash_uses_exact_raw_value() -> None:
+    s = Scrubber(detectors=list(SECRET_DETECTORS), strategy=Hash(key=KEY))
+    plain = s.clean("DB_PASSWORD=hunter22")
+    zwsp_key = s.clean("DB_PASS\u200bWORD=hunter22")
+    fw_op = s.clean("DB_PASSWORD\uff1dhunter22")
+    zwsp_val = s.clean("DB_PASSWORD=hun\u200bter22")
+    digest_plain = hmac.new(KEY, b"hunter22", hashlib.sha256).hexdigest()[:12]
+    digest_zwsp = hmac.new(KEY, "hun\u200bter22".encode(), hashlib.sha256).hexdigest()[:12]
+    assert digest_plain != digest_zwsp
+    assert plain == f"DB_PASSWORD={{{{SECRETS_ASSIGNMENT_{digest_plain}}}}}"
+    assert zwsp_key == f"DB_PASS\u200bWORD={{{{SECRETS_ASSIGNMENT_{digest_plain}}}}}"
+    assert fw_op == f"DB_PASSWORD\uff1d{{{{SECRETS_ASSIGNMENT_{digest_plain}}}}}"
+    assert zwsp_val == f"DB_PASSWORD={{{{SECRETS_ASSIGNMENT_{digest_zwsp}}}}}"
+
+
+def test_assignment_mask_consistent_with_merge_grouped_for_folded_keys() -> None:
+    iban = "DE89370400440532013000"
+    for text in (f"DB_PASS\u200bWORD={iban}", f"DB_PASSWORD\uff1d{iban}"):
+        s = Scrubber(detectors=["secrets_assignment", "intl_iban"], strategy="mask")
+        assert [(m.name, m.value) for m in s.scan(text)] == [("intl_iban", iban)]
+        assert s.clean(text) == text[: -len(iban)] + "********"
+
+
+def test_assignment_validate_false_nested_foldable() -> None:
+    text = 'TOKEN="{pass\u200bword=hunter22}"'
+    assert (
+        Scrubber(detectors=["secrets_assignment"], validate=True).clean(text)
+        == 'TOKEN="{pass\u200bword={{SECRETS_ASSIGNMENT}}}"'
+    )
+    assert (
+        Scrubber(detectors=["secrets_assignment"], validate=False).clean(text)
+        == 'TOKEN="{{SECRETS_ASSIGNMENT}}"'
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "expected_val", "expected_clean"),
+    [
+        (
+            "postgres://admin:s3cr3t\u200b@db.internal:5432/prod",
+            "admin:s3cr3t\u200b",
+            "postgres://{{SECRETS_URL_CREDENTIALS}}@db.internal:5432/prod",
+        ),
+        (
+            "postgres://\u200badmin:s3cr3t@db.internal:5432/prod",
+            "\u200badmin:s3cr3t",
+            "postgres://{{SECRETS_URL_CREDENTIALS}}@db.internal:5432/prod",
+        ),
+        (
+            "postgres://admin:s3cr3t\u00ad@db.internal:5432/prod",
+            "admin:s3cr3t\u00ad",
+            "postgres://{{SECRETS_URL_CREDENTIALS}}@db.internal:5432/prod",
+        ),
+        (
+            "postgres://\u200badmin:s3cr3t\u00ad@db.internal:5432/prod",
+            "\u200badmin:s3cr3t\u00ad",
+            "postgres://{{SECRETS_URL_CREDENTIALS}}@db.internal:5432/prod",
+        ),
+    ],
+)
+def test_url_credentials_boundary_removed_chars_single_match(
+    text: str, expected_val: str, expected_clean: str
+) -> None:
+    s = Scrubber(detectors=list(SECRET_DETECTORS))
+    matches = s.scan(text)
+    assert len(matches) == 1
+    m = matches[0]
+    assert (m.name, m.value, m.valid) == ("secrets_url_credentials", expected_val, True)
+    assert m.value == text[m.start : m.end]
+    assert s.clean(text) == expected_clean
+
+    tm = TokenMap()
+    stable = Scrubber(detectors=list(SECRET_DETECTORS), stable_tokens=True, token_map=tm)
+    out = stable.clean(text)
+    assert out == expected_clean.replace(
+        "{{SECRETS_URL_CREDENTIALS}}", "{{SECRETS_URL_CREDENTIALS_1}}"
+    )
+    assert len(tm.to_map()["tokens"]) == 1
+    assert restore(out, tm.to_map()) == text
+
+    masked = Scrubber(detectors=list(SECRET_DETECTORS), strategy=Mask(keep=2)).clean(text)
+    assert masked == text[: m.start] + "********" + text[m.end :]
+
+    digest = hmac.new(KEY, expected_val.encode("utf-8"), hashlib.sha256).hexdigest()[:12]
+    hashed = Scrubber(detectors=list(SECRET_DETECTORS), strategy=Hash(key=KEY)).clean(text)
+    assert hashed == expected_clean.replace(
+        "{{SECRETS_URL_CREDENTIALS}}", f"{{{{SECRETS_URL_CREDENTIALS_{digest}}}}}"
+    )
+
+
+class _BridgePart(_Stub):
+    name = "_test_bridge_part"
+    token = "BPART"
+    pattern = re.compile(r"AA\d{2}", re.ASCII)
+
+
+class _BridgeWhole(_Stub):
+    name = "_test_bridge_whole"
+    token = "BWHOLE"
+    region = "secrets"
+    pattern = re.compile(r"(?:\u200b)?AA\d{2}\u200bAA\d{2}(?:\u200b)?", re.ASCII)
+
+
+class _BridgeSpanFolded(_Stub):
+    name = "_test_bridge_span_folded"
+    token = "BSF"
+    pattern = re.compile(r"AA\d{2}BB\d{2}", re.ASCII)
+
+
+class _LeftSecretFloor(_Stub):
+    name = "_test_left_secret"
+    token = "LSEC"
+    region = "secrets"
+    pattern = re.compile(r"\u200bAA\d{2}", re.ASCII)
+
+
+class _RightSecretFloor(_Stub):
+    name = "_test_right_secret"
+    token = "RSEC"
+    region = "secrets"
+    pattern = re.compile(r"BB\d{2}\u200b", re.ASCII)
+
+
+def test_merge_floor_widens_bridging_and_keeps_fixed_mask() -> None:
+    dets: list[Detector] = [
+        _BridgePart(),
+        _BridgeWhole(),
+        _BridgeSpanFolded(),
+        _LeftSecretFloor(),
+        _RightSecretFloor(),
+    ]
+    for d in dets:
+        register(d)
+    try:
+        bridge_text = "\u200bAA11\u200bAA22\u200b"
+        bs = Scrubber(detectors=["_test_bridge_part", "_test_bridge_whole"], strategy=Mask(keep=2))
+        b_matches = [(m.name, m.start, m.end, m.value) for m in bs.scan(bridge_text)]
+        assert b_matches == [
+            ("_test_bridge_part", 0, 6, "\u200bAA11\u200b"),
+            ("_test_bridge_part", 6, 11, "AA22\u200b"),
+        ]
+        assert bs.clean(bridge_text) == "****************"
+
+        two_sides = "\u200bAA11BB22\u200b"
+        ts = Scrubber(
+            detectors=["_test_bridge_span_folded", "_test_left_secret", "_test_right_secret"],
+            strategy=Mask(keep=2),
+        )
+        t_matches = [(m.name, m.start, m.end, m.value) for m in ts.scan(two_sides)]
+        assert t_matches == [("_test_bridge_span_folded", 0, 10, "\u200bAA11BB22\u200b")]
+        assert ts.clean(two_sides) == "********"
+    finally:
+        for d in dets:
+            _REGISTRY.pop(d.name, None)
+
+
+@pytest.mark.parametrize(
+    ("label", "make"),
+    [
+        ("zwsp_key_fw_eq", lambda n: repeat("DB_PASS\u200bWORD\uff1d", n)),
+        ("zwsp_eq_repeat", lambda n: repeat("password\u200b=", n)),
+        ("nbsp_eq_repeat", lambda n: repeat("password\u00a0=\u00a0", n)),
+        ("zwsp_key_long", lambda n: "DB_PASS" + "\u200b" * n + "WORD=hunter22"),
+        ("zwsp_val_interleaved", lambda n: "DB_PASSWORD=" + repeat("a\u200b", n)),
+    ],
+)
+def test_assignment_foldable_redos_is_linear(label: str, make: Any) -> None:
+    s = Scrubber(detectors=["secrets_assignment"])
+    cfg = Config(n=5_000)
+    ok, small, large, ts, tl = _check_growth(
+        s.scan, make, cfg.n, cfg.scrubber_slack_s, cfg, lambda: None
+    )
+    assert ok, f"{label}: t({small})={ts:.4f}s t({large})={tl:.4f}s"

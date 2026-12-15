@@ -8,7 +8,7 @@ from collections.abc import Callable
 from functools import lru_cache, partial
 from typing import Any, NamedTuple
 
-from piigex._fold import FOLDABLE, View, fold_text
+from piigex._fold import _GONE, FOLDABLE, View, fold_text
 from piigex._prefilter import CATEGORIES, plan_lanes, searchable, shape, stands_alone
 from piigex.detectors import as_list, check_active, check_selection, get_detectors
 from piigex.detectors.base import EOL, VALUE_CAP, Detector
@@ -390,6 +390,25 @@ class Scrubber:
         return m.valid or not self._validate
 
     def _grouped_candidates(self, text: str) -> list[Match]:
+        if text.isascii() or FOLDABLE.search(text) is None:
+            return self._scan_grouped_text(text)
+        view = View(text).fold()
+        span = view.span
+        folded: list[Match] = []
+        for m in self._scan_grouped_text(view.text):
+            s, e = span(m.start, m.end)
+            folded.append(Match(m.name, m.token, s, e, text[s:e], m.valid))
+        folded.sort(key=lambda m: (m.start, -m.end))
+        floor = self._scan_grouped_text(text)
+        merged, _ = self._merge_floor(
+            text,
+            self._resolve_grouped(folded),
+            self._resolve_grouped(floor, keep_weak=False),
+        )
+        merged.sort(key=lambda m: (m.start, -m.end))
+        return merged
+
+    def _scan_grouped_text(self, text: str) -> list[Match]:
         out: list[Match] = []
         for det in self._grouped:
             check = partial(_checked, det.validate)
@@ -408,6 +427,35 @@ class Scrubber:
                     # (TOKEN="{password=...}") is still found.
                     if not valid and dm.start() < s < pos:
                         pos = s
+        out.sort(key=lambda m: (m.start, -m.end))
+        return out
+
+    def _resolve_grouped(self, cands: list[Match], *, keep_weak: bool = True) -> list[Match]:
+        strong = self._strong
+        kept_strong: list[Match] = []
+        end = -1
+        last_empty = -1
+        for m in cands:
+            if not strong(m):
+                continue
+            if m.start < end or (m.start == m.end == last_empty):
+                continue
+            kept_strong.append(m)
+            if m.start == m.end:
+                last_empty = m.start
+            else:
+                end = m.end
+        if not keep_weak or len(kept_strong) == len(cands):
+            return kept_strong
+        s_ends = [m.end for m in kept_strong]
+        out = list(kept_strong)
+        for m in cands:
+            if strong(m):
+                continue
+            i = bisect_right(s_ends, m.start)
+            if i < len(kept_strong) and _overlaps(m, kept_strong[i]):
+                continue
+            out.append(m)
         out.sort(key=lambda m: (m.start, -m.end))
         return out
 
@@ -496,52 +544,91 @@ class Scrubber:
     def _merge_floor(
         self, text: str, folded: list[Match], floor: list[Match]
     ) -> tuple[list[Match], frozenset[tuple[int, int]]]:
-        # Both lists are sorted and non-overlapping. A strong floor match is kept
-        # where no strong folded match covers it: whole when none overlaps it,
-        # else as fragments over the uncovered parts. Invalid folded matches
-        # that overlap a kept floor match or fragment are dropped.
+        # Both lists are sorted and strong matches within each do not overlap.
+        # A strong floor match is kept where no strong folded match covers it:
+        # whole when none overlaps it, else as fragments over uncovered parts,
+        # except leading/trailing/bridging spans of removed format characters
+        # widen the adjacent strong folded match instead of emitting fragments.
         strong = self._strong
         cover = [m for m in folded if m.end > m.start and strong(m)]
-        empty = {m.start for m in folded if m.end == m.start and strong(m)}
+        empty = [m for m in folded if m.end == m.start and strong(m)]
+        empty_pos = {m.start for m in empty}
         starts = [m.start for m in cover]
         ends = [m.end for m in cover]
         kept: list[Match] = []
         fixed: set[tuple[int, int]] = set()
+        widened: set[int] = set()
+        fixed_cover: set[int] = set()
         for r in floor:
             if not strong(r):
                 continue
             s, e = r.start, r.end
             if s == e:
                 i = bisect_right(ends, s)
-                if not (i < len(cover) and starts[i] <= s) and s not in empty:
+                if not (i < len(cover) and starts[i] <= s) and s not in empty_pos:
                     kept.append(r)
                 continue
-            pieces: list[tuple[int, int]] = []
-            pos = s
-            for i in range(bisect_right(ends, s), bisect_left(starts, e)):
-                if starts[i] > pos:
-                    pieces.append((pos, starts[i]))
-                pos = max(pos, ends[i])
-            if pos < e:
-                pieces.append((pos, e))
-            if pieces == [(s, e)]:
+            lo = bisect_right(ends, s)
+            hi = bisect_left(starts, e)
+            if lo == hi:
                 kept.append(r)
                 continue
-            for a, b in pieces:
-                kept.append(Match(r.name, r.token, a, b, text[a:b], r.valid))
-                fixed.add((a, b))
-        if not kept:
+            if r.name in self._fixed_mask:
+                for i in range(lo, hi):
+                    if cover[i].name not in self._fixed_mask:
+                        fixed_cover.add(i)
+            pos = s
+            for i in range(lo, hi):
+                if starts[i] > pos:
+                    a, b = pos, starts[i]
+                    if _GONE.fullmatch(text, a, b) is not None:
+                        if i == lo:
+                            starts[i] = a
+                            widened.add(i)
+                        else:
+                            ends[i - 1] = b
+                            widened.add(i - 1)
+                    else:
+                        kept.append(Match(r.name, r.token, a, b, text[a:b], r.valid))
+                        fixed.add((a, b))
+                pos = max(pos, ends[i])
+            if pos < e:
+                a, b = pos, e
+                if _GONE.fullmatch(text, a, b) is not None:
+                    ends[hi - 1] = b
+                    widened.add(hi - 1)
+                else:
+                    kept.append(Match(r.name, r.token, a, b, text[a:b], r.valid))
+                    fixed.add((a, b))
+        if not kept and not widened and not fixed_cover:
             return folded, _NO_FIXED
-        # kept is sorted and non-overlapping, so its ends are sorted too and the
-        # first one past m.start is the only one that can overlap m first.
-        k_ends = [m.end for m in kept]
-        out = list(kept)
+        for i in widened:
+            m = cover[i]
+            a, b = starts[i], ends[i]
+            cover[i] = Match(m.name, m.token, a, b, text[a:b], m.valid)
+        for i in fixed_cover:
+            fixed.add((starts[i], ends[i]))
+        if not kept and not widened:
+            return folded, frozenset(fixed)
+        if widened and empty:
+            kept_empty: list[Match] = []
+            for em in empty:
+                j = bisect_right(ends, em.start)
+                if j < len(cover) and starts[j] < em.start < ends[j]:
+                    continue
+                kept_empty.append(em)
+            empty = kept_empty
+        non_empty = sorted(
+            [m for m in kept if m.end > m.start] + cover, key=lambda m: (m.start, m.end)
+        )
+        ne_ends = [m.end for m in non_empty]
+        out = sorted(kept + cover + empty, key=lambda m: (m.start, m.end))
         for m in folded:
             if not strong(m):
-                i = bisect_right(k_ends, m.start)
-                if i < len(kept) and _overlaps(m, kept[i]):
+                i = bisect_right(ne_ends, m.start)
+                if i < len(non_empty) and _overlaps(m, non_empty[i]):
                     continue
-            out.append(m)
+                out.append(m)
         out.sort(key=lambda m: (m.start, m.end))
         return out, frozenset(fixed)
 
