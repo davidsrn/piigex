@@ -369,6 +369,10 @@ ADVERSARIAL = [
     "-----BEGIN PGP PRIVATE KEY BLOCK-----\n" + "A" * 50000,
     "a://b:" + "c@" * 25000,
     "://:" + "@" * 50000,
+    "DB_PASS" + "\u200b" * 50000 + "WORD=hunter22",
+    "password\u200b=" * 5000,
+    "password\uff1d" * 5000,
+    "password\u00a0=\u00a0" * 5000,
 ]
 
 

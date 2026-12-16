@@ -7,8 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-15
+
+### Changed
+
+- When a raw-text floor match overlaps a folded match and extends across leading,
+  trailing, or bridging removed format characters (such as U+200B or soft hyphens), the
+  folded match span is widened to cover those boundary characters instead of emitting a
+  separate fragment match for the removed character alone. For example,
+  `postgres://admin:s3cr3t\u200b@db.internal:5432/prod` now produces a single
+  `secrets_url_credentials` match and token rather than two adjacent tokens. This changes
+  a match span.
+
 ### Fixed
 
+- `value_group` detectors (such as `secrets_assignment`) now scan the folded view with a
+  raw-text floor pass, matching main-scan detectors, so credentials with foldable
+  characters in the key, operator, quotes, or surrounding spaces (for example
+  `DB_PASS\u200bWORD=hunter22` or `DB_PASSWORD\uff1dhunter22`) are redacted.
 - The author email in the package metadata is now davidsrnfire@gmail.com.
 
 ## [1.0.0] - 2026-12-12
