@@ -113,6 +113,11 @@ class ReferenceEngine:
         self._keywords: dict[str, re.Pattern[str]] = {
             d.name: keyword_regex(tuple(d.context)) for d in self._main if d.context
         }
+        self._fixed_mask: frozenset[str] = frozenset(
+            d.name
+            for d in (*self._main, *self._grouped)
+            if d.region == "secrets" or d.value_group is not None or d.key_aware
+        )
 
     def scan(self, text: str) -> list[Match]:
         return self.scan_marked(text)[0]
@@ -136,40 +141,85 @@ class ReferenceEngine:
             end = index[m.end - 1] + 1 if m.end > m.start else start
             mapped.append(Match(m.name, m.token, start, end, text[start:end], m.valid))
         floor = self._scan_main(text, True, hint)
-        strong_mapped = [m for m in mapped if self._strong(m)]
-        covered: set[int] = set()
-        for m in strong_mapped:
-            covered.update(range(m.start, m.end))
+        return self._merge_floor(text, mapped, floor)
+
+    def _merge_floor(
+        self, text: str, folded: list[Match], floor: list[Match]
+    ) -> tuple[list[Match], set[tuple[int, int]]]:
+        cover = [m for m in folded if m.end > m.start and self._strong(m)]
+        empty = [m for m in folded if m.end == m.start and self._strong(m)]
+        empty_pos = {m.start for m in empty}
+        starts = [m.start for m in cover]
+        ends = [m.end for m in cover]
         kept: list[Match] = []
         fixed: set[tuple[int, int]] = set()
+        widened: set[int] = set()
+        fixed_cover: set[int] = set()
         for r in floor:
             if not self._strong(r):
                 continue
-            if r.start == r.end:
-                if r.start not in covered and not any(
-                    m.start == m.end == r.start for m in strong_mapped
-                ):
+            s, e = r.start, r.end
+            if s == e:
+                i = bisect_right(ends, s)
+                if not (i < len(cover) and starts[i] <= s) and s not in empty_pos:
                     kept.append(r)
                 continue
-            pieces: list[tuple[int, int]] = []
-            for p in range(r.start, r.end):
-                if p in covered:
-                    continue
-                if pieces and pieces[-1][1] == p:
-                    pieces[-1] = (pieces[-1][0], p + 1)
-                else:
-                    pieces.append((p, p + 1))
-            if pieces == [(r.start, r.end)]:
+            lo = bisect_right(ends, s)
+            hi = bisect_left(starts, e)
+            if lo == hi:
                 kept.append(r)
                 continue
-            for a, b in pieces:
-                kept.append(Match(r.name, r.token, a, b, text[a:b], r.valid))
-                fixed.add((a, b))
-        out = list(kept)
-        for m in mapped:
-            if not self._strong(m) and any(overlaps(m, k) for k in kept):
-                continue
-            out.append(m)
+            if r.name in self._fixed_mask:
+                for i in range(lo, hi):
+                    if cover[i].name not in self._fixed_mask:
+                        fixed_cover.add(i)
+            pos = s
+            for i in range(lo, hi):
+                if starts[i] > pos:
+                    a, b = pos, starts[i]
+                    if all(fold_char(c) == "" for c in text[a:b]):
+                        if i == lo:
+                            starts[i] = a
+                            widened.add(i)
+                        else:
+                            ends[i - 1] = b
+                            widened.add(i - 1)
+                    else:
+                        kept.append(Match(r.name, r.token, a, b, text[a:b], r.valid))
+                        fixed.add((a, b))
+                pos = max(pos, ends[i])
+            if pos < e:
+                a, b = pos, e
+                if all(fold_char(c) == "" for c in text[a:b]):
+                    ends[hi - 1] = b
+                    widened.add(hi - 1)
+                else:
+                    kept.append(Match(r.name, r.token, a, b, text[a:b], r.valid))
+                    fixed.add((a, b))
+        if not kept and not widened and not fixed_cover:
+            return folded, set()
+        for i in widened:
+            m = cover[i]
+            a, b = starts[i], ends[i]
+            cover[i] = Match(m.name, m.token, a, b, text[a:b], m.valid)
+        for i in fixed_cover:
+            fixed.add((starts[i], ends[i]))
+        if not kept and not widened:
+            return folded, fixed
+        if widened and empty:
+            kept_empty: list[Match] = []
+            for em in empty:
+                j = bisect_right(ends, em.start)
+                if j < len(cover) and starts[j] < em.start < ends[j]:
+                    continue
+                kept_empty.append(em)
+            empty = kept_empty
+        strong_out = sorted(kept + cover + empty, key=lambda m: (m.start, m.end))
+        out = list(strong_out)
+        non_empty = [k for k in strong_out if k.end > k.start]
+        for m in folded:
+            if not self._strong(m) and not any(overlaps(m, k) for k in non_empty):
+                out.append(m)
         out.sort(key=lambda m: (m.start, m.end))
         return out, fixed
 
@@ -188,6 +238,26 @@ class ReferenceEngine:
         return m.valid or not self._validate
 
     def _grouped_candidates(self, text: str) -> list[Match]:
+        folded, index = fold(text)
+        if folded == text:
+            return self._scan_grouped_text(text)
+        index.append(len(text))
+        mapped: list[Match] = []
+        for m in self._scan_grouped_text(folded):
+            start = index[m.start]
+            end = index[m.end - 1] + 1 if m.end > m.start else start
+            mapped.append(Match(m.name, m.token, start, end, text[start:end], m.valid))
+        mapped.sort(key=lambda m: (m.start, -m.end))
+        floor = self._scan_grouped_text(text)
+        merged, _ = self._merge_floor(
+            text,
+            self._resolve_grouped(mapped),
+            self._resolve_grouped(floor, keep_weak=False),
+        )
+        merged.sort(key=lambda m: (m.start, -m.end))
+        return merged
+
+    def _scan_grouped_text(self, text: str) -> list[Match]:
         out: list[Match] = []
         for det in self._grouped:
             pos = 0
@@ -202,6 +272,29 @@ class ReferenceEngine:
                         out.append(Match(det.name, det.token, s, e, text[s:e], valid))
                     if not valid and dm.start() < s < pos:
                         pos = s
+        out.sort(key=lambda m: (m.start, -m.end))
+        return out
+
+    def _resolve_grouped(self, cands: list[Match], *, keep_weak: bool = True) -> list[Match]:
+        kept_strong: list[Match] = []
+        end = -1
+        last_empty = -1
+        for m in cands:
+            if not self._strong(m):
+                continue
+            if m.start < end or (m.start == m.end == last_empty):
+                continue
+            kept_strong.append(m)
+            if m.start == m.end:
+                last_empty = m.start
+            else:
+                end = m.end
+        if not keep_weak or len(kept_strong) == len(cands):
+            return kept_strong
+        out = list(kept_strong)
+        for m in cands:
+            if not self._strong(m) and not any(overlaps(m, k) for k in kept_strong):
+                out.append(m)
         out.sort(key=lambda m: (m.start, -m.end))
         return out
 
