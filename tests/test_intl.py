@@ -382,7 +382,7 @@ def test_mac_no_fire_on_non_hex(mac_scrubber: Scrubber) -> None:
     assert mac_scrubber.scan("ZZ:11:22:33:44:55") == []
 
 
-# --- git remotes (docs/specs/eval-findings.md, G) --------------------------------------------
+# --- git remotes -----------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(

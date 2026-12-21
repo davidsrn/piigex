@@ -524,7 +524,7 @@ class Scrubber:
     def _scan_main(
         self, text: str, hint: str | None = None
     ) -> tuple[list[Match], frozenset[tuple[int, int]]]:
-        # Detectors see the folded view (docs/specs/tolerant-matching.md): text
+        # Detectors see the folded view (docs/api.md, Folded characters and separators): text
         # with no foldable character is scanned as is. Otherwise the folded
         # matches are mapped back to the original, and the same scan on the
         # original text without folding (the floor) adds whatever the folded
