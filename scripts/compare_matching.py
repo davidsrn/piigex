@@ -2,7 +2,7 @@
 
 Both sides run in their own subprocess, each importing piigex from its own ``src``,
 on the same fixed-seed corpora: random digits, letters and separators (the noise
-corpus of docs/specs/tolerant-matching.md), the mixed, transcript, script and French
+corpus, see noise()), the mixed, transcript, script and French
 corpora of scripts/bench.py, the files under tests/fixtures and the cue corpus of
 scripts/gen_cue_corpus.py. No value is printed, only offsets, names and counts.
 
