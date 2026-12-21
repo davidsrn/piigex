@@ -10,7 +10,14 @@ from typing import Any, NamedTuple
 
 from piigex._fold import _GONE, FOLDABLE, View, fold_text
 from piigex._prefilter import CATEGORIES, plan_lanes, searchable, shape, stands_alone
-from piigex.detectors import as_list, check_active, check_selection, get_detectors
+from piigex._valuemap import _trie_regex
+from piigex.detectors import (
+    as_list,
+    check_active,
+    check_selection,
+    get_detectors,
+    get_registry,
+)
 from piigex.detectors.base import EOL, VALUE_CAP, Detector
 from piigex.strategies import _EXACT, Hash, Mask, _canonical, _digest_form
 from piigex.tokens import TokenMap
@@ -263,6 +270,7 @@ class Scrubber:
         self._stable_tokens = stable_tokens
         self._token_format = token_format
         self._persistent_token_map = token_map
+        self._literals: _Literals | None = None
 
         self._detectors: list[Detector] = get_detectors(
             names=detectors,
@@ -856,7 +864,10 @@ class Scrubber:
         return w
 
     def clean(self, text: str, *, token_map: TokenMap | None = None) -> str:
-        return self._clean_text(text, self._token_map(token_map))
+        tm = self._token_map(token_map)
+        if tm is not None and self._kind == _TOKEN:
+            self._reserve(text, tm)
+        return self._clean_text(text, tm)
 
     def _token_map(self, token_map: TokenMap | None) -> TokenMap | None:
         # The map a clean() or clean_json() call records into, or None.
@@ -870,6 +881,27 @@ class Scrubber:
         if kind == _TOKEN and self._stable_tokens:
             return persistent if persistent is not None else TokenMap()
         return None
+
+    def _reserve(self, obj: Any, tm: TokenMap) -> None:
+        # A token already written in the input keeps its number to itself: a value
+        # given the same token could not be told from the literal by restore.
+        if isinstance(obj, str):
+            head, name, _tail = self._token_format.partition("{name}")
+            if not name or head not in obj:
+                return
+            if self._literals is None:
+                self._literals = _literals(self._token_format, self._detectors)
+            for m in self._literals.pattern.finditer(obj):
+                for detector_name in self._literals.names[m.group(1)]:
+                    tm._reserve(detector_name, m.group(2))
+        elif isinstance(obj, dict):
+            for k, v in obj.items():
+                if isinstance(k, str):
+                    self._reserve(k, tm)
+                self._reserve(v, tm)
+        elif isinstance(obj, (list, tuple)):
+            for v in obj:
+                self._reserve(v, tm)
 
     def _clean_text(self, text: str, tm: TokenMap | None, hint: str | None = None) -> str:
         matches, fixed = self._scan(text, hint)
@@ -1002,7 +1034,10 @@ class Scrubber:
     def clean_json(self, obj: Any, *, token_map: TokenMap | None = None) -> Any:
         # One map for the whole object, so two fields never share a token for
         # different values.
-        return self._clean_json(obj, self._token_map(token_map))
+        tm = self._token_map(token_map)
+        if tm is not None and self._kind == _TOKEN:
+            self._reserve(obj, tm)
+        return self._clean_json(obj, tm)
 
     def _clean_json(self, obj: Any, tm: TokenMap | None, hint: str | None = None) -> Any:
         # hint: the nearest enclosing string dict key; lists pass it on.
@@ -1093,6 +1128,26 @@ def _check_token_map(kind: str, stable_tokens: bool, token_format: str) -> None:
     error = map_format_error(token_format)
     if error:
         raise ValueError(error)
+
+
+class _Literals(NamedTuple):
+    # Matches a counter token of this token_format: group 1 is the token name, group 2
+    # the number. names holds the detectors that count under each token name.
+    pattern: re.Pattern[str]
+    names: dict[str, list[str]]
+
+
+def _literals(token_format: str, dets: list[Detector]) -> _Literals:
+    # The whole registry, not only the scrubber's own detectors: another scrubber may
+    # number them in the same TokenMap later.
+    names: dict[str, list[str]] = {}
+    for name, d in {**get_registry(), **{d.name: d for d in dets}}.items():
+        names.setdefault(d.token, []).append(name)
+    head, *between, tail = map(re.escape, token_format.split("{name}"))
+    body = f"({_trie_regex(list(names))})_([1-9][0-9]*)"
+    again = "".join(part + r"(?:\1_\2)" for part in between)
+    # The end is only looked at, so it can also start the next literal.
+    return _Literals(re.compile(f"{head}{body}{again}(?={tail})"), names)
 
 
 class _Bucket(NamedTuple):
