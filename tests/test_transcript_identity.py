@@ -1169,23 +1169,25 @@ def test_mailbox_twins_have_a_budget() -> None:
 
 # The literal 100 against 400 persons ratio is no bound here: pass 2 scans the text once per
 # person alternation, so dev itself grows about 15 times on this input. The twins must not
-# add to that: 400 persons with eight spellings each cost at most 6 times the same text with
-# one ASCII spelling, which has no twins (before the budget it was over 30 times).
+# add to that: 400 persons with eight spellings each cost at most 4 times the same text with
+# one accented spelling, which has no twins. That is about 1.3 times with the budget and
+# 8 to 12 without it. An ASCII spelling is no baseline: an accented name has about 7 times as many
+# aliases (folds, NFD, escapes) with no twin at all, and what they cost varies by machine.
 def test_mailbox_twins_keep_the_cost_of_many_persons_bounded() -> None:
     accented = _nunez_persons(400)
-    plain = accented.replace(_NUNEZ, " ".join(["Nunez"] * 8))
+    single = accented.replace(_NUNEZ, " ".join(["Núnez"] * 8))
 
     def run(text: str) -> object:
         return red(text).text
 
     ratios: list[float] = []
     for _attempt in range(3):
-        t_plain = t_accented = float("inf")
+        t_single = t_accented = float("inf")
         for _ in range(3):
-            t_plain = min(t_plain, cpu_per_call(run, plain, at_least=0.2))
+            t_single = min(t_single, cpu_per_call(run, single, at_least=0.2))
             t_accented = min(t_accented, cpu_per_call(run, accented, at_least=0.2))
         assert t_accented < 20.0
-        ratios.append(t_accented / t_plain)
-        if ratios[-1] < 6:
+        ratios.append(t_accented / t_single)
+        if ratios[-1] < 4:
             return
-    pytest.fail(f"accented/plain time ratios {ratios} are all 6 or more")
+    pytest.fail(f"eight/one spelling time ratios {ratios} are all 4 or more")
