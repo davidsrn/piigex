@@ -20,7 +20,7 @@ from piigex.transcript.redactor import TranscriptRedactor, TranscriptResult, dum
 from piigex.transcript.registry import Registry
 from piigex.transcript.segments import Format, Segment
 
-# Identity anchors (docs/specs/identity-anchors.md). All names below are fictional and the
+# Identity anchors (docs/transcript.md, Identity lines). All names below are fictional and the
 # addresses use the example domains.
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -799,7 +799,7 @@ def test_header_value_after_a_no_break_space() -> None:
     assert red("owner:\u00a0Ana Ruiz").text == "owner:\u00a0{{PERSON_1}}"
 
 
-# --- eval findings (docs/specs/eval-findings.md) ----------------------------------------------
+# --- eval findings ----------------------------------------------------------------------------
 # A: an accented name next to its own ASCII email takes its spelling from the text.
 
 

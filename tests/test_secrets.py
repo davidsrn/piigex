@@ -906,7 +906,7 @@ def test_json_descriptor_numbers_stay_numbers() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Secrets in typed code (docs/specs/secrets-typed-code.md)
+# Secrets in typed code
 # ---------------------------------------------------------------------------
 
 SA = "{{SECRETS_ASSIGNMENT}}"

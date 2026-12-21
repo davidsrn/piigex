@@ -1,4 +1,4 @@
-# Identity anchor noise cases (docs/specs/identity-anchors.md, Appendix A).
+# Identity anchor noise cases (docs/transcript.md, Identity lines).
 # One case per line; \n and \t are two-character escapes. A case may end with
 # " => " and the persons it must register, separated by ";". All names are fictional.
 GitHub <noreply@github.com>

@@ -137,7 +137,7 @@ SCALED_UNITS: list[tuple[str, str, str, str]] = [
     # One trigger (a non-word character, then an uppercase letter) every 165
     # characters, inside a run that a greedy [\w+/]* class can eat to the end.
     ("sparse_trigger", "", "+A" + "b" * 163, ""),
-    # Tolerant matching (docs/specs/tolerant-matching.md): text the engine folds
+    # Tolerant matching (docs/api.md, Folded characters and separators): text the engine folds
     # (NBSP groups, zero-width spaces between digits), IBAN-like groups split by
     # line breaks, runs of Latin letters before an @, and groups whose candidates
     # fail the checksum, so the engine tries every shorter end.

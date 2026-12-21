@@ -1,4 +1,4 @@
-"""Separator and Unicode tolerant matching (docs/specs/tolerant-matching.md).
+"""Separator and Unicode tolerant matching (docs/api.md).
 
 All identifiers are published samples or the helpers' outputs from test_es.py, and
 all names are fictional.
