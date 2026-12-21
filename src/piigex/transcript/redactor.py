@@ -32,6 +32,7 @@ FormatOption = Literal["auto", "text", "json", "jsonl"]
 _FORMATS: frozenset[str] = frozenset({"auto", "text", "json", "jsonl"})
 _TOKEN_PARTS = re.compile(r"\{\{([A-Z][A-Z0-9_]*)_(\d+)\}\}")
 _MEMO_CHARS = 32_000_000
+_COUNTER_DIGITS = 18
 # Characters a valid multi-byte UTF-8 sequence decodes to (not a BOM, not a kept byte).
 _UTF8_CHARS = re.compile("[^\x00-\x7f\udc80-\udcff\ufeff]")
 _ESCAPED_BRACE = re.compile(r"\\u007[bB]")
@@ -422,18 +423,27 @@ def _token_sources(text: str, fmt: Format, segments: Sequence[Segment]) -> list[
 def _reserve(
     sources: Iterable[str], dets: Sequence[Detector], tm: _ReservingTokenMap
 ) -> dict[str, int]:
-    kinds: dict[str, str] = {d.token: d.name for d in dets}
-    kinds.update({tok: name for name, tok in REGISTRY_KINDS.items()})
+    kinds: dict[str, list[str]] = {}
+    for name, tok in (*((d.name, d.token) for d in dets), *REGISTRY_KINDS.items()):
+        kinds.setdefault(tok, []).append(name)
     reserved: dict[str, int] = {}
     for source in sources:
         if "{{" not in source:
             continue
         for m in _TOKEN_PARTS.finditer(source):
-            kind, num = m.group(1), int(m.group(2))
-            if kind in kinds and num > reserved.get(kind, 0):
-                reserved[kind] = num
+            kind, digits = m.groups()
+            if kind not in kinds:
+                continue
+            if len(digits) > _COUNTER_DIGITS:
+                # Skipped on its own: numbering after it would give tokens as long as
+                # the literal, and int() refuses more than 4300 digits.
+                for name in kinds[kind]:
+                    tm._reserve(name, digits)
+            elif int(digits) > reserved.get(kind, 0):
+                reserved[kind] = int(digits)
     for kind, num in reserved.items():
-        tm.reserve(kinds[kind], num)
+        for name in kinds[kind]:
+            tm.reserve(name, num)
     return dict(sorted(reserved.items()))
 
 

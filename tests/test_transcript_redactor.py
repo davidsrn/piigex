@@ -160,6 +160,13 @@ def test_reservation_of_huge_number_is_fast_and_unknown_kinds_ignored() -> None:
     assert res.report["reserved"] == {"IBAN": 999999999}
 
 
+def test_reservation_of_a_number_too_long_for_int() -> None:
+    literal = "{{IBAN_" + "1" * 5000 + "}}"
+    res = red(f"{literal} {{{{PERSON_2}}}} {IBAN}")
+    assert res.text == f"{literal} {{{{PERSON_2}}}} {{{{IBAN_1}}}}"
+    assert res.report["reserved"] == {"PERSON": 2}
+
+
 # --- segments: opaque, structural, numeric, key-aware secrets ------------------------------
 
 

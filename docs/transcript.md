@@ -544,13 +544,17 @@ Exit status: `0` on success, `1` when the strict audit fails, `2` for bad argume
 unreadable input, malformed JSON in forced `--format json` mode, or a refused path.
 `transcript` refuses when `OUT` or `MAP` is the same file as `IN`, `MAP` is the same
 file as `OUT`, or a names file or keep file is `-` or the same file as `OUT` or `MAP`.
-`restore` refuses when `OUT` is the same file as `IN` or `MAP`. Output
+`restore` refuses when `OUT` is the same file as `IN` or `MAP`. A file that standard input
+is redirected from counts as `IN`, and one that standard output is redirected to counts as
+`OUT` when it is compared with `MAP`. Both commands also refuse to use a standard stream
+that is closed. Output
 and map are written to temporary files first and renamed into place only when both
 were written, the map first. If the second rename fails, the first file gets its old
 content back (or is removed if it did not exist), so a failed run never leaves half a
 file, or an output next to a map from another run. If even that fails, the CLI names
 the file that no longer matches and asks you to delete it. Output to stdout is written
-only after the map.
+only after the map; if that write fails, the map is put back as it was and the exit status
+is `2`.
 
 ## Privacy notes
 

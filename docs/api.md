@@ -550,9 +550,14 @@ used (`Scrubber(token_map=...)`, `clean(..., token_map=...)` or `piigex scrub --
 that is not a letter, a digit or `_`; otherwise `ValueError`. Without a map, any format
 works as before. `.unknown` counts strings shaped like counter tokens (`{{ES_DNI_7}}`)
 that are not in the map. `restore(clean(text), tm.to_map())` gives back `text` when each
-value occurs in one raw form and the input has no token-shaped strings of its own. Plain
-`clean`, unlike the transcript redactor, does not reserve numbers that are already in
-the text, so a literal `{{ES_DNI_1}}` in the input is restored to the value too.
+value occurs in one raw form. A counter token that the input already contains keeps its
+number to itself: with a literal `{{ES_DNI_1}}` in the text the first DNI becomes
+`{{ES_DNI_2}}`, and `restore` leaves the literal alone. `clean_json` looks for such
+literals in the whole object, keys included, before it numbers anything, and a
+`TokenMap` remembers them for later calls. The one case left is a literal in a later text
+that equals a token the map has already given out. It is taken for that token and
+restored to its value, which is what you want when the text was scrubbed with the same
+map before.
 
 `restore` works on text. In JSON output, a value with `"`, `\` or a control character is
 inserted raw and can break the JSON, and an integer secret comes back as a string.
