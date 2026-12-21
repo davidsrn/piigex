@@ -19,8 +19,8 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install ruff==0.17.6 mypy==2.4.1 python-stdnum
-      - run: ruff check src tests
-      - run: ruff format --check src tests
+      - run: ruff check src tests examples scripts
+      - run: ruff format --check src tests examples scripts
       - run: mypy --strict src
 
   test:
