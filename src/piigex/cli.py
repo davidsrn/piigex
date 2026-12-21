@@ -123,17 +123,17 @@ def _path_error(
     return None
 
 
-def _load_json(text: str) -> tuple[Any, str | None]:
-    # The parsed value, or None and the error for "piigex: invalid JSON input".
+def _load_json(text: str, what: str = "invalid JSON input") -> tuple[Any, str | None]:
+    # The parsed value, or None and the error for "piigex: <what> ...".
     try:
         return json.loads(text), None
     except json.JSONDecodeError as exc:
-        return None, f"invalid JSON input at line {exc.lineno}, column {exc.colno}: {exc.msg}"
+        return None, f"{what} at line {exc.lineno}, column {exc.colno}: {exc.msg}"
     except ValueError:
         # int() refuses more than sys.get_int_max_str_digits() digits (4300 by default).
-        return None, "invalid JSON input: number too long"
+        return None, f"{what}: number too long"
     except RecursionError:
-        return None, "invalid JSON input: nesting too deep"
+        return None, f"{what}: nesting too deep"
 
 
 def _stream_is(fd: int, path: str) -> bool:
@@ -145,7 +145,17 @@ def _stream_is(fd: int, path: str) -> bool:
         return False
 
 
-def _scrub_refusal(args: argparse.Namespace) -> str | None:
+def _closed_stream(source: str, *, to_file: bool = False, hint: str = "") -> str | None:
+    # Python sets a standard stream to None when it was closed at startup (<&- or >&-).
+    if source == "-" and sys.stdin is None:
+        return "standard input is closed; give a file to read"
+    if not to_file and sys.stdout is None:
+        return f"standard output is closed{hint}"
+    return None
+
+
+def _path_refusal(args: argparse.Namespace, *, reads_map: bool = False) -> str | None:
+    # For the commands with -o and --map. restore reads its map, the others write it.
     map_path: str | None = args.map_path
     output: str | None = args.output
     source: str = args.input
@@ -153,15 +163,17 @@ def _scrub_refusal(args: argparse.Namespace) -> str | None:
     to_file = bool(output) and output != "-"
     if to_file and (_same_file(source, output) or (from_stdin and _stream_is(0, str(output)))):
         return "refusing to write the output over the input"
-    if not to_file and sys.stdout is None:
-        return "standard output is closed; use -o FILE"
+    closed = _closed_stream(source, to_file=to_file, hint="; use -o FILE")
+    if closed:
+        return closed
     if not map_path:
         return None
     if map_path == "-":
         return "--map needs a file path, not '-'"
-    fmt_error = map_format_error(args.token_format)
-    if fmt_error:
-        return fmt_error.replace("used with a token_map", "used with --map")
+    if reads_map:
+        if _same_file(map_path, output) or (not to_file and _stream_is(1, map_path)):
+            return "refusing to write the output over the map"
+        return None
     if _same_file(map_path, output):
         return "the map and the output must be different files"
     if _same_file(map_path, source) or (from_stdin and _stream_is(0, map_path)):
@@ -169,6 +181,14 @@ def _scrub_refusal(args: argparse.Namespace) -> str | None:
     if _stream_is(1, map_path):
         return "refusing to write the map over the file standard output goes to"
     return None
+
+
+def _scrub_refusal(args: argparse.Namespace) -> str | None:
+    refusal = _path_refusal(args)
+    if refusal or not args.map_path:
+        return refusal
+    fmt_error = map_format_error(args.token_format)
+    return fmt_error and fmt_error.replace("used with a token_map", "used with --map")
 
 
 def _cmd_scrub(args: argparse.Namespace) -> int:
@@ -217,8 +237,6 @@ def _cmd_scrub(args: argparse.Namespace) -> int:
         # The byte order mark run is written back as it came and never scanned.
         bom = bom_run(text)
         result = bom + scrubber.clean(text[len(bom) :], token_map=tm)
-    to_file = bool(args.output) and args.output != "-"
-    staged: list[tuple[str, str]] = []
     try:
         out = encode_text(result, encoding)
         map_data = None
@@ -235,46 +253,16 @@ def _cmd_scrub(args: argparse.Namespace) -> int:
         # A lone surrogate (from a JSON \ud800 escape, say) has no UTF-8 form.
         _err("a value cannot be written as UTF-8 (it holds a lone surrogate); nothing written")
         return 2
-    try:
-        # The map goes first: when it cannot be replaced, the output is untouched.
-        old_map: _Old = None
-        if map_data is not None:
-            if not to_file:
-                old_map = _old_file(args.map_path)
-            staged.append((_stage(args.map_path, map_data, private=True), args.map_path))
-        if to_file:
-            staged.append((_stage(args.output, out), args.output))
-        _publish(staged)
-        if not to_file:
-            try:
-                _emit(None, result, out)
-            except (OSError, ValueError) as exc:
-                # The map must never exist without its output, so it goes back.
-                if map_data is not None:
-                    _roll_back([(args.map_path, old_map)])
-                detail = exc.strerror if isinstance(exc, OSError) and exc.strerror else exc
-                kept = "; no map was kept" if map_data is not None else ""
-                _err(f"cannot write to standard output: {detail}{kept}")
-                return 2
-    except PartialWriteError as exc:
-        _err(
-            f"cannot write: {exc.strerror}; {exc.path} could not be put back and does not "
-            "match the other files of this run; delete it"
-        )
-        return 2
-    except OSError as exc:
-        _err(f"cannot write: {exc.strerror or exc}; nothing written")
-        return 2
-    finally:
-        for tmp, _ in staged:
-            with contextlib.suppress(OSError):
-                os.unlink(tmp)
-    return 0
+    return _write_result(args.output, args.map_path, result, out, map_data)
 
 
 def _cmd_scan(args: argparse.Namespace) -> int:
     from piigex._encoding import bom_run
 
+    closed = _closed_stream(args.input)
+    if closed:
+        _err(closed)
+        return 2
     try:
         scrubber = _build_scrubber(args)
     except SelectionError as exc:
@@ -318,16 +306,21 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         }
         for m in matches
     ]
-    sys.stdout.write(json.dumps(output))
-    return 0
+    result = json.dumps(output)
+    return _write_result(None, None, result, result.encode("ascii"))
 
 
 # --- transcript and restore ---------------------------------------------------------------
 
 
 def _err(message: str) -> None:
-    sys.stderr.write(f"piigex: {message}\n")
-    sys.stderr.flush()
+    _to_stderr(f"piigex: {message}\n")
+
+
+def _to_stderr(text: str) -> None:
+    if sys.stderr is not None:  # closed at startup (2>&-)
+        sys.stderr.write(text)
+        sys.stderr.flush()
 
 
 def _same_file(a: str | None, b: str | None) -> bool:
@@ -468,14 +461,7 @@ def _roll_back(done: list[tuple[str, _Old]]) -> None:
             raise PartialWriteError(path, exc) from exc
 
 
-def _atomic_write(path: str, data: bytes, *, private: bool = False) -> None:
-    _publish([(_stage(path, data, private=private), path)])
-
-
-def _emit(path: str | None, text: str, data: bytes) -> None:
-    if path and path != "-":
-        _atomic_write(path, data)
-        return
+def _emit(text: str, data: bytes) -> None:
     buf = getattr(sys.stdout, "buffer", None)
     if buf is None:
         sys.stdout.write(text)
@@ -483,6 +469,61 @@ def _emit(path: str | None, text: str, data: bytes) -> None:
     sys.stdout.flush()
     buf.write(data)
     buf.flush()
+
+
+def _discard_stdout() -> None:
+    # What could not be written is still buffered. Python writes it again at exit,
+    # fails again and exits with status 120, so it goes to the null device.
+    with contextlib.suppress(OSError, ValueError, AttributeError):
+        fd = sys.stdout.fileno()
+        null = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(null, fd)
+        os.close(null)
+
+
+def _write_result(
+    output: str | None, map_path: str | None, text: str, out: bytes, map_data: bytes | None = None
+) -> int:
+    # The output, to a file or standard output, and the map when there is one.
+    to_file = output if output != "-" else None
+    staged: list[tuple[str, str]] = []
+    try:
+        # The map goes first: when it cannot be replaced, the output is untouched.
+        old_map: _Old = None
+        if map_path and map_data is not None:
+            if not to_file:
+                old_map = _old_file(map_path)
+            staged.append((_stage(map_path, map_data, private=True), map_path))
+        if to_file:
+            staged.append((_stage(to_file, out), to_file))
+        _publish(staged)
+        if not to_file:
+            try:
+                _emit(text, out)
+            except (OSError, ValueError) as exc:
+                _discard_stdout()
+                kept = ""
+                if map_path and map_data is not None:
+                    # The map must never exist without its output, so it goes back.
+                    _roll_back([(map_path, old_map)])
+                    kept = "; no map was kept"
+                detail = exc.strerror if isinstance(exc, OSError) and exc.strerror else exc
+                _err(f"cannot write to standard output: {detail}{kept}")
+                return 2
+    except PartialWriteError as exc:
+        _err(
+            f"cannot write: {exc.strerror}; {exc.path} could not be put back and does not "
+            "match the other files of this run; delete it"
+        )
+        return 2
+    except OSError as exc:
+        _err(f"cannot write: {exc.strerror or exc}; nothing written")
+        return 2
+    finally:
+        for tmp, _ in staged:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp)
+    return 0
 
 
 class _ListFileError(Exception):
@@ -554,17 +595,9 @@ def _cmd_transcript(args: argparse.Namespace) -> int:
     if message:
         _err(message)
         return 2
-    if args.map_path == "-":
-        _err("--map needs a file path, not '-'")
-        return 2
-    if _same_file(args.output, args.input):
-        _err("refusing to write the output over the input")
-        return 2
-    if _same_file(args.map_path, args.input):
-        _err("refusing to write the map over the input")
-        return 2
-    if _same_file(args.map_path, args.output):
-        _err("the map and the output must be different files")
+    refusal = _path_refusal(args)
+    if refusal:
+        _err(f"{refusal}; nothing written")
         return 2
     path_error = _path_error(read=args.input, write=args.output, write_map=args.map_path)
     if path_error:
@@ -607,7 +640,7 @@ def _cmd_transcript(args: argparse.Namespace) -> int:
         return 2
     report: dict[str, Any] = result.report
     if args.report:
-        sys.stderr.write(json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True) + "\n")
+        _to_stderr(json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True) + "\n")
     else:
         for note in report["notes"]:
             _err(f"note: {note}")
@@ -624,37 +657,17 @@ def _cmd_transcript(args: argparse.Namespace) -> int:
             "(run with --report for the kinds, or --no-strict to write anyway)"
         )
         return 1
-    staged: list[tuple[str, str]] = []
     try:
         out, _ = encode_output(result.text, result.encoding)
-        to_file = bool(args.output) and args.output != "-"
-        # The map goes first: when it cannot be replaced, the output is untouched.
-        if args.map_path:
-            data = encode_text(dump_map(result.token_map), "utf-8")
-            staged.append((_stage(args.map_path, data, private=True), args.map_path))
-        if to_file:
-            staged.append((_stage(args.output, out), args.output))
-        _publish(staged)
-        if not to_file:
-            _emit(None, result.text, out)
+        map_data = encode_text(dump_map(result.token_map), "utf-8") if args.map_path else None
     except UnicodeEncodeError:  # pragma: no cover
         # Defensive: the input was decoded strictly in this encoding (or with
         # surrogateescape) and tokens are ASCII, so the output always encodes.
         _err(f"the output cannot be written as {result.encoding}; nothing written")
         return 2
-    except PartialWriteError as exc:
-        _err(
-            f"cannot write: {exc.strerror}; {exc.path} could not be put back and does not "
-            "match the other files of this run; delete it"
-        )
-        return 2
-    except OSError as exc:
-        _err(f"cannot write: {exc.strerror or exc}; nothing written")
-        return 2
-    finally:
-        for tmp, _ in staged:
-            with contextlib.suppress(OSError):
-                os.unlink(tmp)
+    code = _write_result(args.output, args.map_path, result.text, out, map_data)
+    if code:
+        return code
     if failures:
         _err(f"warning: the leak audit found {failures} value(s) the redaction missed")
     warnings = report["audit"]["warnings"]
@@ -669,14 +682,9 @@ def _cmd_restore(args: argparse.Namespace) -> int:
     from piigex.transcript.redactor import decode_as, encode_output, restore
     from piigex.transcript.segments import TranscriptFormatError
 
-    if args.map_path == "-":
-        _err("--map needs a file path, not '-'")
-        return 2
-    if _same_file(args.output, args.input):
-        _err("refusing to write the output over the input")
-        return 2
-    if _same_file(args.output, args.map_path):
-        _err("refusing to write the output over the map")
+    refusal = _path_refusal(args, reads_map=True)
+    if refusal:
+        _err(f"{refusal}; nothing written")
         return 2
     path_error = _path_error(read=args.input, read_map=args.map_path, write=args.output)
     if path_error:
@@ -687,10 +695,9 @@ def _cmd_restore(args: argparse.Namespace) -> int:
     except OSError as exc:
         _err(f"cannot read map {args.map_path}: {exc.strerror or exc}")
         return 2
-    try:
-        token_map = json.loads(raw_map)
-    except ValueError as exc:
-        _err(f"the map is not valid JSON: {exc}")
+    token_map, json_error = _load_json(raw_map, "the map is not valid JSON")
+    if json_error:
+        _err(json_error)
         return 2
     try:
         data = _read_input(args.input)
@@ -710,16 +717,15 @@ def _cmd_restore(args: argparse.Namespace) -> int:
         _err(str(exc))
         return 2
     try:
-        data, note = encode_output(str(restored), encoding)
-        _emit(args.output, str(restored), data)
-        if note:
-            _err(f"note: {note}")
+        out, note = encode_output(str(restored), encoding)
     except UnicodeEncodeError:
         _err(f"a restored value cannot be written as {encoding}; nothing written")
         return 2
-    except OSError as exc:
-        _err(f"cannot write: {exc.strerror or exc}")
-        return 2
+    code = _write_result(args.output, None, str(restored), out)
+    if code:
+        return code
+    if note:
+        _err(f"note: {note}")
     if restored.unknown:
         _err(f"{restored.unknown} token(s) are not in the map and were left as they are")
     return 0
