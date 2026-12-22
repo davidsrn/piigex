@@ -5,6 +5,7 @@ import re
 import sys
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 import pytest
 from _timing import cpu_per_call
@@ -393,9 +394,9 @@ def test_floor_scan_nbsp_prefix(monkeypatch: pytest.MonkeyPatch, text: str, expe
     seen: list[str] = []
     real = Scrubber._scan_text
 
-    def spy(self: Scrubber, t: str, retreat: bool, hint: str | None = None) -> list[Match]:
+    def spy(self: Scrubber, t: str, *args: Any) -> list[Match]:
         seen.append(t)
-        return real(self, t, retreat, hint)
+        return real(self, t, *args)
 
     monkeypatch.setattr(Scrubber, "_scan_text", spy)
     assert clean(NBSP + text) == NBSP + expected

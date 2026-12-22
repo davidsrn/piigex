@@ -12,15 +12,49 @@ import sys
 from piigex.detectors import get_registry
 
 REGION_NAMES = {
-    "at": "Austria", "au": "Australia", "be": "Belgium", "bg": "Bulgaria", "ca": "Canada",
-    "ch": "Switzerland", "cz": "Czech Republic", "de": "Germany", "dk": "Denmark",
-    "ee": "Estonia", "es": "Spain", "fi": "Finland", "fr": "France", "gb": "United Kingdom",
-    "gr": "Greece", "hr": "Croatia", "hu": "Hungary", "ie": "Ireland", "is": "Iceland",
-    "it": "Italy", "lt": "Lithuania", "lv": "Latvia", "nl": "Netherlands", "no": "Norway",
-    "nz": "New Zealand", "pl": "Poland", "pt": "Portugal", "ro": "Romania", "se": "Sweden",
-    "si": "Slovenia", "sk": "Slovakia", "us": "United States", "intl": "International",
-    "ar": "Argentina", "br": "Brazil", "cl": "Chile", "cn": "China", "il": "Israel",
-    "in": "India", "kr": "South Korea", "mx": "Mexico", "tr": "Turkey", "za": "South Africa",
+    "at": "Austria",
+    "au": "Australia",
+    "be": "Belgium",
+    "bg": "Bulgaria",
+    "ca": "Canada",
+    "ch": "Switzerland",
+    "cz": "Czech Republic",
+    "de": "Germany",
+    "dk": "Denmark",
+    "ee": "Estonia",
+    "es": "Spain",
+    "fi": "Finland",
+    "fr": "France",
+    "gb": "United Kingdom",
+    "gr": "Greece",
+    "hr": "Croatia",
+    "hu": "Hungary",
+    "ie": "Ireland",
+    "is": "Iceland",
+    "it": "Italy",
+    "lt": "Lithuania",
+    "lv": "Latvia",
+    "nl": "Netherlands",
+    "no": "Norway",
+    "nz": "New Zealand",
+    "pl": "Poland",
+    "pt": "Portugal",
+    "ro": "Romania",
+    "se": "Sweden",
+    "si": "Slovenia",
+    "sk": "Slovakia",
+    "us": "United States",
+    "intl": "International",
+    "ar": "Argentina",
+    "br": "Brazil",
+    "cl": "Chile",
+    "cn": "China",
+    "il": "Israel",
+    "in": "India",
+    "kr": "South Korea",
+    "mx": "Mexico",
+    "tr": "Turkey",
+    "za": "South Africa",
     "secrets": "Secrets (API keys, tokens)",
 }
 
@@ -41,15 +75,34 @@ DETECTOR_NOTES: dict[str, str] = {
         "and `USERNAME`, so it counts only after `BIC`, `SWIFT`, `bank` or `IBAN` on the "
         "same line, or under a JSON key with one of those words (`bic_code`, not `bicCode`)."
     ),
+    "intl_credit_card": (
+        "Visa (16 or 19 digits), Mastercard, Amex, Discover, JCB, Diners Club (14 digits), "
+        "UnionPay `62` (16 to 19 digits), Maestro (`5018`, `5020`, `5038`, `5893`, `6304`, "
+        "`6759` and `6761` to `6763`, 16 to 19 digits), and the RuPay `5085` to `5089`, Elo "
+        "and Troy ranges. All need a valid Luhn check digit, which one random number in ten "
+        "has, so the wider Maestro ranges and its 12 to 15 digit numbers are left out. A bare "
+        "14-digit number that is also a valid SIRET is labelled `FR_SIRET`."
+    ),
     "intl_email": (
         "The pattern covers common real-world addresses (RFC 5321 practical subset). "
-        "Quoted local parts, IP literals, and other RFC 5322 extensions are not matched."
+        "Letters of any common script are read in the local part, the domain and the TLD. "
+        "`'` and `&` are read only between two letters or digits (`sean.o'brien`, `r&d`), "
+        "and `&` never in a query string. The other RFC 5322 signs (`/`, `!`, `#`, `$`, `*`, "
+        "`=`, `?`, `^`, `` ` ``, `{`, `|`, `}`, `~`), quoted local parts and IP literals are "
+        "not matched: what comes after the sign is redacted. Chinese, Japanese, Korean, "
+        "Thai, Lao, Burmese and Khmer letters are read in the local part only before a "
+        "domain that starts in another script than Latin, because prose in them has no "
+        "space before an `@`."
     ),
     "intl_ipv4": (
         "Addresses that never name a host are left alone: `0.0.0.0`, loopback "
         "`127.0.0.0/8`, `255.255.255.255`, netmasks such as `255.255.255.0`, multicast "
         "`224.0.0.0/4` and reserved `240.0.0.0/4`. Private, CGNAT, link-local and "
         "documentation addresses are still redacted."
+    ),
+    "intl_ipv6": (
+        "An address that ends in dotted IPv4 (`::ffff:203.0.113.77`) is redacted whole, also "
+        "when an octet is out of range."
     ),
     "intl_mac": (
         "MAC addresses can identify network hardware and, under GDPR Article 4(1), "
@@ -183,7 +236,8 @@ def main() -> None:
         "promote a `default_enabled=False` detector into the active set. Always pass "
         "opt-in detectors by name.\n\n"
         "The `secrets` region covers API keys, access tokens, PEM private keys, passwords "
-        "in URLs and `KEY=value` lines whose key names a credential. These detectors are "
+        "in URLs and command-line arguments, and `KEY=value` lines whose key names a "
+        "credential. These detectors are "
         "`high` feasibility but stay off by default, because they target pasted "
         "credentials (chat transcripts, logs, env dumps) rather than personal data. "
         "`piigex.presets.SECRET_DETECTORS` lists them all:\n\n"

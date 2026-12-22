@@ -87,12 +87,38 @@ VALID_CARDS = [
     "5500005555555559",  # Mastercard
     "371449635398431",  # Amex 15-digit
     "6011111111111117",  # Discover
+    "3530111333300000",  # JCB
+    "30569309025904",  # Diners Club 14-digit
+    "38520000023237",  # Diners Club
+    "36227206271667",  # Diners Club
+    "36227200700018",  # Diners Club, and a valid SIRET
+    "6200000000000005",  # UnionPay
+    "62000000000000000",  # UnionPay 17-digit
+    "620000000000000005",  # UnionPay 18-digit
+    "6205500000000000004",  # UnionPay 19-digit
+    "4000000000000000006",  # Visa 19-digit
+    "6759649826438453",  # Maestro
+    "5018000000000000007",  # Maestro 19-digit
+    "5085000000000007",  # RuPay
+    "6362970000457013",  # Elo
+    "9792030000000000",  # Troy
 ]
 
 VALID_CARDS_SPACED = [
     "4111 1111 1111 1111",
     "5500 0055 5555 5559",
     "3714 496353 98431",  # Amex 4-6-5 grouping
+    "3530 1113 3330 0000",
+    "3530-1113-3330-0000",
+    "3530.1113.3330.0000",
+    "3530 1113\n3330 0000",
+    "3056 930902 5904",  # Diners 4-6-4 grouping
+    "3056-930902-5904",
+    "3056.930902.5904",
+    "3056 930902\n5904",
+    "6205 5000 0000 0000 004",
+    "4000 0000 0000 0000 006",
+    "4000-0000-0000-0000-006",
 ]
 
 
@@ -125,6 +151,65 @@ def test_cc_not_redacted_when_invalid(cc_scrubber: Scrubber) -> None:
     bad = "4111111111111110"
     result = cc_scrubber.clean(f"Card: {bad}")
     assert bad in result
+
+
+@pytest.mark.parametrize(
+    "number",
+    [
+        "4111111111111111123",  # the 19-digit form fails Luhn, and compact digits are one number
+        "3065930902590",  # 13 digits
+        "30600000000005",  # 306 is no Diners Club range
+        "3527000000000001",  # below the JCB range
+        "3590000000000001",  # above it
+        "5600000000000003",  # 56-58 and most of 50 and 6 are not in the Maestro subset
+        "501800000005",  # Maestro of 12 digits
+        "400000000000000006",  # Visa has no 18-digit form
+    ],
+)
+def test_cc_outside_the_ranges(cc_scrubber: Scrubber, number: str) -> None:
+    assert cc_scrubber.clean(number) == number
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("4111 1111 1111 1111 123", "{{CREDIT_CARD}} 123"),
+        ("4111-1111-1111-1111-123", "{{CREDIT_CARD}}-123"),
+        ("4111 1111 1111 1111 100 EUR", "{{CREDIT_CARD}} 100 EUR"),
+    ],
+)
+def test_cc_keeps_the_card_before_a_code(cc_scrubber: Scrubber, text: str, expected: str) -> None:
+    # Read as 19 digits these fail Luhn; the 16-digit card must not be lost with them.
+    assert cc_scrubber.clean(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # The first 16 digits pass Luhn in a new range and would hide the end of the card.
+        ("order 3539 4111 1111 1111 1111", "order {{CREDIT_CARD}}"),
+        ("order 3539\n4111 1111 1111 1111", "order {{CREDIT_CARD}}"),
+        ("order 3539 1004 4111 1111 1111 1111", "order {{CREDIT_CARD}}"),
+        ("order 3530 1111 1006 3714 496353 98431", "order {{CREDIT_CARD}}"),
+        ("order 3530 4111 1111 1111 1111", "order 3530 {{CREDIT_CARD}}"),
+        ("client 3000000005 3714 496353 98431", "client 3000000005 {{CREDIT_CARD}}"),
+        ("4111 1111 1111 1111 102-45-6789", "{{CREDIT_CARD}} 102-45-6789"),
+        ("3530 1113 3330 0000 4111 1111 1111 1111", "{{CREDIT_CARD}} {{CREDIT_CARD}}"),
+    ],
+)
+def test_cc_never_hides_part_of_the_next_card(
+    cc_scrubber: Scrubber, text: str, expected: str
+) -> None:
+    assert cc_scrubber.clean(text) == expected
+
+
+def test_cc_label_against_siret() -> None:
+    # 14 digits that are a Diners Club number and a SIRET at once.
+    both = "36227200700018"
+    s = Scrubber()
+    assert s.clean(both) == "{{FR_SIRET}}"
+    assert s.clean(f"Diners {both}") == "Diners {{CREDIT_CARD}}"
+    assert s.clean(f"Diners, SIRET {both}") == "Diners, SIRET {{FR_SIRET}}"
 
 
 # ---------------------------------------------------------------------------
@@ -171,6 +256,73 @@ def test_email_no_fire_on_no_at(email_scrubber: Scrubber) -> None:
 
 def test_email_no_fire_on_no_domain(email_scrubber: Scrubber) -> None:
     assert email_scrubber.scan("user@") == []
+
+
+@pytest.mark.parametrize(
+    "v",
+    [
+        "sean.o'brien@example.com",
+        "sean.o\u2019brien@example.com",
+        "rock'n'roll@example.com",
+        "r&d@example.com",
+        "ana@пример.рф",
+        "иван@пример.рф",
+        "иван@example.com",
+        "ana@mail.пример.рф",
+        "ana@пример.xn--p1ai",
+        "ana%40пример.рф",
+        "user@例え.jp",
+        "user@例え.テスト",
+        "ana@example.中国",
+        "田中.太郎@例え.jp",
+        "δοκιμή@παράδειγμα.δοκιμή",
+        "test@उदाहरण.भारत",
+        "admin@موقع.مصر",
+    ],
+)
+def test_email_wider_forms(email_scrubber: Scrubber, v: str) -> None:
+    assert email_scrubber.clean(f"Mail {v}, please.") == "Mail {{EMAIL}}, please."
+    assert email_scrubber.clean(f"'{v}'") == "'{{EMAIL}}'"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("'ana@example.com'", "'{{EMAIL}}'"),
+        ("user='ana@example.com'", "user='{{EMAIL}}'"),
+        ("{'a':'ana@example.com'}", "{'a':'{{EMAIL}}'}"),
+        ("b'ana@example.com'", "b'{{EMAIL}}'"),
+        ("rb'ana@example.com'", "rb'{{EMAIL}}'"),
+        ("N'ana@example.com'", "N'{{EMAIL}}'"),
+        ("mail N'Diaye@example.com", "mail {{EMAIL}}"),
+        ("email=ana@example.com", "email={{EMAIL}}"),
+        ("?email=ana@example.com&x=1", "?email={{EMAIL}}&x=1"),
+        ("?email=ana%40example.com&x=1", "?email={{EMAIL}}&x=1"),
+        ("?a=ana%40example.com&bob@example.com", "?a={{EMAIL}}&{{EMAIL}}"),
+        ("a=1&ana@example.com", "a=1&{{EMAIL}}"),
+        ("?flag&ana@example.com", "?flag&{{EMAIL}}"),
+        ("?a&b&ana@example.com", "?a&b&{{EMAIL}}"),
+        ("&lt;ana@example.com&gt;", "&lt;{{EMAIL}}&gt;"),
+        ("path/ana@example.com", "path/{{EMAIL}}"),
+        ("mailto:ana@example.com", "mailto:{{EMAIL}}"),
+        ("{{TOKEN}}ana@example.com", "{{TOKEN}}{{EMAIL}}"),
+        ("**ana@example.com**", "**{{EMAIL}}**"),
+        ("`ana@example.com`|ana@example.com", "`{{EMAIL}}`|{{EMAIL}}"),
+        ("https://ana:x@example.com/a@b", "https://ana:{{EMAIL}}/a@b"),
+        # Prose in a script with no spaces keeps out of an address in Latin letters.
+        ("邮箱123456789@qq.com", "邮箱{{EMAIL}}"),
+        ("主机root@db.example.com执行script.sh", "主机{{EMAIL}}执行script.sh"),
+        ("info@example.com.これは", "{{EMAIL}}.これは"),
+        ("メールはinfo@例え.jpまで", "メールは{{EMAIL}}まで"),
+        ("連絡先は田中@例え.jpまで", "{{EMAIL}}まで"),
+        ("使用@app.route装饰器", "使用@app.route装饰器"),
+        ("张@李四.ana@example.com", "张@李四{{EMAIL}}"),
+    ],
+)
+def test_email_keeps_out_of_what_surrounds_it(
+    email_scrubber: Scrubber, text: str, expected: str
+) -> None:
+    assert email_scrubber.clean(text) == expected
 
 
 # ---------------------------------------------------------------------------
@@ -310,6 +462,32 @@ def test_ipv6_normalize(ipv6_scrubber: Scrubber) -> None:
     assert det.normalize("2001:0DB8:0000:0000:0000:0000:0000:0001") == "2001:db8::1"
 
 
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("::ffff:203.0.113.77", "{{IPV6}}"),
+        ("64:ff9b::203.0.113.77", "{{IPV6}}"),
+        ("0:0:0:0:0:ffff:203.0.113.77", "{{IPV6}}"),
+        ("2001:db8:1:2:3::203.0.113.77", "{{IPV6}}"),
+        ("2001:db8::a:b:203.0.113.77", "{{IPV6}}"),
+        ("::FFFF:203.0.113.77", "{{IPV6}}"),
+        ("::1.2.3.4", "{{IPV6}}"),
+        ("[::ffff:1.2.3.4]:443", "[{{IPV6}}]:443"),
+        ("::ffff:1.2.3.4:443", "{{IPV6}}:443"),
+        ("::ffff:0.0.0.0/96", "{{IPV6}}/96"),
+        ("from ::ffff:203.0.113.77.", "from {{IPV6}}."),
+        ("2001:db8::1.", "{{IPV6}}."),
+        ("2001:db8::1.443 > 2001:db8::2.80", "{{IPV6}}.443 > {{IPV6}}.80"),
+        ("::ffff:203.0.113.999", "{{IPV6}}"),
+        ("::ffff:010.0.0.1", "{{IPV6}}"),
+        ("1:2:3:4:5::6:7:203.0.113.77", "1:2:3:4:5::6:7:{{IPV4}}"),
+        ("at 12:30:203.0.113.77", "at 12:30:{{IPV4}}"),
+    ],
+)
+def test_ipv6_with_ipv4_tail(text: str, expected: str) -> None:
+    assert Scrubber(detectors=["intl_ipv4", "intl_ipv6"]).clean(text) == expected
+
+
 def test_ipv6_invalid(ipv6_scrubber: Scrubber) -> None:
     bad = "gggg::1"  # invalid hex chars
     matches = ipv6_scrubber.scan(bad)
@@ -382,7 +560,7 @@ def test_mac_no_fire_on_non_hex(mac_scrubber: Scrubber) -> None:
     assert mac_scrubber.scan("ZZ:11:22:33:44:55") == []
 
 
-# --- git remotes (docs/specs/eval-findings.md, G) --------------------------------------------
+# --- git remotes -----------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(

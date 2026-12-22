@@ -2028,7 +2028,7 @@ def _capitalized(text: str, into: set[str], written: Spellings) -> None:
 
 # --- identity anchors -----------------------------------------------------------------------
 # Lines and keys that name a person beside an address, in git output, under a header key, in a
-# CSV export or in JSON (docs/specs/identity-anchors.md). Every name goes through
+# CSV export or in JSON (docs/transcript.md, Identity lines). Every name goes through
 # identity_name and registers as a strong candidate.
 
 
