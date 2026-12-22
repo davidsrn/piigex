@@ -11,14 +11,15 @@ from piigex.detectors.base import Detector
 
 _MIXED = r"(?=[a-z_-]{0,64}[A-Z0-9])"
 _TOKENS = (
-    r"(?:hf|api_org)_[A-Za-z0-9]{30,255}",  # Hugging Face
+    # Hugging Face, with a digit or mixed case.
+    r"(?:hf|api_org)_(?=[a-z]{0,64}[A-Z0-9])(?=[A-Z]{0,64}[a-z0-9])[A-Za-z0-9]{30,255}",
     r"npm_[A-Za-z0-9]{36,255}",
     r"pypi-AgE[A-Za-z0-9_-]{50,2048}",
     r"gsk_[A-Za-z0-9]{40,255}",  # Groq
     r"xai-[A-Za-z0-9_]{60,255}",
     r"pplx-[A-Za-z0-9]{40,255}",  # Perplexity
     r"r8_(?=[A-Za-z_-]{0,36}[0-9])[A-Za-z0-9_-]{37}",  # Replicate
-    r"SG\.[A-Za-z0-9_-]{16,32}\.[A-Za-z0-9_-]{32,64}",  # SendGrid
+    r"SG\.(?=[A-Za-z._-]{0,97}[0-9])[A-Za-z0-9_-]{16,32}\.[A-Za-z0-9_-]{32,64}",  # SendGrid
     # Vault service, batch and recovery tokens, with an optional namespace.
     rf"hv[sbr]\.{_MIXED}[A-Za-z0-9_-]{{24,2048}}(?:\.[A-Za-z0-9]{{5}})?",
     r"do[opr]_v1_[a-f0-9]{64}",  # DigitalOcean
