@@ -39,11 +39,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Diners Club number is now labelled `CREDIT_CARD`.
 - With `stable_tokens=True` or `scrub --map`, counter tokens skip the numbers of token
   literals already in the input. Input without such literals is numbered as before.
-- Text in non-Latin scripts is scanned about 18% slower and mixed text about 5% slower,
+- Text in non-Latin scripts is scanned about 20 to 40% slower and mixed text about 5% slower,
   because words in those scripts can now start an email address.
 - A few digits right after a spaced card number, such as a 6-digit code, may now be redacted
-  when they form a valid number together with the card's last groups. Text full of spaced
-  card numbers takes up to about 1.6 times as long to scan.
+  when they form a valid number together with the card's last groups. Text made
+  almost only of spaced card numbers takes about 2.5 times as long to scan as in 1.1.0, and
+  about 5 times when one number such as `4242 4242 4242 4242` repeats.
 - With the secrets detectors on, as in `piigex transcript`, scanning code and docs takes about
   1.4 times as long as in 1.1.0, and text made mostly of shell commands about 3 times.
 

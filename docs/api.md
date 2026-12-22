@@ -509,8 +509,9 @@ It reads four forms:
 - The quoted string after PowerShell's `ConvertTo-SecureString`.
 
 Variables (`$PASS`, `${X}`, `$(cmd)`), placeholders (`<password>`, `PASSWORD`), another
-option, port mappings, common words of help text (`--token is required`) and a file name
-after `--signing-key` and the other `-key` options are left. So is
+option, port mappings, common words of help text (`--token is required`) and, after
+options that end in `key`, a path that starts with `./`, `../` or `~/` or a key file such
+as `server.pem` are left. So is
 `curl -u user:password`, as in a URL. A value on the next line and options given as a
 list of strings (`["--password", "x"]`) are not read.
 
