@@ -10,7 +10,7 @@ plus checksum validation. It needs no ML model or NLP pipeline, and its only run
 dependency is `python-stdnum`.
 
 Use it to redact AI transcripts, sanitize chatbot input before it hits an LLM, or scrub
-logs and customer support text. It has 127 detectors for identifiers from 42 countries,
+logs and customer support text. It has 129 detectors for identifiers from 42 countries,
 plus international and secrets detectors. See [Coverage](#coverage).
 
 ---
@@ -134,8 +134,8 @@ the same map, and `piigex restore` reads it. See [docs/cli.md](docs/cli.md).
 
 ## Secrets
 
-The `secrets_*` detectors catch API keys, tokens, private keys, passwords in URLs and
-`KEY=value` assignments. They are off for a plain `Scrubber` and on in `piigex
+The `secrets_*` detectors catch API keys, tokens, private keys, passwords in URLs and in
+command-line arguments, and `KEY=value` assignments. They are off for a plain `Scrubber` and on in `piigex
 transcript`. Turn them on with the preset:
 
 ```python
@@ -164,11 +164,11 @@ See [docs/api.md](docs/api.md) for the keyword rules.
 
 ## Coverage
 
-127 detectors across 44 regions: 24 EU member states, the United Kingdom, Iceland,
+129 detectors across 44 regions: 24 EU member states, the United Kingdom, Iceland,
 Norway, Switzerland, the United States, Canada, Australia, New Zealand, Argentina,
 Brazil, Chile, Mexico, China, India, Israel, South Korea, Turkey and South Africa, plus
 international identifiers (IBAN, BIC, credit cards, email, IP and MAC addresses) and
-secrets. 93 are on by default. The other 34 (phone numbers, low-risk shape-only IDs,
+secrets. 93 are on by default. The other 36 (phone numbers, low-risk shape-only IDs,
 bare digit IDs with a weak check digit, two Canadian IDs and secrets) are off, since
 they produce more false positives. Turn them on by name with `detectors=[...]`.
 
@@ -233,12 +233,14 @@ Opt-in detectors (default disabled, `feasibility="medium"`):
 - Secrets (`feasibility="high"`): `secrets_aws_access_key`, `secrets_github_token`,
   `secrets_gitlab_token`, `secrets_slack_token`, `secrets_stripe_key`,
   `secrets_anthropic_key`, `secrets_openai_key`, `secrets_google_api_key`, `secrets_jwt`,
-  `secrets_private_key`, `secrets_url_credentials`, `secrets_assignment`. These catch API
-  keys, tokens, PEM and PGP private keys, passwords in URLs and assignments whose key
-  names a credential (`KEY=value`, `KEY: value`, `key := "value"`, `"key": "value"`,
-  `'key' => 'value'`).
-  `secrets_url_credentials` replaces only `user:password`, and `secrets_assignment`
-  replaces only the value, so `DB_PASSWORD=hunter22` becomes
+  `secrets_private_key`, `secrets_vendor_token` (Hugging Face, npm, PyPI, Vault and other
+  prefixed tokens), `secrets_url_credentials`, `secrets_cli_password`,
+  `secrets_assignment`. These catch API keys, tokens, PEM and PGP private keys, passwords
+  in URLs and in command-line arguments (`--password x`, `curl -u user:x`), and
+  assignments whose key names a credential (`KEY=value`, `KEY: value`,
+  `key := "value"`, `"key": "value"`, `'key' => 'value'`).
+  `secrets_url_credentials` replaces only `user:password`, `secrets_cli_password` only the
+  password and `secrets_assignment` only the value, so `DB_PASSWORD=hunter22` becomes
   `DB_PASSWORD={{SECRETS_ASSIGNMENT}}`. With `secrets_assignment` on, `clean_json` and
   `scan_json` also treat a whole value under a credential-named dict key as a secret,
   so `{"password": "hunter 22"}` becomes `{"password": "{{SECRETS_ASSIGNMENT}}"}`. The
@@ -283,7 +285,7 @@ scrubadub 2.x pulls in scipy, numpy, scikit-learn, phonenumbers, faker, nltk, re
 and dateparser, and that ML and data stack accounts for most of its size.
 
 Throughput: the default `Scrubber().clean` ran at a median of 3.5 MB/s on a 10 MB mixed
-corpus, and 1.8 MB/s with all 127 detectors on. These are the medians of three runs
+corpus, and 1.8 MB/s with every detector on (127 then). These are the medians of three runs
 of the benchmark, measured on a slow Windows 11 virtual machine. Run
 `python scripts/bench.py` to get a figure for your machine;
 [docs/benchmarks.md](docs/benchmarks.md) has the details. The other libraries were not

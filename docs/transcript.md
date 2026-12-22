@@ -396,6 +396,10 @@ api_key: SecretStr = Field(
 
 `hunter22` stays, because `default` does not name a credential.
 
+Passwords in command-line arguments (`curl -u bob:hunter22`, `mysql -phunter22`,
+`--password hunter22`) belong to `secrets_cli_password`, also on in transcript mode. See
+[What `secrets_cli_password` reads](api.md#what-secrets_cli_password-reads).
+
 ## Names you know and names to keep
 
 When you already know who is in a transcript, put them in a names file instead of
