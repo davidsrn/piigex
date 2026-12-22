@@ -48,6 +48,7 @@ SECRET_SAMPLES: dict[str, str] = {
     "secrets_anthropic_key": "sk-ant-api03-" + "Ab1Cd2Ef3Gh4Ij5Kl6Mn7Op8_-Qr9",
     "secrets_assignment": "DB_PASSWORD=hunter22",
     "secrets_aws_access_key": "AKIA" + "ABCDEFGHIJKLMNO1",
+    "secrets_cli_password": "tool --password hunter22",
     "secrets_github_token": "ghp_" + ALNUM36,
     "secrets_gitlab_token": "glpat-" + "Ab1Cd2Ef3Gh4Ij5Kl6Mn",
     "secrets_google_api_key": "AIza" + "Sy" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6_",
@@ -62,6 +63,7 @@ SECRET_SAMPLES: dict[str, str] = {
     "secrets_slack_token": "xoxb-" + "1234567890-abcdefABCDEF",
     "secrets_stripe_key": "sk_live_" + "Ab1Cd2Ef3Gh4Ij5Kl6Mn",
     "secrets_url_credentials": "postgres://user:hunter2@db:5432/x",
+    "secrets_vendor_token": "npm_" + ALNUM36,
 }
 
 
@@ -875,14 +877,111 @@ def test_round_trip_two_raw_forms_restore_first() -> None:
     assert restore(out, tm.to_map()) == f"first {IBAN_ES_SPACED} then {IBAN_ES_SPACED}"
 
 
-def test_round_trip_token_shaped_input_collides() -> None:
-    # Plain clean does not reserve numbers already in the text, unlike the
-    # transcript redactor, so the literal token is restored to the value too.
+@pytest.mark.parametrize(
+    "token_format",
+    [
+        "{{{name}}}",
+        "[{name}]",
+        "<<{name}>>",
+        "-{name}-",
+        "[{name}|{name}]",
+        "(.{name}.0*)",
+        " {name} ",
+    ],
+)
+def test_token_literals_in_the_input_keep_their_numbers(token_format: str) -> None:
+    def tok(name: str) -> str:
+        return token_format.replace("{name}", name)
+
     tm = TokenMap()
-    text = f"literal {{{{ES_DNI_1}}}} and {DNI}"
-    out = Scrubber(stable_tokens=True, token_map=tm).clean(text)
-    assert out == "literal {{ES_DNI_1}} and {{ES_DNI_1}}"
-    assert restore(out, tm.to_map()) == f"literal {DNI} and {DNI}"
+    s = Scrubber(stable_tokens=True, token_format=token_format, token_map=tm)
+    # Side by side, so one literal may end with the character the next one starts with.
+    text = f"see {tok('ES_DNI_1')}{tok('ES_DNI_3')} and {tok('IBAN_2')}: {DNI}, {DNI2}, {IBAN}."
+    out = s.clean(text)
+    assert out == (
+        text.replace(DNI, tok("ES_DNI_2"))
+        .replace(DNI2, tok("ES_DNI_4"))
+        .replace(IBAN, tok("IBAN_1"))
+    )
+    assert restore(out, tm.to_map()) == text
+
+
+def test_adjacent_token_literals_share_a_delimiter() -> None:
+    tm = TokenMap()
+    text = f"-ES_DNI_1-ES_DNI_2- {DNI}"
+    out = Scrubber(stable_tokens=True, token_format="-{name}-", token_map=tm).clean(text)
+    assert out == "-ES_DNI_1-ES_DNI_2- -ES_DNI_3-"
+    assert restore(out, tm.to_map()) == text
+
+
+def test_token_literal_without_a_shared_map() -> None:
+    s = Scrubber(stable_tokens=True)
+    assert s.clean(f"{{{{ES_DNI_1}}}} {DNI}") == "{{ES_DNI_1}} {{ES_DNI_2}}"
+    # Each call has a map of its own.
+    assert s.clean(DNI) == "{{ES_DNI_1}}"
+    # Without a map the format may put a digit right after the name.
+    s = Scrubber(stable_tokens=True, token_format="<{name}0>")
+    assert s.clean(f"<ES_DNI_10> {DNI}") == "<ES_DNI_10> <ES_DNI_20>"
+
+
+def test_token_literals_anywhere_in_a_json_object_are_reserved() -> None:
+    tm = TokenMap()
+    obj = {
+        "a": DNI,
+        "{{ES_DNI_1}}": 1,
+        "b": [("{{ES_DNI_2}}", None), {"c": f"{DNI2} {{{{IBAN_1}}}}"}],
+        3: IBAN,
+    }
+    out = Scrubber(stable_tokens=True, token_map=tm).clean_json(obj)
+    assert out == {
+        "a": "{{ES_DNI_3}}",
+        "{{ES_DNI_1}}": 1,
+        "b": [("{{ES_DNI_2}}", None), {"c": "{{ES_DNI_4}} {{IBAN_1}}"}],
+        3: "{{IBAN_2}}",
+    }
+    assert set(tm.to_map()["tokens"]) == {"{{ES_DNI_3}}", "{{ES_DNI_4}}", "{{IBAN_2}}"}
+
+
+def test_token_literals_stay_reserved_across_calls() -> None:
+    # The first scrubber has no IBAN detector, but the map it fills is shared.
+    tm = TokenMap()
+    first = f"{{{{ES_DNI_2}}}} {{{{IBAN_1}}}} {DNI}"
+    second = f"{DNI2} {IBAN}"
+    out1 = Scrubber(detectors=["es_dni"], stable_tokens=True, token_map=tm).clean(first)
+    out2 = Scrubber(stable_tokens=True, token_map=tm).clean(second)
+    assert out1 == "{{ES_DNI_2}} {{IBAN_1}} {{ES_DNI_1}}"
+    assert out2 == "{{ES_DNI_3}} {{IBAN_2}}"
+    assert restore(out1, tm.to_map()) == first and restore(out2, tm.to_map()) == second
+    tm.reset()
+    assert Scrubber(stable_tokens=True, token_map=tm).clean(f"{DNI} {DNI2}") == (
+        "{{ES_DNI_1}} {{ES_DNI_2}}"
+    )
+
+
+def test_scrubbed_text_goes_through_the_same_map_again() -> None:
+    tm = TokenMap()
+    s = Scrubber(stable_tokens=True, token_map=tm)
+    out = s.clean(f"{DNI} {IBAN}")
+    again = s.clean(f"{out} {DNI} {DNI2}")
+    assert again == "{{ES_DNI_1}} {{IBAN_1}} {{ES_DNI_1}} {{ES_DNI_2}}"
+    assert restore(again, tm.to_map()) == f"{DNI} {IBAN} {DNI} {DNI2}"
+
+
+def test_other_token_shaped_text_changes_no_number() -> None:
+    tm = TokenMap()
+    s = Scrubber(stable_tokens=True, token_map=tm)
+    text = (
+        f"{{{{ES_DNI}}}} {{{{ES_DNI_01}}}} {{{{ES_DNI_0}}}} {{{{ES_DNI_1}} {{{{es_dni_1}}}} "
+        f"[ES_DNI_1] {{{{NAME_1}}}} {{{{user}}}} {{{{ES_DNI_{'9' * 6000}}}}} {DNI}"
+    )
+    out = s.clean(text)
+    assert out == text.replace(DNI, "{{ES_DNI_1}}")
+    assert restore(out, tm.to_map()) == text
+
+
+def test_token_format_without_a_name_still_works() -> None:
+    s = Scrubber(stable_tokens=True, token_format="[gone]")
+    assert s.clean(f"[gone] {DNI}") == "[gone] [gone]"
 
 
 def test_plain_map_has_no_aliases_or_source_encoding() -> None:

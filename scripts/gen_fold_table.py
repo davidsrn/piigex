@@ -8,7 +8,7 @@ tests/test_fold.py checks both.
     python scripts/gen_fold_table.py          # print the generated block
     python scripts/gen_fold_table.py --write  # replace the block in src/piigex/_fold.py
 
-Rules (docs/specs/tolerant-matching.md, section 1), first match wins:
+Rules, first match wins:
 
 - the listed format characters (soft hyphen, zero-width and direction marks, BOM) are
   removed;

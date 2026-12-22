@@ -205,10 +205,18 @@ A few detectors also accept more separators, each with the same checksum:
   letter after a space is not accepted, because Spanish `y`, `a`, `o` and `e` are
   words. `es_nie`: a `-` after the first letter and a `-` or space before the check
   letter, and an all-lowercase form.
-- `intl_credit_card`: groups split by dots, or one line break in place of one space.
+- `intl_credit_card`: groups split by dots, or one line break in place of one space (not in
+  19-digit numbers). When a card ends inside another value that starts at one of its groups,
+  both are redacted. If the card is broken over a line and every line is a value, as in a
+  list of Aadhaar numbers, each line gets its own label. Otherwise the card keeps its own
+  token, and the rest of the other value gets a second one:
+  `5893 8435 3409 7268-john@example.com` becomes `{{CREDIT_CARD}}-{{EMAIL}}`. A mask hides
+  that rest as 8 `char`.
 - `intl_email`: Latin letters with accents in the local part and the domain, in
   composed or decomposed form, `%40` for `@`, and punycode TLDs such as `xn--p1ai`.
-  Addresses written in other scripts (Cyrillic, Greek, CJK) are not matched.
+  Addresses in other scripts (`иван@пример.рф`, `user@例え.jp`) match too. Prose written
+  without spaces may touch such an address, and up to 64 characters of it can be redacted
+  with the address.
 
 Stable tokens and hash digests use the folded value, so the ASCII and Arabic-Indic
 spellings of one card number, or the composed and decomposed spellings of one email,
@@ -433,8 +441,8 @@ token is a string, `{"pin": 1234}` becomes `{"pin": "{{SECRETS_ASSIGNMENT}}"}`.
 
 ## Secrets preset
 
-The `secrets` region (API keys, tokens, private keys, credentials in URLs and
-assignments) is off by default. `piigex.presets.SECRET_DETECTORS` is a tuple
+The `secrets` region (API keys, tokens, private keys, credentials in URLs,
+command-line arguments and assignments) is off by default. `piigex.presets.SECRET_DETECTORS` is a tuple
 of every secrets detector name and is the supported way to turn the region on:
 
 ```python
@@ -456,12 +464,15 @@ and to dict keys in `clean_json`.
   value runs to the end of the line.
 - An unquoted value ends at whitespace or a quote, so `password=correct horse`
   redacts only `correct`.
-- Short keywords (`pass`, `pwd`, `auth`, `pin`, access and private keys) count only
+- Short keywords (`pass`, `pwd`, `auth`, `pin`, `contraseña`, access, private,
+  encryption, signing and account keys) count only
   at the start of a key word, so `DB_PASS` and `redisPass` match but `bypass` does
-  not. Long keywords (password, passwd, secret, token, api key, credentials) also match
+  not. Long keywords (password, passwd, passphrase, secret, token, api key, credentials) also match
   when glued to letters in front, as in `PGPASSWORD` or `clientsecret`.
 - Keys whose last word is a setting such as `timeout`, `port`, `count`, `type` or
-  `endpoint` are not credentials (`auth_timeout`, `token_endpoint`).
+  `endpoint` are not credentials (`auth_timeout`, `token_endpoint`). Neither is an
+  encryption, signing or account key followed by `id`, `name`, `alias`, `version`, `arn`,
+  `alg`, `path` or `file` (`encryption_key_id`).
 - Code on one line gets three narrow rules (see
   [Redacting AI transcripts](transcript.md#secrets-in-code) for the full list).
   A closing bracket that belongs to a call before the key stays outside the value,
@@ -469,8 +480,50 @@ and to dict keys in `clean_json`.
   `int`, `bool`, `Any`, `SecretStr`, `SecretBytes` and `Optional[...]` of those are
   types, not secrets. In `key: T = value` the value is redacted, and so is `T`
   unless it is one of those types.
+- When the value ends in another credential key, that key's value is redacted too:
+  `token=password: hunter22` redacts `password:` and `hunter22`.
 - `password` is not a placeholder here, so `password=password` is redacted. In a
   URL (`postgres://user:password@db/x`) `secrets_url_credentials` still leaves it.
+
+### What `secrets_cli_password` reads
+
+`secrets_cli_password` redacts the secret in a command-line argument and keeps the rest
+of the command: `curl -u bob:hunter22` becomes `curl -u bob:{{SECRETS_CLI_PASSWORD}}`.
+It reads four forms:
+
+- A long option whose name ends in a credential word, followed by a space and the value,
+  with any command: `--password`, `--db-password`, `--pass`, `--passphrase`, `--token`,
+  `--secret`, `--api-key`, `--access-key`, `--secret-key`, `--auth-key`,
+  `--encryption-key`, `--signing-key`, `--account-key` and `--oauth2-bearer`.
+  `--private-key` counts only before 32 or more hex digits, since it usually takes a
+  path. The value needs 4 characters. The `=` form belongs to `secrets_assignment`.
+- The short options of known commands: `curl -u` and `-U` (also `--user` and
+  `--proxy-user`), `mysql -pX` and its tools, `mariadb -pX`, `sshpass -p`, `redis-cli -a`,
+  `mongosh -p` and its tools, and `-p` after `login` in `docker`, `podman`, `nerdctl`,
+  `buildah`, `skopeo`, `helm`, `oras`, `crane`, `az` and `oc`, or after `twine upload`.
+- The quoted password of an SQL statement: `CREATE` or `ALTER` `USER`, `ROLE`, `LOGIN` or
+  `GROUP` with `PASSWORD 'x'` or `IDENTIFIED BY 'x'`, `GRANT ... TO u IDENTIFIED BY 'x'`
+  and `SET PASSWORD FOR u = 'x'`. `PASSWORD = 'x'` belongs to `secrets_assignment`. A
+  quoted word without such a statement in front (`the password 'field'`) is left, and so
+  is an unquoted password.
+- The quoted string after PowerShell's `ConvertTo-SecureString`.
+
+Variables (`$PASS`, `${X}`, `$(cmd)`), placeholders (`<password>`, `PASSWORD`), another
+option, port mappings, common words of help text (`--token is required`) and, after
+options that end in `key`, a path that starts with `./`, `../` or `~/` or a key file such
+as `server.pem` are left. So is
+`curl -u user:password`, as in a URL. A value on the next line and options given as a
+list of strings (`["--password", "x"]`) are not read.
+
+An unquoted `;` or `|` ends the value and stays, as in the shell. Text glued to it is
+redacted too, since it may be the rest of a password: `-p hunter22;mkdir` becomes
+`-p {{SECRETS_CLI_PASSWORD}};{{SECRETS_CLI_PASSWORD}}`. The name of a known command is
+not: `-p hunter22;docker login -p x` is read as two commands. Quote a password that holds
+a separator.
+
+The `=` form is different: in `--password=x; mkdir -p out`, `secrets_assignment` redacts
+the `;` with the value, and the value of a `-p` or `-a` in the next command may be
+redacted too.
 
 ## `TokenMap`
 
@@ -550,9 +603,16 @@ used (`Scrubber(token_map=...)`, `clean(..., token_map=...)` or `piigex scrub --
 that is not a letter, a digit or `_`; otherwise `ValueError`. Without a map, any format
 works as before. `.unknown` counts strings shaped like counter tokens (`{{ES_DNI_7}}`)
 that are not in the map. `restore(clean(text), tm.to_map())` gives back `text` when each
-value occurs in one raw form and the input has no token-shaped strings of its own. Plain
-`clean`, unlike the transcript redactor, does not reserve numbers that are already in
-the text, so a literal `{{ES_DNI_1}}` in the input is restored to the value too.
+value occurs in one raw form. A counter token that the input already contains keeps its
+number to itself: with a literal `{{ES_DNI_1}}` in the text the first DNI becomes
+`{{ES_DNI_2}}`, and `restore` leaves the literal alone. `clean_json` looks for such
+literals in the whole object, keys included, before it numbers anything, and a
+`TokenMap` remembers them for later calls. A literal in a later text that equals a token
+the map has already given out is taken for that token and restored to its value, which is
+what you want when the text was scrubbed with the same map before. Literals are looked for
+in the scrubber's own `token_format` only, so scrubbers that share a map should share the
+format, and a format that repeats a whole token back to back (`{{{name}}}{{{name}}}`) can
+still confuse a literal with a token next to it.
 
 `restore` works on text. In JSON output, a value with `"`, `\` or a control character is
 inserted raw and can break the JSON, and an integer secret comes back as a string.
