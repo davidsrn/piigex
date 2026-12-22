@@ -15,8 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   PyPI, Groq, xAI, Perplexity, Replicate, SendGrid, Vault, DigitalOcean, Databricks, Docker,
   Shopify, Linear, Notion, Supabase, Tailscale, age, Google OAuth and Telegram.
 - `secrets_cli_password` finds passwords given as command-line arguments: `--password x`,
-  `--token x`, `curl -u user:x`, `mysql -px`, `sshpass -p x`, `docker login -p x` and similar.
-  Only the secret is redacted. Both new detectors are opt-in, in
+  `--token x`, `--account-key x`, `curl -u user:x`, `mysql -px`, `sshpass -p x`,
+  `docker login -p x`, `twine upload -p x` and similar. It also finds the quoted password in
+  SQL statements (`CREATE` and `ALTER USER`, `ROLE`, `LOGIN` and `GROUP`,
+  `GRANT ... IDENTIFIED BY`, `SET PASSWORD FOR`) and the string given to PowerShell's
+  `ConvertTo-SecureString`. Only the secret is redacted. Both new detectors are opt-in, in
   `presets.SECRET_DETECTORS`, and on in `piigex transcript`.
 - `intl_credit_card` finds JCB, Diners Club (14 digits), UnionPay (16 to 19 digits), 19-digit
   Visa, and some Maestro, RuPay, Elo and Troy ranges.
