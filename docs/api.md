@@ -435,8 +435,8 @@ token is a string, `{"pin": 1234}` becomes `{"pin": "{{SECRETS_ASSIGNMENT}}"}`.
 
 ## Secrets preset
 
-The `secrets` region (API keys, tokens, private keys, credentials in URLs and
-assignments) is off by default. `piigex.presets.SECRET_DETECTORS` is a tuple
+The `secrets` region (API keys, tokens, private keys, credentials in URLs,
+command-line arguments and assignments) is off by default. `piigex.presets.SECRET_DETECTORS` is a tuple
 of every secrets detector name and is the supported way to turn the region on:
 
 ```python
@@ -458,12 +458,15 @@ and to dict keys in `clean_json`.
   value runs to the end of the line.
 - An unquoted value ends at whitespace or a quote, so `password=correct horse`
   redacts only `correct`.
-- Short keywords (`pass`, `pwd`, `auth`, `pin`, access and private keys) count only
+- Short keywords (`pass`, `pwd`, `auth`, `pin`, `contraseña`, access, private,
+  encryption, signing and account keys) count only
   at the start of a key word, so `DB_PASS` and `redisPass` match but `bypass` does
-  not. Long keywords (password, passwd, secret, token, api key, credentials) also match
+  not. Long keywords (password, passwd, passphrase, secret, token, api key, credentials) also match
   when glued to letters in front, as in `PGPASSWORD` or `clientsecret`.
 - Keys whose last word is a setting such as `timeout`, `port`, `count`, `type` or
-  `endpoint` are not credentials (`auth_timeout`, `token_endpoint`).
+  `endpoint` are not credentials (`auth_timeout`, `token_endpoint`). Neither is an
+  encryption, signing or account key followed by `id`, `name`, `alias`, `version`, `arn`,
+  `alg`, `path` or `file` (`encryption_key_id`).
 - Code on one line gets three narrow rules (see
   [Redacting AI transcripts](transcript.md#secrets-in-code) for the full list).
   A closing bracket that belongs to a call before the key stays outside the value,
@@ -471,8 +474,32 @@ and to dict keys in `clean_json`.
   `int`, `bool`, `Any`, `SecretStr`, `SecretBytes` and `Optional[...]` of those are
   types, not secrets. In `key: T = value` the value is redacted, and so is `T`
   unless it is one of those types.
+- When the value ends in another credential key, that key's value is redacted too:
+  `token=password: hunter22` redacts `password:` and `hunter22`.
 - `password` is not a placeholder here, so `password=password` is redacted. In a
   URL (`postgres://user:password@db/x`) `secrets_url_credentials` still leaves it.
+
+### What `secrets_cli_password` reads
+
+`secrets_cli_password` redacts the secret in a command-line argument and keeps the rest
+of the command: `curl -u bob:hunter22` becomes `curl -u bob:{{SECRETS_CLI_PASSWORD}}`.
+It reads two forms:
+
+- A long option whose name ends in a credential word, followed by a space and the value,
+  with any command: `--password`, `--db-password`, `--pass`, `--passphrase`, `--token`,
+  `--secret`, `--api-key`, `--access-key`, `--secret-key`, `--auth-key`,
+  `--encryption-key`, `--signing-key` and `--oauth2-bearer`. `--private-key` counts only
+  before 32 or more hex digits, since it usually takes a path. The value needs 4
+  characters. The `=` form belongs to `secrets_assignment`.
+- The short options of known commands: `curl -u` and `-U` (also `--user` and
+  `--proxy-user`), `mysql -pX` and its tools, `mariadb -pX`, `sshpass -p`, `redis-cli -a`,
+  `mongosh -p` and its tools, and `-p` after `login` in `docker`, `podman`, `nerdctl`,
+  `buildah`, `skopeo`, `helm`, `oras`, `crane`, `az` and `oc`.
+
+Variables (`$PASS`, `${X}`, `$(cmd)`), placeholders (`<password>`, `PASSWORD`), another
+option, port mappings and common words of help text (`--token is required`) are left. So
+is `curl -u user:password`, as in a URL. A value on the next line and options given as a
+list of strings (`["--password", "x"]`) are not read.
 
 ## `TokenMap`
 

@@ -13,8 +13,13 @@ _BEFORE = r"(?:(?<![A-Za-z0-9])|(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z]))
 _AFTER = r"(?:(?![A-Za-z])|(?<=[a-z])(?=[A-Z]))"
 # Long keywords may be glued to letters in front (PGPASSWORD, mytoken, clientsecret);
 # short ones must start a segment so bypass, passport and spin stay plain.
-_GLUED = r"(?i:passw(?:or)?ds?|secrets?(?:key)?|token|api[_.-]?keys?|credentials?)"
-_SHORT = r"(?i:pwd|pass|access[_.-]?keys?|private[_.-]?keys?|authorization|auth|pin)"
+_GLUED = r"(?i:pass(?:w(?:or)?ds?|phrases?)|secrets?(?:key)?|token|api[_.-]?keys?|credentials?)"
+_SHORT = (
+    r"(?:(?i:pwd|pass|access[_.-]?keys?|private[_.-]?keys?|authorization|auth|pin"
+    r"|(?:encryption|signing|account)[_.-]?keys?(?![_.-]?(?:id|name|alias|version|arn|alg|path|file)))"
+    # The n may be written plain, decomposed, or as the "_" is_secret_key puts there.
+    r"|(?i:contrase)(?:[\u00f1\u00d1_]|[nN][\u0303_]?)(?i:as?))"
+)
 KEYWORD = r"(?:" + _GLUED + _AFTER + r"|" + _BEFORE + _SHORT + _AFTER + r")"
 
 _QUALIFIERS = (
