@@ -484,28 +484,37 @@ and to dict keys in `clean_json`.
 
 `secrets_cli_password` redacts the secret in a command-line argument and keeps the rest
 of the command: `curl -u bob:hunter22` becomes `curl -u bob:{{SECRETS_CLI_PASSWORD}}`.
-It reads two forms:
+It reads four forms:
 
 - A long option whose name ends in a credential word, followed by a space and the value,
   with any command: `--password`, `--db-password`, `--pass`, `--passphrase`, `--token`,
   `--secret`, `--api-key`, `--access-key`, `--secret-key`, `--auth-key`,
-  `--encryption-key`, `--signing-key` and `--oauth2-bearer`. `--private-key` counts only
-  before 32 or more hex digits, since it usually takes a path. The value needs 4
-  characters. The `=` form belongs to `secrets_assignment`.
+  `--encryption-key`, `--signing-key`, `--account-key` and `--oauth2-bearer`.
+  `--private-key` counts only before 32 or more hex digits, since it usually takes a
+  path. The value needs 4 characters. The `=` form belongs to `secrets_assignment`.
 - The short options of known commands: `curl -u` and `-U` (also `--user` and
   `--proxy-user`), `mysql -pX` and its tools, `mariadb -pX`, `sshpass -p`, `redis-cli -a`,
   `mongosh -p` and its tools, and `-p` after `login` in `docker`, `podman`, `nerdctl`,
-  `buildah`, `skopeo`, `helm`, `oras`, `crane`, `az` and `oc`.
+  `buildah`, `skopeo`, `helm`, `oras`, `crane`, `az` and `oc`, or after `twine upload`.
+- The quoted password of an SQL statement: `CREATE` or `ALTER` `USER`, `ROLE`, `LOGIN` or
+  `GROUP` with `PASSWORD 'x'` or `IDENTIFIED BY 'x'`, `GRANT ... TO u IDENTIFIED BY 'x'`
+  and `SET PASSWORD FOR u = 'x'`. `PASSWORD = 'x'` belongs to `secrets_assignment`. A
+  quoted word without such a statement in front (`the password 'field'`) is left, and so
+  is an unquoted password.
+- The quoted string after PowerShell's `ConvertTo-SecureString`.
 
 Variables (`$PASS`, `${X}`, `$(cmd)`), placeholders (`<password>`, `PASSWORD`), another
 option, port mappings, common words of help text (`--token is required`) and a file name
-after `--signing-key` or `--encryption-key` are left. So is `curl -u user:password`, as in
-a URL. A value on the next line and options given as a list of strings
-(`["--password", "x"]`) are not read.
+after `--signing-key` and the other `-key` options are left. So is
+`curl -u user:password`, as in a URL. A value on the next line and options given as a
+list of strings (`["--password", "x"]`) are not read.
 
 An unquoted `;` or `|` ends the value and stays, as in the shell. Text glued to it is
 redacted too, since it may be the rest of a password: `-p hunter22;mkdir` becomes
-`-p {{SECRETS_CLI_PASSWORD}};{{SECRETS_CLI_PASSWORD}}`. Quote a password that holds one.
+`-p {{SECRETS_CLI_PASSWORD}};{{SECRETS_CLI_PASSWORD}}`. The name of a known command is
+not: `-p hunter22;docker login -p x` is read as two commands. Quote a password that holds
+a separator.
+
 The `=` form is different: in `--password=x; mkdir -p out`, `secrets_assignment` redacts
 the `;` with the value, and the value of a `-p` or `-a` in the next command may be
 redacted too.
