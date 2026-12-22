@@ -76,6 +76,7 @@ class CreditCardDetector(Detector):
     )
     # A 16-digit card may be followed by a three-digit code or amount.
     _retreat_seps = " \t-.\r\n"
+    _wraps = True
 
     pattern = re.compile(
         r"(?<!\d)"

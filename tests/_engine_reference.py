@@ -9,7 +9,8 @@ M6.3 (docs/api.md) are written from the documented rules, character by
 character, without importing piigex._fold. The M6.6 start guard and keyword
 gate are written the plain way too, in both the folded and the floor scan: a
 digit after "<digit>." starts nothing, and a gated candidate without a keyword
-before it is dropped before validation.
+before it is dropped before validation. Values cut by a match over a line break
+(Detector._wraps) are covered the plain way as well.
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ from piigex.detectors.base import Detector
 from piigex.types import Match
 
 WINDOW = 48
+BREAK = re.compile(r"[ \t]{0,8}(?:\r\n|\r|\n)[ \t]{0,8}")
 REMOVED = {0x00AD, 0x034F, 0x061C, 0x180E, 0xFEFF, *range(0x200B, 0x2010)}
 REMOVED |= {*range(0x202A, 0x202F), *range(0x2060, 0x2065), *range(0x2066, 0x206A)}
 
@@ -374,29 +376,7 @@ class ReferenceEngine:
             ):
                 pos = start + 1
                 continue
-            candidates: list[tuple[Detector, int, str, bool]] = []
-            for det in self._main:
-                dm = det.pattern.match(text, start)
-                if dm is None:
-                    continue
-                value = dm.group(0)
-                gate = det.needs_context
-                keywords = keyword_regex(det.context) if gate is not None else None
-                if (
-                    keywords is not None
-                    and gate is not None
-                    and gate.fullmatch(value)
-                    and keyword_distance(keywords, text, start) == float("inf")
-                    and (hint is None or keywords.search(hint) is None)
-                ):
-                    continue
-                valid = det.validate(value)
-                end = dm.end()
-                if retreat and self._validate and det._retreat_seps and not valid:
-                    k = self._retreated(det, text, start, end)
-                    if k is not None:
-                        end, value, valid = k, text[start:k], True
-                candidates.append((det, end, value, valid))
+            candidates = self._candidates(text, start, retreat, hint)
             if not candidates:
                 pos = start + 1
                 continue
@@ -421,9 +401,84 @@ class ReferenceEngine:
                 continue
             results.append(match)
             pos = end if end > start else start + 1
+        results = self._cover_wrapped(text, results, retreat, hint)
         if invalid:
             results = _merge_invalid(results, invalid)
         return results
+
+    def _candidates(
+        self, text: str, start: int, retreat: bool, hint: str | None
+    ) -> list[tuple[Detector, int, str, bool]]:
+        candidates: list[tuple[Detector, int, str, bool]] = []
+        for det in self._main:
+            dm = det.pattern.match(text, start)
+            if dm is None:
+                continue
+            value = dm.group(0)
+            gate = det.needs_context
+            keywords = keyword_regex(det.context) if gate is not None else None
+            if (
+                keywords is not None
+                and gate is not None
+                and gate.fullmatch(value)
+                and keyword_distance(keywords, text, start) == float("inf")
+                and (hint is None or keywords.search(hint) is None)
+            ):
+                continue
+            valid = det.validate(value)
+            end = dm.end()
+            if retreat and self._validate and det._retreat_seps and not valid:
+                k = self._retreated(det, text, start, end)
+                if k is not None:
+                    end, value, valid = k, text[start:k], True
+            candidates.append((det, end, value, valid))
+        return candidates
+
+    def _cover_wrapped(
+        self, text: str, results: list[Match], retreat: bool, hint: str | None
+    ) -> list[Match]:
+        def best(start: int, one_line: bool = False) -> Match | None:
+            found = [
+                c
+                for c in self._candidates(text, start, retreat, hint)
+                if (c[3] or not self._validate) and not (one_line and BREAK.search(c[2]))
+            ]
+            if not found:
+                return None
+            det, end, value, valid = self._pick(text, start, found, max(c[1] for c in found))
+            return Match(det.name, det.token, start, end, value, valid)
+
+        wraps = {d.name for d in self._main if d._wraps}
+        out: list[Match] = []
+        for m in results:
+            if out and m.start < out[-1].end:
+                continue
+            if m.name not in wraps:
+                out.append(m)
+                continue
+            # Grow until no result and no value on a later line crosses the end.
+            end = m.end
+            while True:
+                reach = [r.end for r in results if m.start <= r.start < end]
+                starts = [b.end() for b in BREAK.finditer(text, m.start, end)]
+                reach += [o.end for o in map(best, starts) if o is not None]
+                if max(reach) <= end:
+                    break
+                end = max(reach)
+            if end == m.end:
+                out.append(m)
+                continue
+            starts = [m.start, *(b.end() for b in BREAK.finditer(text, m.start, end))]
+            lines = [o for o in (best(s, one_line=True) for s in starts) if o is not None]
+            rest = [r for r in results if m.start <= r.start < end]
+            for option in (lines, rest):
+                seen = {i for o in option for i in range(o.start, o.end)}
+                if all(i in seen or not text[i].isalnum() for i in range(m.start, end)):
+                    out.extend(option)
+                    break
+            else:
+                out.append(Match(m.name, m.token, m.start, end, text[m.start : end], m.valid))
+        return out
 
     def _pick(
         self, text: str, start: int, candidates: list[tuple[Detector, int, str, bool]], end: int

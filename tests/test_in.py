@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import pytest
 
-from piigex import Scrubber
+from piigex import Scrubber, TokenMap, restore
 
 # ---------------------------------------------------------------------------
 # IN_AADHAAR
@@ -83,6 +83,51 @@ def test_aadhaar_normalize() -> None:
 def test_aadhaar_not_credit_card() -> None:
     m = [x for x in Scrubber().scan("4111 1111 1111 1111") if x.valid]
     assert [x.name for x in m] == ["intl_credit_card"]
+
+
+@pytest.mark.parametrize("sep", ["\n", "\r\n", "\r", " \n  ", "\u2028"])
+@pytest.mark.parametrize("validate", [True, False])
+@pytest.mark.parametrize(
+    "numbers",
+    [
+        # The first 16 digits pass Luhn, over the line break.
+        ["4372 2227 6025", "8022 4322 0828"],
+        ["2341 2341 2346", "4871 6674 3074", "3413 6072 6016", "9876 5432 1096"],
+        # So do the next 16.
+        ["4526 4840 3172", "8937 4127 6149", "4769 2479 8462"],
+    ],
+)
+def test_aadhaar_list_not_cut_by_a_card(numbers: list[str], validate: bool, sep: str) -> None:
+    text = sep.join(numbers)
+    s = Scrubber(validate=validate)
+    assert [(m.name, m.value) for m in s.scan(text)] == [("in_aadhaar", n) for n in numbers]
+    s = Scrubber(validate=validate, stable_tokens=True)
+    tokens = TokenMap()
+    out = s.clean(text, token_map=tokens)
+    assert out == sep.join(f"{{{{IN_AADHAAR_{i + 1}}}}}" for i in range(len(numbers)))
+    assert restore(out, tokens.to_map()) == text
+
+
+@pytest.mark.parametrize("sep", ["\n", "\r\n", "\n  "])
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # A broken card whose last group starts a valid Aadhaar: both are redacted.
+        ("4111 1111 1111\n8843 1016 2093", "{{CREDIT_CARD}}"),
+        ("card 4111 1111\n1111 1111, 2341 2341 2346", "card {{CREDIT_CARD}}, {{IN_AADHAAR}}"),
+        ("2341 2341 2346\n4111 1111 1111\n1111", "{{IN_AADHAAR}}\n{{CREDIT_CARD}}"),
+        ("4111 1111 1111\n1111\n2341 2341 2346", "{{CREDIT_CARD}}\n{{IN_AADHAAR}}"),
+        # The Aadhaar and the first group of the card pass Luhn too.
+        ("4941 9577 4644\n4111 1111 1111 1111", "{{IN_AADHAAR}}\n{{CREDIT_CARD}}"),
+    ],
+)
+def test_aadhaar_next_to_a_card(text: str, expected: str, sep: str) -> None:
+    assert Scrubber().clean(text.replace("\n", sep)) == expected.replace("\n", sep)
+
+
+def test_card_alone_still_covers_the_line_break() -> None:
+    s = Scrubber(detectors=["intl_credit_card"])
+    assert s.clean("4372 2227 6025\n8022 4322 0828") == "{{CREDIT_CARD}} 4322 0828"
 
 
 # ---------------------------------------------------------------------------
