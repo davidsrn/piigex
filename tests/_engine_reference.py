@@ -9,8 +9,8 @@ M6.3 (docs/api.md) are written from the documented rules, character by
 character, without importing piigex._fold. The M6.6 start guard and keyword
 gate are written the plain way too, in both the folded and the floor scan: a
 digit after "<digit>." starts nothing, and a gated candidate without a keyword
-before it is dropped before validation. Values cut by a match over a line break
-(Detector._wraps) are covered the plain way as well.
+before it is dropped before validation. Values cut by another match
+(Detector._may_cut) are covered the plain way as well.
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from bisect import bisect_left, bisect_right
+from collections.abc import Callable
 from typing import Any
 
 from piigex import Scrubber
@@ -135,15 +136,19 @@ class ReferenceEngine:
     def _scan_folded(self, text: str, hint: str | None) -> tuple[list[Match], set[tuple[int, int]]]:
         folded, index = fold(text)
         if folded == text:
-            return self._scan_main(text, True, hint), set()
+            return self._scan_main(text, True, hint)
         index.append(len(text))
         mapped: list[Match] = []
-        for m in self._scan_main(folded, True, hint):
+        matches, parts = self._scan_main(folded, True, hint)
+        for m in matches:
             start = index[m.start]
             end = index[m.end - 1] + 1 if m.end > m.start else start
             mapped.append(Match(m.name, m.token, start, end, text[start:end], m.valid))
-        floor = self._scan_main(text, True, hint)
-        return self._merge_floor(text, mapped, floor)
+        floor, floor_parts = self._scan_main(text, True, hint)
+        merged, fixed = self._merge_floor(text, mapped, floor)
+        for start in (index[a] for a, _ in parts):
+            fixed |= {(m.start, m.end) for m in merged if m.start <= start < m.end}
+        return merged, fixed | floor_parts
 
     def _merge_floor(
         self, text: str, folded: list[Match], floor: list[Match]
@@ -356,11 +361,13 @@ class ReferenceEngine:
         rank = self._prefer_rank
         return bool(rank) and rank[cand.name] < rank[same[0].name]
 
-    def _scan_main(self, text: str, retreat: bool, hint: str | None = None) -> list[Match]:
+    def _scan_main(
+        self, text: str, retreat: bool, hint: str | None = None
+    ) -> tuple[list[Match], set[tuple[int, int]]]:
         results: list[Match] = []
         invalid: list[Match] = []
         if not self._main:
-            return results
+            return results, set()
         pos = 0
         text_len = len(text)
         while pos <= text_len:
@@ -401,10 +408,10 @@ class ReferenceEngine:
                 continue
             results.append(match)
             pos = end if end > start else start + 1
-        results = self._cover_wrapped(text, results, retreat, hint)
+        results, parts = self._cover_cut(text, results, retreat, hint)
         if invalid:
             results = _merge_invalid(results, invalid)
-        return results
+        return results, parts
 
     def _candidates(
         self, text: str, start: int, retreat: bool, hint: str | None
@@ -434,9 +441,9 @@ class ReferenceEngine:
             candidates.append((det, end, value, valid))
         return candidates
 
-    def _cover_wrapped(
+    def _cover_cut(
         self, text: str, results: list[Match], retreat: bool, hint: str | None
-    ) -> list[Match]:
+    ) -> tuple[list[Match], set[tuple[int, int]]]:
         def best(start: int, one_line: bool = False) -> Match | None:
             found = [
                 c
@@ -448,37 +455,65 @@ class ReferenceEngine:
             det, end, value, valid = self._pick(text, start, found, max(c[1] for c in found))
             return Match(det.name, det.token, start, end, value, valid)
 
-        wraps = {d.name for d in self._main if d._wraps}
+        def line_starts(start: int, end: int) -> list[int]:
+            return [b.end() for b in BREAK.finditer(text, start, end)]
+
+        cuts = {d.name for d in self._main if d._may_cut}
         out: list[Match] = []
+        inner: list[Match] = []
+        lines: list[Match] = []
+        done = -1
         for m in results:
-            if out and m.start < out[-1].end:
+            whole = m.name in cuts
+            if whole:
+                inner += self._values_inside(text, m, best)
+            if m.start < done:
+                if not lines:
+                    out.append(m)
                 continue
-            if m.name not in wraps:
-                out.append(m)
+            lines = []
+            if whole:
+                # Grow until no result and no value on a later line crosses the end.
+                end = m.end
+                while True:
+                    reach = [r.end for r in results if m.start <= r.start < end]
+                    values = map(best, line_starts(m.start, end))
+                    reach += [o.end for o in values if o is not None]
+                    if max(reach) <= end:
+                        break
+                    end = max(reach)
+                done = end
+                if end > m.end:
+                    found = [best(s, True) for s in (m.start, *line_starts(m.start, end))]
+                    lines = [o for o in found if o is not None]
+                    seen = {i for o in lines for i in range(o.start, o.end)}
+                    if any(i not in seen and text[i].isalnum() for i in range(m.start, end)):
+                        lines = []
+            out += lines or [m]
+            for o in lines:
+                if o.name in cuts:
+                    inner += self._values_inside(text, o, best)
+        # Each gap between matches shows no letter or digit of a value cut by a match.
+        parts: list[Match] = []
+        gaps = zip([0, *(m.end for m in out)], [*(m.start for m in out), len(text)], strict=True)
+        for a, b in gaps:
+            cut = [v for v in inner if v.start < a < v.end]
+            if not cut:
                 continue
-            # Grow until no result and no value on a later line crosses the end.
-            end = m.end
-            while True:
-                reach = [r.end for r in results if m.start <= r.start < end]
-                starts = [b.end() for b in BREAK.finditer(text, m.start, end)]
-                reach += [o.end for o in map(best, starts) if o is not None]
-                if max(reach) <= end:
-                    break
-                end = max(reach)
-            if end == m.end:
-                out.append(m)
-                continue
-            starts = [m.start, *(b.end() for b in BREAK.finditer(text, m.start, end))]
-            lines = [o for o in (best(s, one_line=True) for s in starts) if o is not None]
-            rest = [r for r in results if m.start <= r.start < end]
-            for option in (lines, rest):
-                seen = {i for o in option for i in range(o.start, o.end)}
-                if all(i in seen or not text[i].isalnum() for i in range(m.start, end)):
-                    out.extend(option)
-                    break
-            else:
-                out.append(Match(m.name, m.token, m.start, end, text[m.start : end], m.valid))
-        return out
+            v = max(cut, key=lambda v: v.end)
+            shown = [i for i in range(a, min(b, v.end)) if text[i].isalnum()]
+            if shown:
+                e = v.end if v.end <= b else shown[-1] + 1
+                parts.append(Match(v.name, v.token, shown[0], e, text[shown[0] : e], v.valid))
+        both = sorted(out + parts, key=lambda m: m.start)
+        return both, {(p.start, p.end) for p in parts}
+
+    def _values_inside(
+        self, text: str, m: Match, best: Callable[[int], Match | None]
+    ) -> list[Match]:
+        starts = [i for i in range(m.start + 1, m.end) if text[i - 1] in "- \t\r\n"]
+        found = [best(i) for i in starts if text[i].isalnum()]
+        return [v for v in found if v is not None and v.end > m.end]
 
     def _pick(
         self, text: str, start: int, candidates: list[tuple[Detector, int, str, bool]], end: int

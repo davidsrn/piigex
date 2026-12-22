@@ -10,6 +10,7 @@ from __future__ import annotations
 import pytest
 
 from piigex import Scrubber, TokenMap, restore
+from piigex.strategies import Mask
 
 # ---------------------------------------------------------------------------
 # IN_AADHAAR
@@ -113,7 +114,7 @@ def test_aadhaar_list_not_cut_by_a_card(numbers: list[str], validate: bool, sep:
     ("text", "expected"),
     [
         # A broken card whose last group starts a valid Aadhaar: both are redacted.
-        ("4111 1111 1111\n8843 1016 2093", "{{CREDIT_CARD}}"),
+        ("4111 1111 1111\n8843 1016 2093", "{{CREDIT_CARD}} {{IN_AADHAAR}}"),
         ("card 4111 1111\n1111 1111, 2341 2341 2346", "card {{CREDIT_CARD}}, {{IN_AADHAAR}}"),
         ("2341 2341 2346\n4111 1111 1111\n1111", "{{IN_AADHAAR}}\n{{CREDIT_CARD}}"),
         ("4111 1111 1111\n1111\n2341 2341 2346", "{{CREDIT_CARD}}\n{{IN_AADHAAR}}"),
@@ -123,6 +124,37 @@ def test_aadhaar_list_not_cut_by_a_card(numbers: list[str], validate: bool, sep:
 )
 def test_aadhaar_next_to_a_card(text: str, expected: str, sep: str) -> None:
     assert Scrubber().clean(text.replace("\n", sep)) == expected.replace("\n", sep)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected", "masked"),
+    [
+        # Redacted by 1.1.0 as an email.
+        (
+            "5893 8435 3409 7268-john.doe@example.com",
+            "{{CREDIT_CARD_1}}-{{EMAIL_1}}",
+            "**** **** **** 7268-********",
+        ),
+        (
+            "4941 9577 4644 4111 1111 1111 1111 ok",
+            "{{CREDIT_CARD_1}} {{CREDIT_CARD_2}} ok",
+            "**** **** **** 4111 ******** ok",
+        ),
+        (
+            "4111 1111 1111\n8843 1\u200b016 2093.",
+            "{{CREDIT_CARD_1}} {{IN_AADHAAR_1}}.",
+            "**** **** ****\n8843 ********.",
+        ),
+        ("4111 1111 1111 1111 12/27", "{{CREDIT_CARD_1}} 12/27", "**** **** **** 1111 12/27"),
+        ("4111 1111 1111 1111 123", "{{CREDIT_CARD_1}} 123", "**** **** **** 1111 123"),
+    ],
+)
+def test_value_that_starts_inside_a_card(text: str, expected: str, masked: str) -> None:
+    tokens = TokenMap()
+    out = Scrubber(stable_tokens=True).clean(text, token_map=tokens)
+    assert out == expected
+    assert restore(out, tokens.to_map()) == text
+    assert Scrubber(strategy=Mask()).clean(text) == masked
 
 
 def test_card_alone_still_covers_the_line_break() -> None:
