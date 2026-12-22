@@ -521,7 +521,8 @@ class AssignmentDetector(Detector):
         # string by string or to the line end has its keys searched already.
         # Each of the two levels read has a memo of its own, so that the main one only
         # moves forward.
-        # So do the key names added after 1.1.0: they never change how a key is read.
+        # So do the key names added after 1.1.0, so that they do not use up the memo of
+        # the others. One inside another key's quoted string can still hide a later key.
         added = _ADDED.search(text, m.start(), m.regs[_AT][0]) is not None
         if added:
             memo = memo.setdefault("added", {"level": memo.get("level", 0)})

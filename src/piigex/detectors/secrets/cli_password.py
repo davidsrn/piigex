@@ -154,17 +154,34 @@ def _extent(text: str, at: int, memo: dict[str, Any]) -> int:
         end = at if args is None else args.end()
         if end >= len(text) or text[end] not in ";|&":
             return end
-        at = _assigned(text, lo, end, memo)
+        at = _assigned(text, lo, end, memo, "extent")
         if at <= end:
             return end
 
 
-def _assigned(text: str, lo: int, p: int, memo: dict[str, Any]) -> int:
+def _seen(
+    pattern: re.Pattern[str], text: str, lo: int, p: int, memo: dict[str, Any], lane: str
+) -> bool:
+    # pattern.search(text, lo, p) is not None, for _OPEN and _KEYED. Each lane asks with
+    # one lo and a growing p, so only the new text is searched. A match is shorter than
+    # 256 characters and depends on nothing after its end.
+    seen = memo.setdefault(lane, {})
+    at, upto, first = seen.get(pattern, (-1, 0, -1))
+    if at != lo:
+        upto, first = lo, -1
+    if first < 0 and p > upto:
+        m = pattern.search(text, max(lo, upto - 256), p)
+        upto, first = p, -1 if m is None else m.end()
+    seen[pattern] = (lo, upto, first)
+    return bool(0 <= first <= p)
+
+
+def _assigned(text: str, lo: int, p: int, memo: dict[str, Any], lane: str) -> int:
     # The end of the secrets_assignment value over text[p], or -1.
     # After a space only an open bracket or quote can hold it.
-    if text[p - 1] in " \t" and _OPEN.search(text, lo, p) is None:
+    if text[p - 1] in " \t" and not _seen(_OPEN, text, lo, p, memo, lane):
         return -1
-    if _KEYED.search(text, lo, p) is None:
+    if not _seen(_KEYED, text, lo, p, memo, lane):
         return -1
     det = get_registry()["secrets_assignment"]
     scan = memo.setdefault("scan", {"pos": 0, "spans": [], "memo": {}})
@@ -193,7 +210,7 @@ def _inside(text: str, p: int, memo: dict[str, Any]) -> int:
     _, args_at, end = memo.get("command", ("", 0, 0))
     if p < memo.get("done", 0):
         return int(memo["done"])
-    return _assigned(text, args_at, p, memo) if args_at <= p < end else -1
+    return _assigned(text, args_at, p, memo, "inside") if args_at <= p < end else -1
 
 
 def _in_quotes(text: str, span: tuple[int, int] | None) -> bool:
