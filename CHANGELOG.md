@@ -41,6 +41,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   literals already in the input. Input without such literals is numbered as before.
 - Text in non-Latin scripts is scanned about 18% slower and mixed text about 5% slower,
   because words in those scripts can now start an email address.
+- A few digits right after a spaced card number, such as a 6-digit code, may now be redacted
+  when they form a valid number together with the card's last groups. Text full of spaced
+  card numbers takes up to about 1.6 times as long to scan.
 - With the secrets detectors on, as in `piigex transcript`, scanning code and docs takes about
   1.4 times as long as in 1.1.0, and text made mostly of shell commands about 3 times.
 
@@ -48,6 +51,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `::ffff:203.0.113.77` left the last three octets in clear.
 - `sean.o'brien@example.com` left `sean.o'` in clear.
+- A card number no longer hides part of another value that starts at one of its groups. Lists
+  of Aadhaar numbers, one per line, left digits in clear in about one list in seven, and a
+  second card or an email right after the first number could be cut too. Both values are now
+  redacted. The card keeps its own token, and in a list with one value per line each line
+  gets its own label.
 - `token=password: hunter22` left `hunter22` in clear.
 - The GitHub App installation tokens introduced in 2026 (`ghs_<app id>_<JWT>`), GitLab
   routable and other documented tokens, Slack `xoxc-`, `xoxd-`, `xoxe` and `xapp-` tokens,
