@@ -221,6 +221,9 @@ writes them back as UTF-16 with the same byte order mark.
   `scan --json` input that is not UTF-8 (`piigex: JSON input must be UTF-8`), or
   invalid JSON input to either (`piigex: invalid JSON input ...`).
 
+When standard error cannot be written either, or when `--help` or `--version` cannot be
+written, Python itself ends with status `120`.
+
 Validation failures inside a payload do not affect the exit code. They just produce
 matches with `valid: false`.
 

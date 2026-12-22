@@ -18,7 +18,7 @@ fixtures and the cue corpus gain none. It prints the gains per detector.
 
 With --bench it then runs scripts/bench.py from this tree for both sides, five
 alternating runs of ``--mb 2 --runs 1 --configs default`` per corpus, and compares
-the median MB/s of ``Scrubber().clean`` against the bounds of the spec. The
+the median MB/s of ``Scrubber().clean`` against the bounds below. The
 script_folded corpus is reported without a bound. It then times the fold check on
 1 KB of non-ASCII text with no foldable character against ``scan`` of that text.
 """
