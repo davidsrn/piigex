@@ -13,8 +13,10 @@ from piigex.detectors.secrets._placeholder import is_placeholder
 # Passwords given as command-line arguments: --password x, --token x, --api-key x and
 # the like after a space (secrets_assignment reads the = form), and the short options
 # of known commands: curl -u user:pass, mysql -px, sshpass -p x, docker login -p x,
-# redis-cli -a x, mongosh -p x. The pattern only finds commands and options;
-# _value_spans reads the shell word after them. Only the secret is redacted.
+# redis-cli -a x, mongosh -p x, twine upload -p x. The pattern only finds commands and
+# options; _value_spans reads the shell word after them. Only the secret is redacted.
+# The password string of an SQL statement (CREATE USER u PASSWORD 'x') and of
+# PowerShell's ConvertTo-SecureString is read by _strings.
 
 _LONG = (
     r"--(?!(?:no|with|show|ask|use|skip)-"
@@ -22,15 +24,16 @@ _LONG = (
     r"|(?:next|page|continuation|pagination|start|stop|end|pad|eos|bos|unk|cls|sep|mask|image)"
     r"[_-]token[ \t])(?:[A-Za-z0-9_-]{0,64}?"
     r"(?:(?i:passw(?:or)?d|passphrase|token|secret|api[_-]?key|oauth2-bearer"
-    r"|(?:access|secret|encryption|signing|auth)[_-]?key)"
+    r"|(?:access|secret|encryption|signing|account|auth)[_-]?key)"
     r"|(?i:private[_-]?key)(?=[ \t]{1,8}[\"']?(?:0x)?[A-Fa-f0-9]{32})"
     r"|(?<=[-_])(?i:pass|pwd(?![ \t]{1,8}[\"']?[./~]))))"
 )
 _COMMAND = (
     r"(?:curl|mysql(?:dump|admin|import|show|check|slap|sh|pump)?|mariadb(?:-[a-z]{1,8})?"
     r"|docker|podman|nerdctl|buildah|skopeo|helm|oras|crane|az|oc"
-    r"|redis-cli|mongo(?:sh|dump|restore|export|import)?)"
+    r"|redis-cli|mongo(?:sh|dump|restore|export|import)?|twine[ \t]{1,8}(?:upload|register))"
 )
+_GLUED_COMMAND = re.compile(rf"(?:{_COMMAND}(?:\.exe)?|sshpass|twine)\Z", re.ASCII)
 # sshpass takes its options before the command it runs, whose own -p is a port.
 _SSHPASS = r"sshpass[ \t]{1,8}(?:-v[ \t]{1,8}|-P[ \t]{0,8}[^\s\"']{1,64}[ \t]{1,8}){0,2}-v?p"
 _BEFORE = r"(?<![^\s\"'`(\[])"
@@ -62,6 +65,7 @@ _SHORT: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("mariadb", re.compile(r"-p(?=\S)")),
     ("redis-cli", re.compile(rf"-a{_SPACED}")),
     ("mongo", re.compile(rf"-p{_SPACED}")),
+    ("twine", re.compile(r"-p[ \t]{0,8}(?=\S)")),
     ("", re.compile(r"-p[ \t]{0,8}")),
 )
 
@@ -110,6 +114,48 @@ _KEY_FILE = re.compile(
 _NO_PASSWORD = frozenset({"", "x", "X", "x-oauth-basic", "api_token"})
 _DOC_PASSWORD = frozenset({"password", "passwd", "pass"})
 
+# A statement start, and what stands between it and the opening quote of a password.
+_STATEMENT = (
+    r"(?i:(?:create|alter)\s{1,16}(?:user|role|login|group)|grant"
+    r"|set\s{1,16}password\s{1,16}for|convertto-securestring)"
+)
+# Line breaks may be written \n, as in raw JSON.
+_S = r"(?:\s|\\[rnt]){1,16}"
+_NAME = r"(?:\\{0,3}[\"'`\[][^\"'`\\\]\r\n]{1,2048}\\{0,3}[\"'`\]]|[^\s\"'`;,@()]{1,2048})"
+_ACCOUNT = rf"(?:if{_S}(?:not{_S})?exists{_S})?{_NAME}(?:@{_NAME})?"
+_IDENTIFIED = (
+    rf"{_S}identified{_S}(?:(?:with|via){_S}{_NAME}{_S})?(?:by|as|using){_S}(?:password{_S})?"
+)
+_CLAUSE = (
+    r"(?:with|(?:un)?encrypted|(?:no)?(?:login|superuser|createdb|createrole|inherit"
+    rf"|replication|bypassrls)|connection{_S}limit{_S}-?[0-9]{{1,9}}"
+    rf"|valid{_S}until{_S}'[^'\r\n]{{0,64}}'|in{_S}(?:role|group){_S}{_NAME})"
+)
+_TO_PASSWORD = re.compile(
+    rf"(?:(?:create|alter)\s{{1,16}}[a-z]{{4,5}}{_S}{_ACCOUNT}"
+    rf"(?:{_IDENTIFIED}|(?:{_S}{_CLAUSE}){{0,12}}{_S}password(?:\s{{0,16}}=\s{{0,16}}(?=[en]')|{_S}))"
+    rf"|grant(?=[^;]{{1,256}}?\son\s)[^;]{{1,512}}?{_S}to{_S}{_ACCOUNT}{_IDENTIFIED}"
+    rf"|set{_S}password{_S}for{_S}{_ACCOUNT}\s{{0,16}}=\s{{0,16}}(?:(?:old_)?password\s?\(\s?)?"
+    r"|convertto-securestring(?:[ \t]{1,8}-(?:string|asplaintext|force)){0,3}[ \t]{1,8})",
+    re.ASCII | re.IGNORECASE,
+)
+# A second account, or the old password of ALTER USER.
+_TO_NEXT = re.compile(
+    rf"(?:\s{{0,16}},\s{{0,16}}{_ACCOUNT}{_IDENTIFIED}|{_S}replace{_S})", re.ASCII | re.IGNORECASE
+)
+# A doubled quote inside the text stands for one, and a backslash before the last quote
+# is text. '\'' quotes a quote for the shell.
+_STRING = re.compile(
+    r"(?:'\\{1,2}')?[eEnN]?(\\{0,3}[\"'])"
+    r"((?:\1\1(?![\s;,)\"'`\\]|\Z)|\\(?=\1(?:[\s;,)]|\Z))|(?!\1)(?:[^\r\n\\]|\\[^\r\n])){1,4096})(?:\1|(?=\r?\n|\Z))",
+    re.ASCII,
+)
+# '" + pw + "', '%(pw)s', '#{pw}', '{pw!r}', ':pw' and the like.
+_TEMPLATE = re.compile(
+    r"\\?[\"']{1,3}\s?[+.,&|)%].*|%\(.*|%[-a-z0-9]{1,4}|[#$]\{.*|\{[^{}]*\}|<[%?].*|[:&?]\w*|\$\(.*",
+    re.ASCII,
+)
+
 _OPEN = re.compile(r"[\"'`(\[{]")
 _KEYED = re.compile(KEYWORD + r"[A-Za-z0-9_.-]{0,128}\\?[\"']?[ \t]{0,8}[:=]", re.ASCII)
 
@@ -142,7 +188,10 @@ def _pieces(text: str, s: int, e: int) -> list[tuple[int, int]]:
         if m.group("op"):
             out.append((s, m.start()))
             s = m.end()
-    return [(a, b) for a, b in [*out, (s, e)] if a < b]
+    # A command name glued to the last separator starts a command of its own.
+    if not out or _GLUED_COMMAND.match(text, s, e) is None:
+        out.append((s, e))
+    return [(a, b) for a, b in out if a < b]
 
 
 def _extent(text: str, at: int, memo: dict[str, Any]) -> int:
@@ -213,6 +262,20 @@ def _inside(text: str, p: int, memo: dict[str, Any]) -> int:
     return _assigned(text, args_at, p, memo, "inside") if args_at <= p < end else -1
 
 
+def _strings(text: str, start: int) -> _Spans:
+    # The password strings of the statement at start: (s, e, not a template, True).
+    out: _Spans = []
+    m = _TO_PASSWORD.match(text, start)
+    while m is not None and len(out) < 64:
+        q = _STRING.match(text, m.end())
+        if q is None:
+            break
+        s, e = q.span(2)
+        out.append((s, e, _TEMPLATE.fullmatch(text, s, e) is None, True))
+        m = _TO_NEXT.match(text, q.end())
+    return out
+
+
 def _in_quotes(text: str, span: tuple[int, int] | None) -> bool:
     return span is not None and span[0] > 0 and text[span[0] - 1] in "\"'"
 
@@ -261,10 +324,10 @@ class CliPasswordDetector(Detector):
 
     pattern = re.compile(
         # The first lookahead only saves time.
-        r"(?<![A-Za-z0-9_.-])(?=[-abchmnoprsd])"
+        r"(?<![A-Za-z0-9_.-])(?=[-abcdghmnoprstACGS])"
         rf"(?:{_COMMAND}(?:\.exe)?(?=[ \t])"
         rf"|(?:{_SSHPASS}[ \t]{{0,8}}|{_BEFORE}{_LONG}[ \t]{{1,8}}(?![:= \t])"
-        rf"|{_BEFORE}-(?:[A-Za-z0-9#]|-(?:proxy-)?user(?=[ \t=])))"
+        rf"|{_BEFORE}-(?:[A-Za-z0-9#]|-(?:proxy-)?user(?=[ \t=]))|{_STATEMENT}(?=\s))"
         # Read ahead, not consumed: the next option may follow a value that is left.
         # When _value_spans fails, the engine redacts this group.
         r"(?=(?P<secrets_cli_password_value>[^\r\n]{0,512})))",
@@ -301,6 +364,17 @@ class CliPasswordDetector(Detector):
                 return [(k, k, False, False)]  # its -p may be an option of this command
         elif start < memo.get("done", 0):
             return []
+        if head[0] != "-" and not head.startswith("sshpass"):
+            out: _Spans = []
+            for s, e, ok, _ in _strings(text, start):
+                if s < memo.get("done", 0):
+                    continue
+                if not (ok and check(text[s:e])):
+                    out.append((s, e, False, True))
+                    continue
+                memo["done"] = _reach(text, s, s, e, memo)
+                out.append((s, memo["done"], True, True))
+            return out
         quoted = False
         command, args_at, end = memo.get("command", ("", 0, 0))
         if head.startswith("sshpass"):
@@ -344,6 +418,8 @@ class CliPasswordDetector(Detector):
             pieces = [(s, e)]
             if start < end < e:
                 memo["command"] = (command, args_at, _extent(text, e, memo))
+        else:
+            e = pieces[-1][1]
         memo["done"] = e
         return [(a, b, True, True) for a, b in pieces]
 
