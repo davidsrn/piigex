@@ -206,7 +206,9 @@ A few detectors also accept more separators, each with the same checksum:
   words. `es_nie`: a `-` after the first letter and a `-` or space before the check
   letter, and an all-lowercase form.
 - `intl_credit_card`: groups split by dots, or one line break in place of one space (not in
-  19-digit numbers).
+  19-digit numbers). When such a card ends inside a value that starts on its later line, as
+  between two lines of an Aadhaar list, both are redacted: each line under its own label
+  when every line is a value, otherwise as one `CREDIT_CARD`.
 - `intl_email`: Latin letters with accents in the local part and the domain, in
   composed or decomposed form, `%40` for `@`, and punycode TLDs such as `xn--p1ai`.
   Addresses in other scripts (`иван@пример.рф`, `user@例え.jp`) match too. Prose written
