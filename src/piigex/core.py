@@ -30,6 +30,11 @@ _NO_FIXED: frozenset[tuple[int, int]] = frozenset()
 _WINDOW = 48
 _MAX_KEYWORD = 40
 _NO_HIT = 1 << 30
+_LINE_BREAK = re.compile(r"[ \t]{0,8}(?:\r\n|\r|\n)[ \t]{0,8}")
+# What comes before a digit group inside a match. Not a dot: a digit after "<digit>."
+# starts nothing.
+_GROUP_SEPS = " -\t\r\n"
+_LETTER_OR_DIGIT = re.compile(r"[^\W_]")
 
 
 Strategy = str | Mask | Hash | Callable[[Match], str]
@@ -208,6 +213,17 @@ def _overlaps(a: Match, b: Match) -> bool:
     return a.start < b.end and b.start < a.end
 
 
+def _part(m: Match, text: str, start: int, end: int) -> Match | None:
+    # The part of m in text[start:end], from its first letter or digit; None without one.
+    first = _LETTER_OR_DIGIT.search(text, start, end)
+    if first is None:
+        return None
+    if end < m.end:
+        while not text[end - 1].isalnum():
+            end -= 1
+    return Match(m.name, m.token, first.start(), end, text[first.start() : end], m.valid)
+
+
 def _merge_invalid(valid: list[Match], invalid: list[Match]) -> list[Match]:
     # Both lists are sorted by start and valid matches never overlap each other.
     # Keep an invalid match only where it overlaps no valid match and no
@@ -315,6 +331,7 @@ class Scrubber:
                     f"({int(extra):#x}) not allowed in the combined engine"
                 )
 
+        self._may_cut = frozenset(d.name for d in self._main if d._may_cut)
         self._lanes: tuple[_Lane, ...] = _lanes(
             tuple((d.pattern.pattern, int(d.pattern.flags)) for d in self._main)
         )
@@ -539,15 +556,26 @@ class Scrubber:
         # matches leave in clear, so folding never redacts less.
         if not self._main:
             return [], _NO_FIXED
+        parts: set[tuple[int, int]] = set()
         if text.isascii() or FOLDABLE.search(text) is None:
-            return self._scan_text(text, self._retreat, hint), _NO_FIXED
+            return self._scan_text(text, self._retreat, hint, parts), frozenset(parts)
         view = View(text).fold()
         span = view.span
         folded: list[Match] = []
-        for m in self._scan_text(view.text, self._retreat, hint):
+        for m in self._scan_text(view.text, self._retreat, hint, parts):
             s, e = span(m.start, m.end)
             folded.append(Match(m.name, m.token, s, e, text[s:e], m.valid))
-        return self._merge_floor(text, folded, self._scan_text(text, self._retreat, hint))
+        floor_parts: set[tuple[int, int]] = set()
+        floor = self._scan_text(text, self._retreat, hint, floor_parts)
+        merged, fixed = self._merge_floor(text, folded, floor)
+        if parts or floor_parts:
+            # The merge may have widened a folded part by removed characters.
+            starts = [m.start for m in merged]
+            for a, b in parts:
+                m = merged[bisect_right(starts, span(a, b)[0]) - 1]
+                floor_parts.add((m.start, m.end))
+            fixed = fixed | floor_parts
+        return merged, fixed
 
     def _merge_floor(
         self, text: str, folded: list[Match], floor: list[Match]
@@ -640,7 +668,13 @@ class Scrubber:
         out.sort(key=lambda m: (m.start, m.end))
         return out, frozenset(fixed)
 
-    def _scan_text(self, text: str, retreat: bool, hint: str | None = None) -> list[Match]:
+    def _scan_text(
+        self,
+        text: str,
+        retreat: bool,
+        hint: str | None = None,
+        parts: set[tuple[int, int]] | None = None,
+    ) -> list[Match]:
         # Equivalent to: at each position where some detector pattern matches,
         # earliest first, skip it when a digit follows "<digit>.", match every
         # detector there, drop the candidates whose needs_context finds no keyword
@@ -655,6 +689,7 @@ class Scrubber:
         # Keywords are searched only when two or more candidates tie on the
         # winner's span, and then validate only the candidates they point to.
         # A position with no candidate left moves on as if nothing matched.
+        # The spans of matches that are only part of a value are added to parts.
         results: list[Match] = []
         invalid: list[Match] = []
         if not self._main:
@@ -672,6 +707,9 @@ class Scrubber:
         rank = self._prefer_rank
         order = (lambda c: (-c[1], rank[c[0].name])) if rank else (lambda c: -c[1])
         memo: dict[tuple[str, str], bool] = {}
+        # For each match of a _may_cut detector, by its start: the starts of its groups
+        # where some detector pattern matches, if any.
+        inner: dict[int, set[int]] = {}
         pos = 0
         while pos <= text_len:
             start = none
@@ -766,9 +804,164 @@ class Scrubber:
                 continue
             results.append(match)
             pos = end if end > start else start + 1
+            if det._may_cut and not value.isalnum():
+                for i in lane_ids:
+                    t = nxt[i]
+                    if t <= start:
+                        t = _next_trigger(lanes[i], text, start + 1, none)
+                    while t < end:
+                        if text[t - 1] in _GROUP_SEPS:
+                            inner.setdefault(start, set()).add(t)
+                        t = _next_trigger(lanes[i], text, t + 1, none)
+                    nxt[i] = t
+        if inner:
+            cut_parts = self._cover_cut(text, results, inner, retreat, hint, memo)
+            results = cut_parts[0]
+            if parts is not None:
+                parts |= cut_parts[1]
         if invalid:
             results = _merge_invalid(results, invalid)
         return results
+
+    def _cover_cut(
+        self,
+        text: str,
+        results: list[Match],
+        inner: dict[int, set[int]],
+        retreat: bool,
+        hint: str | None,
+        memo: dict[tuple[str, str], bool],
+    ) -> tuple[list[Match], set[tuple[int, int]]]:
+        # A match of a _may_cut detector may end inside another value that starts at one
+        # of its groups, as a card made of one Aadhaar number and the first group of the
+        # next does. When both are lines that read as values of their own, one match for
+        # each line replaces it. Otherwise every match stays as it is, and what the
+        # matches leave visible of the other value is added as a part of that value. No
+        # letter or digit that was covered is left out. Also returns the spans of the parts.
+        out: list[Match] = []
+        parts: set[tuple[int, int]] = set()
+        n = len(results)
+        i = pos = tried = 0
+        cut: Match | None = None
+        while True:
+            m = results[i] if i < n else None
+            if cut is not None and cut.end > pos:
+                stop = cut.end if m is None else min(m.start, cut.end)
+                part = _part(cut, text, pos, stop)
+                if part is not None:
+                    out.append(part)
+                    parts.add((part.start, part.end))
+            if m is None:
+                return out, parts
+            found = [m]
+            after = i + 1
+            starts = sorted(inner.get(m.start, ()))
+            if starts and i >= tried:
+                tried, lines = self._cut_lines(text, results, i, retreat, hint, memo)
+                if lines:
+                    found, after = lines, tried
+                    for r in results[i + 1 : after]:
+                        starts += inner.get(r.start, ())
+                    for r in lines:
+                        if r.name in self._may_cut:
+                            starts += [
+                                k
+                                for k in range(r.start + 1, r.end)
+                                if text[k - 1] in _GROUP_SEPS and text[k] not in _GROUP_SEPS
+                            ]
+            i = after
+            out.extend(found)
+            pos = max(pos, found[-1].end)
+            for start in starts:
+                past = pos if cut is None else max(pos, cut.end)
+                cut = self._match_at(text, start, retreat, hint, memo, past=past) or cut
+
+    def _cut_lines(
+        self,
+        text: str,
+        results: list[Match],
+        i: int,
+        retreat: bool,
+        hint: str | None,
+        memo: dict[tuple[str, str], bool],
+    ) -> tuple[int, list[Match]]:
+        # The span of results[i] grows to the end of each value that starts on a later line
+        # of it, over any result in between. Returns one match for each line of that span
+        # (none when a line is not one value) and the index of the first result after it.
+        m = results[i]
+        n = len(results)
+        k = i + 1
+        pos, end = m.start, m.end
+        while (brk := _LINE_BREAK.search(text, pos, end)) is not None:
+            pos = brk.end()
+            other = self._match_at(text, pos, retreat, hint, memo, past=end)
+            if other is None:
+                continue
+            end = other.end
+            while k < n and results[k].start < end:
+                end = max(end, results[k].end)
+                k += 1
+        lines = self._by_line(text, m.start, end, retreat, hint, memo) if end > m.end else []
+        return k, lines
+
+    def _by_line(
+        self,
+        text: str,
+        start: int,
+        end: int,
+        retreat: bool,
+        hint: str | None,
+        memo: dict[tuple[str, str], bool],
+    ) -> list[Match]:
+        # One match for each line of text[start:end], or [] when a line is not one value.
+        out: list[Match] = []
+        while True:
+            m = self._match_at(text, start, retreat, hint, memo, one_line=True)
+            if m is None:
+                return []
+            out.append(m)
+            if m.end == end:
+                return out
+            brk = _LINE_BREAK.match(text, m.end, end)
+            if brk is None:
+                return []
+            start = brk.end()
+
+    def _match_at(
+        self,
+        text: str,
+        start: int,
+        retreat: bool,
+        hint: str | None,
+        memo: dict[tuple[str, str], bool],
+        *,
+        past: int = -1,
+        one_line: bool = False,
+    ) -> Match | None:
+        # The match _scan_text would report at start, if clean() would redact it and it
+        # ends after past. With one_line, only candidates without a line break count.
+        if start >= len(text):
+            return None
+        cands = self._dispatch[min(ord(text[start]), 128)].candidates(text, start)
+        if self._gates:
+            cands = self._ungated(text, start, cands, hint)
+        strong: list[tuple[Detector, int]] = []
+        for det, end in cands:
+            if end > past and retreat and det._retreat_seps:
+                end = _retreat(det, text, start, end, memo)
+            if end <= past:
+                continue
+            if one_line and _LINE_BREAK.search(text, start, end) is not None:
+                continue
+            if not self._validate or _checked(det.validate, text[start:end]):
+                strong.append((det, end))
+        if not strong:
+            return None
+        rank = self._prefer_rank
+        strong.sort(key=lambda c: (-c[1], rank.get(c[0].name, 0)))
+        det, end = strong[self._by_context(text, start, strong, 0, memo, False)]
+        value = text[start:end]
+        return Match(det.name, det.token, start, end, value, _checked(det.validate, value))
 
     def _ungated(
         self, text: str, start: int, cands: list[tuple[Detector, int]], hint: str | None
