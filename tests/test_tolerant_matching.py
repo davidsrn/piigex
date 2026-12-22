@@ -100,7 +100,7 @@ CLEAN_CASES: list[tuple[str, str]] = [
     ("\uff58ES91 2100 0418 4502 0005 1332\n2024 total", "\uff58{{IBAN}}\n2024 total"),
     ("\u00e9" * 70 + "info@example.com", "\u00e9" * 10 + "{{EMAIL}}"),
     ("Gr\u00fc\u00dfeinfo@x.com", "{{EMAIL}}"),
-    ("mail иван@example.com ok", "mail иван@example.com ok"),
+    ("mail иван@example.com ok", "mail {{EMAIL}} ok"),
 ]
 
 

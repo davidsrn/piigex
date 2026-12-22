@@ -208,7 +208,9 @@ A few detectors also accept more separators, each with the same checksum:
 - `intl_credit_card`: groups split by dots, or one line break in place of one space.
 - `intl_email`: Latin letters with accents in the local part and the domain, in
   composed or decomposed form, `%40` for `@`, and punycode TLDs such as `xn--p1ai`.
-  Addresses written in other scripts (Cyrillic, Greek, CJK) are not matched.
+  Addresses in other scripts (`иван@пример.рф`, `user@例え.jp`) match too. Prose written
+  without spaces may touch such an address, and up to 64 characters of it can be redacted
+  with the address.
 
 Stable tokens and hash digests use the folded value, so the ASCII and Arabic-Indic
 spellings of one card number, or the composed and decomposed spellings of one email,
