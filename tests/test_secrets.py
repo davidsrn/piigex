@@ -427,18 +427,13 @@ ADVERSARIAL = [
     'password="' + "a" * 50000,
     "password='" + "\\'" * 25000,
     'password: "x" ' * 4000,
-    "pass_pass_pass=" * 3000,
     "-----BEGIN RSA PRIVATE KEY-----" + "\nAAAA" * 10000,
     "-----BEGIN RSA PRIVATE KEY-----\\n" * 1600,
     "-----BEGIN PGP PRIVATE KEY BLOCK-----\n" + "A" * 50000,
     "a://b:" + "c@" * 25000,
     "://:" + "@" * 50000,
     "DB_PASS" + "\u200b" * 50000 + "WORD=hunter22",
-    "password\u200b=" * 5000,
-    "password\uff1d" * 5000,
     "password\u00a0=\u00a0" * 5000,
-    "token=[password=" * 3000,
-    "token=f(password=" * 3000,
     'password=a:token=["' * 2600,
     "token: x=password: [" * 2500,
     "encryption_key=password: " * 2000,
@@ -448,11 +443,6 @@ ADVERSARIAL = [
     "docker" + " -a auth" * 6000 + " -p x",
     "curl " + "token=a;b " * 6000,
     "curl " + "token=docker;-u a:b " * 3000,
-    "docker " + "sshpass -p password=a " * 6000,
-    "redis-cli --token=a;" + "sshpass -p password=a;mysql " * 5000,
-    "docker login " + "sshpass -p password=a|b " * 5000,
-    "curl " + "sshpass -p encryption_key=a " * 6000,
-    "mysql " + "sshpass -p encryption_key=a;b " * 5000,
     "ghs_1_eyJ" + "a" * 50000,
     "ghs_1_eyJaaaaa." * 3300,
     "glpat-" + "a.a" * 16000,
@@ -473,6 +463,13 @@ ADVERSARIAL = [
     "--" + "a-" * 25000,
     "sshpass " * 6000,
     "https://" + "a1" * 25000,
+    "grant on to " * 2000,
+    "create user " * 4000,
+    "create user a with" + " login" * 8000,
+    "create user a identified by 'b'" + ", c identified by 'd'" * 2000,
+    "set password for a = 'password=\"a " * 1500,
+    "ConvertTo-SecureString 'a " * 2000,
+    "twine upload -p a " * 2500,
 ]
 
 
@@ -482,6 +479,36 @@ def test_secrets_redos_smoke(text: str) -> None:
     t0 = time.thread_time()
     s.clean(text)
     assert time.thread_time() - t0 < 1.0
+
+
+# Linear, but slow enough to pass a fixed limit on a slow runner: these compare the cost
+# of `count` units with that of `factor` times fewer. Linear time gives about `factor`,
+# quadratic time up to its square. Values are read up to 4096 characters, so the cost of
+# the first five grows faster until the text is a few times that long.
+GROWTH = [
+    ("", "pass_pass_pass=", 6800, 4),
+    ("", "password\u200b=", 10000, 4),
+    ("", "password\uff1d", 11000, 4),
+    ("", "token=[password=", 6000, 4),
+    ("", "token=f(password=", 6000, 4),
+    ("docker ", "sshpass -p password=a ", 12000, 8),
+    ("redis-cli --token=a;", "sshpass -p password=a;mysql ", 12000, 8),
+    ("docker login ", "sshpass -p password=a|b ", 12000, 8),
+    ("curl ", "sshpass -p encryption_key=a ", 12000, 8),
+    ("mysql ", "sshpass -p encryption_key=a;b ", 12000, 8),
+]
+
+
+@pytest.mark.parametrize("head,unit,count,factor", GROWTH, ids=lambda t: str(t)[:20])
+def test_secrets_cost_is_linear(head: str, unit: str, count: int, factor: int) -> None:
+    from _timing import cpu_per_call
+
+    s = Scrubber(detectors=list(SECRET_DETECTORS))
+    small = large = float("inf")
+    for _ in range(3):
+        small = min(small, cpu_per_call(s.clean, head + unit * (count // factor)))
+        large = min(large, cpu_per_call(s.clean, head + unit * count))
+    assert large < 2 * factor * small, f"{large:.3f}s against {small:.3f}s"
 
 
 def test_url_credentials_stable_tokens() -> None:
@@ -1457,6 +1484,28 @@ CLI = "{{SECRETS_CLI_PASSWORD}}"
         "crane auth login r -p [hunter22]",
         "tool --password [hunter22!] x",
         "tool --password [hunter22]|[tee] log",
+        "az storage blob list --account-key [Zm9vYmFyMTIz==] --account-name x",
+        "az storage blob list --storage-account-key '[Zm9vYmFyMTIz==]'",
+        "twine upload -u u -p [hunter22] dist/*",
+        "twine upload -p [hunter22];docker login -p [zebra99]",
+        "redis-cli -a [hunter22]&&mysql -p[zebra99]|sshpass -p [zebra98] ssh h",
+        "python -m twine upload dist/* -p '[hunter 22]'",
+        "ALTER USER bob WITH PASSWORD '[hunter22]';",
+        "alter user bob password '[hunter 22]'",
+        "ALTER ROLE \"bob\" WITH LOGIN ENCRYPTED PASSWORD '[hunter22]' VALID UNTIL 'infinity'",
+        "CREATE USER bob\n  WITH LOGIN\n  PASSWORD '[hun''ter22]';",
+        "CREATE LOGIN sa WITH PASSWORD = N'[hunter22]', CHECK_POLICY = OFF",
+        "CREATE USER IF NOT EXISTS 'a'@'%' IDENTIFIED BY '[hunter22]';",
+        "CREATE USER a IDENTIFIED WITH caching_sha2_password BY '[hunter22]'",
+        "CREATE USER a IDENTIFIED BY '[hunter22]', b@h IDENTIFIED BY '[zebra99]'",
+        "ALTER USER a IDENTIFIED BY '[hunter22]' REPLACE '[zebra99]'",
+        "GRANT ALL ON *.* TO 'a'@'%' IDENTIFIED BY \"[hunter22]\" WITH GRANT OPTION",
+        "SET PASSWORD FOR 'a'@'%' = '[hunter22]';",
+        "SET PASSWORD FOR a = PASSWORD('[hunter22]')",
+        'psql -c "ALTER USER \\"bob\\" PASSWORD \'[hunter22]\'"',
+        "psql -c 'ALTER USER bob PASSWORD '\\''[hunter22]'\\'';'",
+        '$p = ConvertTo-SecureString "[hunter22]" -AsPlainText -Force',
+        "(ConvertTo-SecureString -AsPlainText -Force -String '[P@ss w0rd]')",
         "helm registry login r -u bob -p [hunter22]",
         "redis-cli -h h -a [hunter22] ping",
         "mongosh -u a -p [hunter22] --authenticationDatabase admin",
@@ -1509,6 +1558,21 @@ def test_cli_password_redacts_only_the_secret(text: str) -> None:
         'docker exec -it login sh -c "mkdir -p foo"',
         "oc process -f login.yaml -p NAME=foo",
         "curl -Tupload:file https://x",
+        "certbot --account-key ./k.json --account-key acct.key",
+        "twine upload dist/* && mkdir -p out",
+        "twine check -p strict && twine upload -p $TWINE",
+        "the password 'field' is required, Enter PASSWORD 'value'",
+        "Create user and set the password 'field' first",
+        "Create a user, then set password for the 'admin' role",
+        "rows identified by 'name'; grant access to rows identified by 'id'",
+        "CREATE TABLE user (password varchar(20) COMMENT 'hello')",
+        "CREATE USER bob PASSWORD NULL; COMMENT ON ROLE bob IS 'hello'",
+        "CREATE USER bob PASSWORD '$PASS'; CREATE USER bob PASSWORD '${PASS}'",
+        "CREATE USER bob PASSWORD '<password>'; CREATE USER bob PASSWORD ':pw'",
+        'db.run("ALTER USER bob PASSWORD \'" + pw + "\'")',
+        "f\"ALTER USER bob PASSWORD '{pw}'\"; \"ALTER USER bob PASSWORD '%s'\"",
+        "\"ALTER USER b IDENTIFIED BY '#{pw}'\"; \"ALTER USER b IDENTIFIED BY '%(pw)s'\"",
+        'ConvertTo-SecureString $p -AsPlainText; ConvertTo-SecureString "$env:PW" -Force',
     ],
 )
 def test_cli_password_left_alone(text: str) -> None:
@@ -1539,6 +1603,9 @@ CHAIN_FIRST = [
     "mysql -u root -p{}",
     "docker login -p token={}",
     "PASSWORD={}",
+    "twine upload -p {}",
+    "az storage blob list --account-key {}",
+    "psql -c \"ALTER USER bob PASSWORD 'zebra99'\" --token {}",
 ]
 CHAIN_NEXT = [
     "mkdir -p out",
@@ -1546,6 +1613,9 @@ CHAIN_NEXT = [
     "docker run -u 1000:1000 -p 8080 img",
     "docker login -p zebra99",
     "sshpass -p zebra99 ssh h",
+    "ALTER USER bob PASSWORD 'zebra99'",
+    "CREATE USER a@h IDENTIFIED BY 'zebra99' -p out",
+    '$password = ConvertTo-SecureString "zebra99" -AsPlainText',
 ]
 CHAIN_SEPARATORS = ["; ", ";", " ; ", " | ", "|", "| ", " & ", "& ", "&", " && ", "&&"]
 CHAIN_SEPARATORS += [" || ", "||", "\n", ";\n", "; \\\n ", " && \\\n "]
