@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import re
 
-# Shared placeholder filter for secrets_assignment and secrets_url_credentials.
+# Shared placeholder filter for secrets_assignment, secrets_cli_password and
+# secrets_url_credentials.
 # "password" is a placeholder only in a URL (user:password@host).
 
 _WORDS = frozenset(

@@ -183,7 +183,7 @@ def main() -> None:
         "promote a `default_enabled=False` detector into the active set. Always pass "
         "opt-in detectors by name.\n\n"
         "The `secrets` region covers API keys, access tokens, PEM private keys, passwords "
-        "in URLs and `KEY=value` lines whose key names a credential. These detectors are "
+        "in URLs and command-line arguments, and `KEY=value` lines whose key names a credential. These detectors are "
         "`high` feasibility but stay off by default, because they target pasted "
         "credentials (chat transcripts, logs, env dumps) rather than personal data. "
         "`piigex.presets.SECRET_DETECTORS` lists them all:\n\n"
