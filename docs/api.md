@@ -205,7 +205,8 @@ A few detectors also accept more separators, each with the same checksum:
   letter after a space is not accepted, because Spanish `y`, `a`, `o` and `e` are
   words. `es_nie`: a `-` after the first letter and a `-` or space before the check
   letter, and an all-lowercase form.
-- `intl_credit_card`: groups split by dots, or one line break in place of one space.
+- `intl_credit_card`: groups split by dots, or one line break in place of one space (not in
+  19-digit numbers).
 - `intl_email`: Latin letters with accents in the local part and the domain, in
   composed or decomposed form, `%40` for `@`, and punycode TLDs such as `xn--p1ai`.
   Addresses in other scripts (`иван@пример.рф`, `user@例え.jp`) match too. Prose written
@@ -583,10 +584,12 @@ value occurs in one raw form. A counter token that the input already contains ke
 number to itself: with a literal `{{ES_DNI_1}}` in the text the first DNI becomes
 `{{ES_DNI_2}}`, and `restore` leaves the literal alone. `clean_json` looks for such
 literals in the whole object, keys included, before it numbers anything, and a
-`TokenMap` remembers them for later calls. The one case left is a literal in a later text
-that equals a token the map has already given out. It is taken for that token and
-restored to its value, which is what you want when the text was scrubbed with the same
-map before.
+`TokenMap` remembers them for later calls. A literal in a later text that equals a token
+the map has already given out is taken for that token and restored to its value, which is
+what you want when the text was scrubbed with the same map before. Literals are looked for
+in the scrubber's own `token_format` only, so scrubbers that share a map should share the
+format, and a format that repeats a whole token back to back (`{{{name}}}{{{name}}}`) can
+still confuse a literal with a token next to it.
 
 `restore` works on text. In JSON output, a value with `"`, `\` or a control character is
 inserted raw and can break the JSON, and an integer secret comes back as a string.
