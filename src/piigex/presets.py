@@ -8,6 +8,7 @@ SECRET_DETECTORS: tuple[str, ...] = (
     "secrets_anthropic_key",
     "secrets_assignment",
     "secrets_aws_access_key",
+    "secrets_cli_password",
     "secrets_github_token",
     "secrets_gitlab_token",
     "secrets_google_api_key",
@@ -17,4 +18,5 @@ SECRET_DETECTORS: tuple[str, ...] = (
     "secrets_slack_token",
     "secrets_stripe_key",
     "secrets_url_credentials",
+    "secrets_vendor_token",
 )

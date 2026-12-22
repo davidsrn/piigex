@@ -17,14 +17,24 @@ class TokenMap:
         self._counters: dict[str, int] = {}
         self._seen: dict[tuple[str, str], int] = {}
         self._values: dict[str, tuple[str, str, str]] = {}
+        # Numbers, as written, of the token literals seen in the inputs.
+        self._reserved: dict[str, set[str]] = {}
 
     def get(self, detector_name: str, normalized: str) -> int:
         key = (detector_name, normalized)
         if key not in self._seen:
             count = self._counters.get(detector_name, 0) + 1
+            reserved = self._reserved.get(detector_name)
+            while reserved and str(count) in reserved:
+                count += 1
             self._counters[detector_name] = count
             self._seen[key] = count
         return self._seen[key]
+
+    def _reserve(self, detector_name: str, number: str) -> None:
+        # get() skips this number. It stays a string: a literal may have more digits
+        # than int() takes.
+        self._reserved.setdefault(detector_name, set()).add(number)
 
     def _record(self, token: str, detector_name: str, normalized: str, value: str) -> None:
         held = self._values.get(token)
@@ -59,3 +69,4 @@ class TokenMap:
         self._counters.clear()
         self._seen.clear()
         self._values.clear()
+        self._reserved.clear()

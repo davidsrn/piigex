@@ -570,7 +570,7 @@ def test_cost_stays_linear_without_keywords(no_context: Callable[[], None]) -> N
         (m.start, m.end) for m in plain.scan(text)
     ]
     best_ctx = best_plain = float("inf")
-    for _ in range(3):
+    for _ in range(7):
         best_ctx = min(best_ctx, _cpu(with_context.scan, text))
         best_plain = min(best_plain, _cpu(plain.scan, text))
     assert best_ctx < 2 * best_plain, (best_ctx, best_plain)
