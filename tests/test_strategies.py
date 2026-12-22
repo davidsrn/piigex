@@ -48,6 +48,7 @@ SECRET_SAMPLES: dict[str, str] = {
     "secrets_anthropic_key": "sk-ant-api03-" + "Ab1Cd2Ef3Gh4Ij5Kl6Mn7Op8_-Qr9",
     "secrets_assignment": "DB_PASSWORD=hunter22",
     "secrets_aws_access_key": "AKIA" + "ABCDEFGHIJKLMNO1",
+    "secrets_cli_password": "tool --password hunter22",
     "secrets_github_token": "ghp_" + ALNUM36,
     "secrets_gitlab_token": "glpat-" + "Ab1Cd2Ef3Gh4Ij5Kl6Mn",
     "secrets_google_api_key": "AIza" + "Sy" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6_",
@@ -62,6 +63,7 @@ SECRET_SAMPLES: dict[str, str] = {
     "secrets_slack_token": "xoxb-" + "1234567890-abcdefABCDEF",
     "secrets_stripe_key": "sk_live_" + "Ab1Cd2Ef3Gh4Ij5Kl6Mn",
     "secrets_url_credentials": "postgres://user:hunter2@db:5432/x",
+    "secrets_vendor_token": "npm_" + ALNUM36,
 }
 
 

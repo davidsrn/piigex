@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from piigex import Scrubber, scan
+from piigex import Scrubber, TranscriptRedactor, scan
 from piigex.detectors import get_detectors, get_registry
 from piigex.detectors.secrets._keys import is_secret_key
 from piigex.presets import SECRET_DETECTORS
@@ -20,6 +20,7 @@ GHP = "ghp_" + ALNUM36
 OPENAI = "sk-proj-" + "Ab1Cd2Ef3Gh4Ij5Kl6Mn7Op8Qr9St0"
 ANTHROPIC = "sk-ant-api03-" + "Ab1Cd2Ef3Gh4Ij5Kl6Mn7Op8_-Qr9"
 STRIPE = "sk_live_" + "Ab1Cd2Ef3Gh4Ij5Kl6Mn"
+BODY20 = "Ab1Cd2Ef3Gh4Ij5Kl6Mn"
 
 
 def _b64(obj: object) -> str:
@@ -61,6 +62,55 @@ VALID: list[tuple[str, str]] = [
     ("secrets_openai_key", "sk-svcacct-" + "Ab1Cd2Ef3Gh4Ij5Kl6Mn"),
     ("secrets_openai_key", "sk-admin-" + "Ab1Cd2Ef3Gh4Ij5Kl6Mn"),
     ("secrets_google_api_key", "AIza" + "Sy" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6_"),
+    ("secrets_github_token", "ghs_" + "1234567_" + JWT),
+    ("secrets_github_token", "ghu_" + "1234567_" + JWT),
+    ("secrets_github_token", "ghs_" + "1234567_" + JWT.rsplit(".", 2)[0]),  # cut off
+    ("secrets_gitlab_token", "glrtr-" + BODY20),
+    ("secrets_gitlab_token", "glcbt-" + "64_" + BODY20),
+    ("secrets_gitlab_token", "glcbt-" + JWT),
+    ("secrets_gitlab_token", "glagent-" + BODY20 * 2 + "Ab1Cd2Ef3G"),
+    ("secrets_gitlab_token", "gloas-" + BODY20 * 3 + "Ab1C"),
+    ("secrets_gitlab_token", "glimt-" + BODY20.lower()),
+    ("secrets_gitlab_token", "glpat-" + BODY20 + "Op7Qr8_.0a1b2c3d4"),
+    ("secrets_gitlab_token", "glpat-" + BODY20 + "Op7Qr8_.01.0a1b2c3d4"),
+    ("secrets_gitlab_token", "gliamrt-" + "A1" * 21 + "x." + "B2" * 21 + "y"),
+    ("secrets_slack_token", "xoxc-" + "1234567890-1234567890-abcdef0123456789"),
+    ("secrets_slack_token", "xoxd-" + "Ab1Cd2%2BEf3Gh4%2FIj5Kl6%3D%3D"),
+    ("secrets_slack_token", "xoxd-" + "Ab1Cd2+Ef3Gh4/Ij5Kl6=="),
+    ("secrets_slack_token", "xoxe-" + "1-" + BODY20),
+    ("secrets_slack_token", "xoxe.xoxp-" + "1-" + BODY20),
+    ("secrets_slack_token", "xapp-" + "1-A0123ABCD-1234567890-abcdef0123456789"),
+    ("secrets_stripe_key", "whsec_" + BODY20 + "Op7Qr8St9Uv0"),
+    ("secrets_stripe_key", "whsec_" + BODY20 + "Op7Qr8/t9Uv0="),
+    ("secrets_anthropic_key", "sk-ant-ort01-" + BODY20),
+    ("secrets_anthropic_key", "sk-ant-sid01-" + BODY20 + "-_x"),
+    ("secrets_anthropic_key", "sk-ant-new02-" + BODY20),
+    ("secrets_vendor_token", "hf_" + "AbCdEfGhIjKlMnOpQrStUvWxYzAbCdEfGh"),
+    ("secrets_vendor_token", "npm_" + ALNUM36),
+    ("secrets_vendor_token", "pypi-AgEIcHlwaS5vcmc" + "Ab1_Cd2-" * 8),
+    ("secrets_vendor_token", "gsk_" + ALNUM36 + "Ab1Cd2Ef3Gh4Ij5K"),
+    ("secrets_vendor_token", "xai-" + BODY20 * 4),
+    ("secrets_vendor_token", "pplx-" + BODY20 * 2 + "Ab1Cd2Ef"),
+    ("secrets_vendor_token", "r8_" + ALNUM36 + "a"),
+    ("secrets_vendor_token", "SG." + BODY20 + "Op." + BODY20 * 2 + "-_x"),
+    ("secrets_vendor_token", "hvs." + BODY20 + "Op7Q"),
+    ("secrets_vendor_token", "hvs." + BODY20 + "Op7Q.Ab1Cd"),
+    ("secrets_vendor_token", "hvb." + "AAAAAQ" + BODY20 * 7),
+    ("secrets_vendor_token", "dop_v1_" + "0123456789abcdef" * 4),
+    ("secrets_vendor_token", "dor_v1_" + "0123456789abcdef" * 4),
+    ("secrets_vendor_token", "dapi" + "0123456789abcdef" * 2 + "-2"),
+    ("secrets_vendor_token", "dckr_pat_" + BODY20 + "Op7Qr8_"),
+    ("secrets_vendor_token", "shpat_" + "0123456789abcdef" * 2),
+    ("secrets_vendor_token", "lin_api_" + BODY20 * 2),
+    ("secrets_vendor_token", "ntn_" + "12345678901" + ALNUM36[:35]),
+    ("secrets_vendor_token", "sbp_" + "0123456789abcdef0123" * 2),
+    ("secrets_vendor_token", "sb_secret_" + BODY20 + "Op_1a2b3c4d"),
+    ("secrets_vendor_token", "tskey-auth-" + "kAb1Cd2CNTRL-" + BODY20),
+    ("secrets_vendor_token", "AGE-SECRET-KEY-1" + "QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L" * 2),
+    ("secrets_vendor_token", "123456789:" + "AA" + BODY20 + "Op7Qr8St9Uv0-"),
+    ("secrets_vendor_token", "GOCSPX-" + BODY20 + "Op7Qr8-_"),
+    ("secrets_vendor_token", "ya29." + "a0Ab1_" + BODY20 * 3),
+    ("secrets_vendor_token", "1//0" + "eAb1_" + BODY20 * 2),
     ("secrets_jwt", JWT),
     ("secrets_private_key", PEM),
     ("secrets_private_key", PEM.replace("RSA ", "")),
@@ -88,6 +138,20 @@ INVALID: list[tuple[str, str]] = [
     ("secrets_openai_key", "sk-" + "this-is-just-a-kebab-name"),  # no digit
     ("secrets_google_api_key", "AIza" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6q7"),  # 34
     ("secrets_google_api_key", "AIza" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6q7r8"),  # 36
+    ("secrets_github_token", "ghs_" + "1234567_" + "not_a_jwt"),
+    ("secrets_gitlab_token", "glimt-" + "fra-hverdagen-i-danmark"),
+    ("secrets_slack_token", "xapp-" + "1-short"),
+    ("secrets_stripe_key", "whsec_" + "test_secret"),
+    ("secrets_vendor_token", "npm_" + "config_registry_and_more_words_after"),
+    ("secrets_vendor_token", "npm_lifecycle_event"),
+    ("secrets_vendor_token", "hf_" + "hub_download_with_a_long_suffix_here"),
+    ("secrets_vendor_token", "hf_" + "x" * 34),  # placeholder
+    ("secrets_vendor_token", "pypi-publish"),
+    ("secrets_vendor_token", "r8_" + "optimization_rules_for_android_builds"),
+    ("secrets_vendor_token", "sb_secret_" + "key_for_the_production_project"),
+    ("secrets_vendor_token", "dapi" + "0123456789abcdef"),
+    ("secrets_vendor_token", "12:30:45 AAAA"),
+    ("secrets_vendor_token", "ya29." + "short"),
     ("secrets_jwt", JWT_NO_ALG),
     ("secrets_jwt", "eyJnotbase64!!.eyJabcdef.abcdefghijkl"),
     ("secrets_jwt", "eyJ" + "abcdefg" + ".eyJabcdefg.abcdefghijkl"),  # header not JSON
@@ -373,6 +437,31 @@ ADVERSARIAL = [
     "password\u200b=" * 5000,
     "password\uff1d" * 5000,
     "password\u00a0=\u00a0" * 5000,
+    "token=[password=" * 3000,
+    "token=f(password=" * 3000,
+    'password=a:token=["' * 2600,
+    "token: x=password: [" * 2500,
+    "encryption_key=password: " * 2000,
+    "ghs_1_eyJ" + "a" * 50000,
+    "ghs_1_eyJaaaaa." * 3300,
+    "glpat-" + "a.a" * 16000,
+    "xoxd-" + "%2B" * 16000,
+    "hvs." * 12000,
+    "1234567:" * 6000,
+    "curl " * 10000,
+    "curl '\"" * 7000,
+    "curl" + " -u" * 16000,
+    "curl" + " -u a:b" * 7000,
+    "docker" + " -p a" * 10000,
+    "docker login" + " -p a" * 10000,
+    "--password " * 4500,
+    "--password token=[ " * 2600,
+    "--password token=" + "[" * 50000,
+    "--password '" * 4000,
+    "--password " + "a'b" * 16000,
+    "--" + "a-" * 25000,
+    "sshpass " * 6000,
+    "https://" + "a1" * 25000,
 ]
 
 
@@ -1279,3 +1368,197 @@ def test_operator_word_across_the_read_chunk_edge(word: str) -> None:
     for pad in range(12):
         text = "password = " + "x" * pad + " " + word + " " + body + '"hunter22"'
         assert "hunter22" not in s.clean(text), pad
+
+
+# ---------------------------------------------------------------------------
+# Tokens pasted bare, command-line passwords
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "token,label",
+    [
+        ("ghs_" + "1234567_" + JWT, "SECRETS_GITHUB_TOKEN"),
+        ("glpat-" + BODY20 + "Op7Qr8_.01.0a1b2c3d4", "SECRETS_GITLAB_TOKEN"),
+        ("glpat-" + BODY20, "SECRETS_GITLAB_TOKEN"),
+        ("hvs." + BODY20 + "Op7Q", "SECRETS_VENDOR_TOKEN"),
+        ("npm_" + ALNUM36, "SECRETS_VENDOR_TOKEN"),
+    ],
+)
+def test_bare_token_whole_and_sentence_dot_kept(token: str, label: str) -> None:
+    s = Scrubber(detectors=list(SECRET_DETECTORS))
+    assert s.clean(f"I used {token}. Then it broke") == f"I used {{{{{label}}}}}. Then it broke"
+    assert s.clean(f"X_TOKEN={token}") == f"X_TOKEN={{{{{label}}}}}"
+
+
+def test_gitlab_custom_instance_prefix() -> None:
+    s = Scrubber(detectors=["secrets_gitlab_token"])
+    assert s.clean("acme-glpat-" + BODY20) == "acme-{{SECRETS_GITLAB_TOKEN}}"
+
+
+def test_telegram_token_in_api_url() -> None:
+    s = Scrubber(detectors=["secrets_vendor_token"])
+    url = "https://api.telegram.org/bot" + "123456789:" + "AA" + BODY20 + "Op7Qr8St9Uv0-" + "/getMe"
+    assert s.clean(url) == "https://api.telegram.org/{{SECRETS_VENDOR_TOKEN}}/getMe"
+
+
+def test_url_bare_token_user() -> None:
+    s = Scrubber(detectors=["secrets_url_credentials"])
+    token = "0123456789abcdef" * 2 + "01234567"
+    out = "git clone https://{{SECRETS_URL_CREDENTIALS}}@github.com/a/b"
+    assert s.clean(f"git clone https://{token}@github.com/a/b") == out
+    for user in ("git", "a-long-service-account-name-without-digits", "x" * 40, token[:32]):
+        text = f"https://{user}@example.com/x"
+        assert s.clean(text) == text
+
+
+CLI = "{{SECRETS_CLI_PASSWORD}}"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "curl -u bob:[hunter22] https://x",
+        "curl -sSu bob:[hunter22] https://x",
+        "curl -ubob:[hunter22] https://x",
+        "curl -H 'Accept: a; q=1' 'https://x?a=1&b=2' --user \"bob:[hunter 22]\"",
+        "curl -u bob:'[hunter 22]' x",
+        "curl -s x \\\n  -u bob:[hunter22]",
+        "curl -u [Ab1Cd2Ef3Gh4Ij5Kl6]: https://api.example.com",
+        '{"command": "curl -H \\"a; b\\" -u \\"bob:[hunter22]\\" https://x", "n": 1}',
+        "tool --password [hunter22] --verbose",
+        "tool --password '[hunter 22]' --token \"[ab cd]\"",
+        "tool --password ['it'\\''s me'] x",
+        'tool --password ["a b"c] x',
+        "tool --api-key [abc123] --db-password [hunter] --client-secret [zzz9]",
+        "Use `--token [abc12345]` here",
+        "cast send --private-key [0x" + "0123456789abcdef" * 4 + "]",
+        "mysql -u root -p[hunter22] db",
+        "mysqldump -uroot -p'[hunter 22]' db > x",
+        "docker exec db mariadb-dump -p[hunter22] db",
+        "sshpass -p [hunter22] ssh -p 22 bob@h",
+        "sshpass -p '[hunter 22]' ssh h",
+        "docker login -u bob -p [hunter22] ghcr.io",
+        "helm registry login r -u bob -p [hunter22]",
+        "redis-cli -h h -a [hunter22] ping",
+        "mongosh -u a -p [hunter22] --authenticationDatabase admin",
+    ],
+)
+def test_cli_password_redacts_only_the_secret(text: str) -> None:
+    # The secret is marked with [ ] in each case.
+    plain = re.sub(r"\[([^\]]+)\]", r"\1", text)
+    expected = re.sub(r"\[([^\]]+)\]", CLI, text)
+    s = Scrubber(detectors=["secrets_cli_password"])
+    assert s.clean(plain) == expected
+    assert Scrubber(detectors=list(SECRET_DETECTORS)).clean(plain) == expected
+    assert s.clean(expected) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'tool --password $PASS --token "${X}" --api-key <key> --token <your key>',
+        'tool --password "$(cat x)" --password {password}',
+        "tool --password --verbose --password-stdin --password-file /run/x",
+        "tool --max-tokens 1000 --token-ttl 1000 --secret-id my-secret --no-password dbname",
+        "docker build --secret id=npm,src=.npmrc .",
+        "gh auth login --with-token < token.txt",
+        "--token is required. --password PASSWORD, [--token TOKEN] --token YOUR_TOKEN",
+        "  -p, --password string   Password for the registry",
+        "  --token       Authentication token",
+        'curl -u "$USER:$PASS" x',
+        "curl -u user:password x",
+        "curl -u bob x",
+        "curl x | docker run -u 1000:1000 img",
+        "curl x; docker run --user 1000:1000 img",
+        "docker run --user 1000:1000 -p 80:80 img",
+        "docker run --name mysql -p3306:3306 mysql:8",
+        "docker login -u bob --password-stdin",
+        "mysql -u root -p db",
+        "mysql -u root -p$PASS db",
+        "sshpass -e ssh -p 2222 host",
+        "mkdir -p some/dir",
+        "ssh -p 2222 host",
+    ],
+)
+def test_cli_password_left_alone(text: str) -> None:
+    assert Scrubber(detectors=["secrets_cli_password"]).clean(text) == text
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        ("x --password token=ab`cd --y", f"x --password {CLI} --y"),
+        ('x --password token=["a, b" c', f"x --password {CLI}"),
+        ("x --password Tr0ub-pass:hunter22", f"x --password {CLI}"),
+        ("mysql -ptoken=hunter22", f"mysql -p{CLI}"),
+    ],
+)
+def test_cli_password_overlapping_assignment_leaves_nothing(text: str, expected: str) -> None:
+    assert Scrubber(detectors=list(SECRET_DETECTORS)).clean(text) == expected
+
+
+@pytest.mark.parametrize(
+    "key,expected",
+    [
+        ("passphrase", True),
+        ("SSH_PASSPHRASE", True),
+        ("ENCRYPTION_KEY", True),
+        ("encryptionKey", True),
+        ("signing_key", True),
+        ("AccountKey", True),
+        ("contrase\u00f1a", True),
+        ("CONTRASE\u00d1A", True),
+        ("contrasen\u0303a", True),
+        ("encryption_key_id", False),
+        ("signingKeyId", False),
+        ("encryption_key_type", False),
+        ("assigning_key", False),
+        ("public_key", False),
+        ("primary_key", False),
+        ("foreign_key", False),
+        ("sort_key", False),
+    ],
+)
+def test_more_secret_key_names(key: str, expected: bool) -> None:
+    assert is_secret_key(key) is expected
+    text = f"{key}=hunter22"
+    out = f"{key}={{{{SECRETS_ASSIGNMENT}}}}" if expected else text
+    assert Scrubber(detectors=["secrets_assignment"]).clean(text) == out
+
+
+@pytest.mark.parametrize("sep", ["=", ": ", " = ", ":"])
+@pytest.mark.parametrize(
+    "key",
+    ["encryption_key", "signingKey", "AccountKey", "passphrase", "contrase\u00f1a", "token"],
+)
+@pytest.mark.parametrize(
+    "inner",
+    [
+        "password: hunter22",
+        "password = hunter22",
+        "password='hunter22'",
+        "password=Bearer hunter22",
+        "secret: str = hunter22",
+        "api_key: password: hunter22",
+    ],
+)
+def test_key_before_a_key_does_not_hide_its_value(key: str, sep: str, inner: str) -> None:
+    out = Scrubber(detectors=["secrets_assignment"]).clean(f"{key}{sep}{inner} end")
+    assert "hunter22" not in out
+    assert out.startswith(key) and out.endswith(" end")
+
+
+def test_azure_connection_string() -> None:
+    out = Scrubber(detectors=["secrets_assignment"]).clean(
+        "DefaultEndpointsProtocol=https;AccountName=acme;AccountKey=QUJD/+x1==;EndpointSuffix=x.net"
+    )
+    assert out.startswith("DefaultEndpointsProtocol=https;AccountName=acme;AccountKey={{")
+    assert "QUJD" not in out
+
+
+def test_transcript_mode_uses_the_new_detectors() -> None:
+    text = "**User:** ran `sshpass -p hunter22 ssh h` with " + "npm_" + ALNUM36 + "\n"
+    out = TranscriptRedactor().redact_text(text).text
+    assert "{{SECRETS_CLI_PASSWORD_1}}" in out and "{{SECRETS_VENDOR_TOKEN_1}}" in out
+    assert "hunter22" not in out and ALNUM36 not in out

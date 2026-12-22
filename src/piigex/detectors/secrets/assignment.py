@@ -515,6 +515,31 @@ class AssignmentDetector(Detector):
     def _value_spans(
         self, text: str, m: re.Match[str], check: Callable[[str], bool], memo: dict[str, Any]
     ) -> list[tuple[int, int, bool, bool]]:
+        # A key inside the value (key=password: hunter22) is read as well: a value of
+        # it that starts inside this one widens it, and one that starts later is added.
+        # The search still goes on after this match, as without it. An expression read
+        # string by string or to the line end has its keys searched already.
+        # Each of the two levels read has a memo of its own, so that the main one only
+        # moves forward.
+        spans = self._spans(text, m, check, memo)
+        near = [i for i, (s, _, ok, _) in enumerate(spans) if ok and s < m.end()]
+        level = memo.setdefault("level", 0)
+        if not near or level == 2 or any(s == e for s, e, _, _ in spans):
+            return spans
+        i = max(near, key=lambda i: spans[i][1])
+        s, e, _, _ = spans[i]
+        k = _nested(text, s, e)
+        inner = self.pattern.match(text, k) if k >= 0 else None
+        if inner is None:
+            return spans
+        ahead = memo.setdefault("inner", {"level": level + 1})
+        found = [(a, b) for a, b, ok, _ in self._value_spans(text, inner, check, ahead) if ok]
+        spans[i] = (s, max([e, *(b for a, b in found if a < e)]), True, True)
+        return spans + [(a, b, True, True) for a, b in found if a >= e]
+
+    def _spans(
+        self, text: str, m: re.Match[str], check: Callable[[str], bool], memo: dict[str, Any]
+    ) -> _Spans:
         if m.regs[_TIGHT][0] >= 0 and not _lines(memo, text, m.start()).calls:
             loose = _NO_TIGHT.match(text, m.start())
             if loose is None:
@@ -554,6 +579,23 @@ _TIGHT = _GROUPS["secrets_assignment_tight"]
 _AT = _GROUPS["secrets_assignment_at"]
 _QUOTE = _GROUPS["secrets_assignment_quote"]
 _VALUE = _GROUPS["secrets_assignment_value"]
+
+
+_NESTED = re.compile(
+    r"(?<![A-Za-z0-9_.-])" + KEY + QUALIFIER_GUARD + r"\\?[\"']?[ \t]{0,8}[:=]", re.ASCII
+)
+
+
+def _nested(text: str, s: int, e: int) -> int:
+    # The last credential key in the unquoted value text[s:e], or -1.
+    if s and text[s - 1] in "\"'`" and text[e : e + 2].lstrip("\\")[:1] == text[s - 1]:
+        return -1
+    k = -1
+    for m in _NESTED.finditer(text, max(s, e - 320), e + 16):
+        if m.start() >= e:
+            break
+        k = m.start()
+    return k
 
 
 def _lines(memo: dict[str, Any], text: str, key: int) -> _Lines:
