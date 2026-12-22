@@ -151,7 +151,7 @@ def _cut(text: str, s: int, e: int, lines: _Lines) -> int:
     return e
 
 
-# Expression values (docs/specs/secrets-typed-code.md): _read walks one value
+# Expression values (calls, joined strings, typed code): _read walks one value
 # once, _decide picks the spans.
 _TOKEN = re.compile(r"[\"'`()\[\]{},;\r\n]|[ \t](?:#|//)")
 _QUOTE_CH = re.compile(r"[\"'`\r\n]")
