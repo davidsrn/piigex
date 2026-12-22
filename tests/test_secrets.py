@@ -442,6 +442,12 @@ ADVERSARIAL = [
     'password=a:token=["' * 2600,
     "token: x=password: [" * 2500,
     "encryption_key=password: " * 2000,
+    ':str="curl --user=\\"' * 7000,
+    "-p " * 40000,
+    "docker " + "-\\" * 20000 + " -p x",
+    "docker" + " -a auth" * 6000 + " -p x",
+    "curl " + "token=a;b " * 6000,
+    "curl " + "token=docker;-u a:b " * 3000,
     "ghs_1_eyJ" + "a" * 50000,
     "ghs_1_eyJaaaaa." * 3300,
     "glpat-" + "a.a" * 16000,
@@ -1439,6 +1445,13 @@ CLI = "{{SECRETS_CLI_PASSWORD}}"
         "sshpass -p [hunter22] ssh -p 22 bob@h",
         "sshpass -p '[hunter 22]' ssh h",
         "docker login -u bob -p [hunter22] ghcr.io",
+        "docker login -u bob -p [hunter22]; mkdir -p out",
+        "docker login -u bob -p [hunter22];[mkdir] -p out",
+        "docker --config x login \\\n  -p [hunter22]",
+        "az acr login -u bob -p [hunter22]",
+        "crane auth login r -p [hunter22]",
+        "tool --password [hunter22!] x",
+        "tool --password [hunter22]|[tee] log",
         "helm registry login r -u bob -p [hunter22]",
         "redis-cli -h h -a [hunter22] ping",
         "mongosh -u a -p [hunter22] --authenticationDatabase admin",
@@ -1479,6 +1492,18 @@ def test_cli_password_redacts_only_the_secret(text: str) -> None:
         "sshpass -e ssh -p 2222 host",
         "mkdir -p some/dir",
         "ssh -p 2222 host",
+        "Is --token required? Yes",
+        "--password needed! See --token (required).",
+        "Set --password before, --token after, --secret only, --pass also",
+        "Pass --token here, --password together, --pass each time, --secret prompt",
+        "--token doesn't work and --password didn't either",
+        "ffmpeg --two-pass fast --max-pass 1000 --render-pass beauty",
+        "aws s3 --next-token abcd1234 --page-token abcd1234 --max-tokens 4096",
+        "train --pad-token hello --eos-token world --bos-token hello",
+        "cosign --signing-key ./cosign.key --encryption-key keys/a.pem",
+        'docker exec -it login sh -c "mkdir -p foo"',
+        "oc process -f login.yaml -p NAME=foo",
+        "curl -Tupload:file https://x",
     ],
 )
 def test_cli_password_left_alone(text: str) -> None:
@@ -1496,6 +1521,86 @@ def test_cli_password_left_alone(text: str) -> None:
 )
 def test_cli_password_overlapping_assignment_leaves_nothing(text: str, expected: str) -> None:
     assert Scrubber(detectors=list(SECRET_DETECTORS)).clean(text) == expected
+
+
+CHAIN_FIRST = [
+    "docker login -u u -p {}",
+    "redis-cli -a {}",
+    "redis-cli --token={}",
+    "mongosh -p {}",
+    "mongodump --password {}",
+    "curl -u bob:{}",
+    "curl https://x?token={}",
+    "mysql -u root -p{}",
+    "docker login -p token={}",
+    "PASSWORD={}",
+]
+CHAIN_NEXT = [
+    "mkdir -p out",
+    "ls -a foo",
+    "docker run -u 1000:1000 -p 8080 img",
+    "docker login -p zebra99",
+    "sshpass -p zebra99 ssh h",
+]
+CHAIN_SEPARATORS = ["; ", ";", " ; ", " | ", "|", "| ", " & ", "& ", "&", " && ", "&&"]
+CHAIN_SEPARATORS += [" || ", "||", "\n", ";\n", "; \\\n ", " && \\\n "]
+
+
+@pytest.mark.parametrize("sep", CHAIN_SEPARATORS)
+def test_command_chain_has_no_new_match_after_redaction(sep: str) -> None:
+    s = Scrubber(detectors=list(SECRET_DETECTORS))
+    tr = TranscriptRedactor()
+    for first in CHAIN_FIRST:
+        for value in ("hunter22", '"hunter 22"', "p@ss", "a;b"):
+            for after in CHAIN_NEXT:
+                text = first.replace("{}", value) + sep + after
+                out = s.clean(text)
+                assert [m for m in s.scan(out) if m.valid] == [], (text, out)
+                block = f"**User:** run\n\n```sh\n{text}\n```\n"
+                line = {"type": "user", "message": {"role": "user", "content": text}}
+                for transcript in (block, json.dumps(line) + "\n"):
+                    audit = tr.redact_text(transcript).report["audit"]
+                    assert audit["failures"] == 0, (text, audit)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'passphrase=hunter22; && "/opt/my app/run"',
+        'PASSWORD=hunter22; & "C:\\my app\\x.exe"',
+        "Server=h;AccountKey=hunter22;X=y | 'my tool'",
+    ],
+)
+def test_string_after_a_redacted_value_is_a_command(text: str) -> None:
+    s = Scrubber(detectors=["secrets_assignment"])
+    out = s.clean(text)
+    assert "hunter22" not in out
+    assert s.clean(out) == out
+
+
+@pytest.mark.parametrize(
+    "text,secret",
+    [
+        ('AccountKey=`_GON;X=y && token = os.getenv("host", "YkV D4BTBf")', "YkV D4BTBf"),
+        ('passphrase=[abcd && token = os.getenv("host", "YkV D4BTBf")', "YkV D4BTBf"),
+        ('signing_key: "97);, secret = os.getenv("api_key", "N=X:;kI&9Rg3v")', "kI&9Rg3v"),
+        ("encryption_key='abcd' && `wget --password=\"HwcPmTH`2?6Y-pLZ\" x`", "2?6Y-pLZ"),
+    ],
+)
+def test_added_key_with_open_quote_hides_no_later_key(text: str, secret: str) -> None:
+    out = Scrubber(detectors=["secrets_assignment"]).clean(text)
+    assert secret not in out
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "SG." + "alpha_beta_gammadelta" + "." + "some_long_module_path_without_digits_in_it_x",
+        "hf_" + "abcdefghijklmnopqrstuvwxyzabcdef",
+    ],
+)
+def test_vendor_prefix_on_a_plain_identifier(text: str) -> None:
+    assert Scrubber(detectors=["secrets_vendor_token"]).clean(text) == text
 
 
 @pytest.mark.parametrize(

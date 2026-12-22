@@ -521,14 +521,21 @@ class AssignmentDetector(Detector):
         # string by string or to the line end has its keys searched already.
         # Each of the two levels read has a memo of its own, so that the main one only
         # moves forward.
+        # So do the key names added after 1.1.0: they never change how a key is read.
+        added = _ADDED.search(text, m.start(), m.regs[_AT][0]) is not None
+        if added:
+            memo = memo.setdefault("added", {"level": memo.get("level", 0)})
         spans = self._spans(text, m, check, memo)
+        if added:
+            # A later string with a key of its own is left to that key.
+            spans = [x for x in spans if x[0] < m.end() or not _NESTED.search(text, x[0], x[1])]
         near = [i for i, (s, _, ok, _) in enumerate(spans) if ok and s < m.end()]
         level = memo.setdefault("level", 0)
-        if not near or level == 2 or any(s == e for s, e, _, _ in spans):
+        if not near or level == 2 or (not added and any(s == e for s, e, _, _ in spans)):
             return spans
         i = max(near, key=lambda i: spans[i][1])
         s, e, _, _ = spans[i]
-        k = _nested(text, s, e)
+        k = _nested(text, s, e, added)
         inner = self.pattern.match(text, k) if k >= 0 else None
         if inner is None:
             return spans
@@ -547,6 +554,8 @@ class AssignmentDetector(Detector):
             m = loose
         v = m.regs[_AT][0]
         spans, today = _expression(text, v, check, memo)
+        if _REDACTED.match(text, v):
+            spans, today = [], True
         if not today:
             return [*_type_spans(text, m, check, memo), (v, v, False, False), *spans]
         base: re.Match[str] | None = m
@@ -581,14 +590,25 @@ _QUOTE = _GROUPS["secrets_assignment_quote"]
 _VALUE = _GROUPS["secrets_assignment_value"]
 
 
+_ADDED = re.compile(r"(?i:passphrase|(?:encryption|signing|account)[_-]?key|contrase)", re.ASCII)
+# A value redacted before, then a shell operator: what follows is a command.
+_REDACTED = re.compile(
+    r"\{\{SECRETS_(?:ASSIGNMENT|CLI_PASSWORD)(?:_[0-9]{1,9})?\}\}"
+    r"[ \t]{0,8}(?:&&?|\|&?(?!\|))[ \t]{0,8}[\"'`({\[]"
+)
 _NESTED = re.compile(
     r"(?<![A-Za-z0-9_.-])" + KEY + QUALIFIER_GUARD + r"\\?[\"']?[ \t]{0,8}[:=]", re.ASCII
 )
 
 
-def _nested(text: str, s: int, e: int) -> int:
-    # The last credential key in the unquoted value text[s:e], or -1.
-    if s and text[s - 1] in "\"'`" and text[e : e + 2].lstrip("\\")[:1] == text[s - 1]:
+def _nested(text: str, s: int, e: int, quoted: bool) -> int:
+    # The last credential key in the value text[s:e], or -1; in quotes only if asked.
+    if (
+        not quoted
+        and s
+        and text[s - 1] in "\"'`"
+        and text[e : e + 2].lstrip("\\")[:1] == text[s - 1]
+    ):
         return -1
     k = -1
     for m in _NESTED.finditer(text, max(s, e - 320), e + 16):
