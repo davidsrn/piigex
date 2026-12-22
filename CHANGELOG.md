@@ -38,6 +38,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   literals already in the input. Input without such literals is numbered as before.
 - Text in non-Latin scripts is scanned about 18% slower and mixed text about 5% slower,
   because words in those scripts can now start an email address.
+- With the secrets detectors on, as in `piigex transcript`, scanning code and docs takes about
+  1.4 times as long as in 1.1.0, and text made mostly of shell commands about 3 times.
 
 ### Fixed
 
