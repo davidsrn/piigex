@@ -497,9 +497,14 @@ It reads two forms:
   `buildah`, `skopeo`, `helm`, `oras`, `crane`, `az` and `oc`.
 
 Variables (`$PASS`, `${X}`, `$(cmd)`), placeholders (`<password>`, `PASSWORD`), another
-option, port mappings and common words of help text (`--token is required`) are left. So
-is `curl -u user:password`, as in a URL. A value on the next line and options given as a
-list of strings (`["--password", "x"]`) are not read.
+option, port mappings, common words of help text (`--token is required`) and a file name
+after `--signing-key` or `--encryption-key` are left. So is `curl -u user:password`, as in
+a URL. A value on the next line and options given as a list of strings
+(`["--password", "x"]`) are not read.
+
+An unquoted `;` or `|` ends the value and stays, as in the shell. Text glued to it is
+redacted too, since it may be the rest of a password: `-p hunter22;mkdir` becomes
+`-p {{SECRETS_CLI_PASSWORD}};{{SECRETS_CLI_PASSWORD}}`. Quote a password that holds one.
 
 ## `TokenMap`
 
