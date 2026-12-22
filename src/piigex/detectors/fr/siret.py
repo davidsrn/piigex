@@ -16,6 +16,7 @@ class SiretDetector(Detector):
     region = "fr"
     feasibility = "high"
     default_enabled = True
+    context = ("siret",)
 
     pattern = re.compile(r"(?<!\d)\d{14}(?!\d)", re.ASCII)
 
