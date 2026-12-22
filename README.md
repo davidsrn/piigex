@@ -261,13 +261,13 @@ modules under `src/piigex/detectors/<iso2>/`.
 ## Comparison
 
 Install sizes are how much site-packages grows when each library goes into a clean
-Python 3.13 venv, bytecode included, measured with `du` on 2026-12-12. Presidio's
-default analyzer also needs the spaCy model `en_core_web_lg`, a separate download of
-about 560 MB.
+Python 3.13 venv, bytecode included, measured with `du` on 2026-12-12 (piigex 1.1.0 on
+2026-12-21, without the disk blocks of the directories themselves). Presidio's default
+analyzer also needs the spaCy model `en_core_web_lg`, a separate download of about 560 MB.
 
 | Library | Approach | Net install size | Country-specific IDs | Requires ML |
 |---------|----------|------------------|----------------------|-------------|
-| **piigex** 1.0.0 | regex + checksum | **~8 MB** | 98 from 42 countries (85 on by default) | No |
+| **piigex** 1.1.0 | regex + checksum | **~8 MB** | 98 from 42 countries (85 on by default) | No |
 | commonregex 1.5.4 | regex only | ~40 KB | None | No |
 | piiregex 0.0.2 | regex only | ~40 KB | None | No |
 | scrubadub 2.0.1 | regex + optional NLP | ~340 MB | 5: US SSN and four UK IDs (SSN on by default) | Optional |

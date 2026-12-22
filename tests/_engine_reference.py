@@ -5,7 +5,7 @@ test can compare the current engine with this one on the same configuration.
 Do not optimise this file: it is the behavioural reference. The context keyword
 step from M2.1 is written here the plain way: every candidate is validated, and
 every keyword pattern runs on every tie. Folding, retreat and the floor scan of
-M6.3 (docs/specs/tolerant-matching.md) are written from the spec, character by
+M6.3 (docs/api.md) are written from the documented rules, character by
 character, without importing piigex._fold. The M6.6 start guard and keyword
 gate are written the plain way too, in both the folded and the floor scan: a
 digit after "<digit>." starts nothing, and a gated candidate without a keyword
