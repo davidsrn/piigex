@@ -506,6 +506,9 @@ a URL. A value on the next line and options given as a list of strings
 An unquoted `;` or `|` ends the value and stays, as in the shell. Text glued to it is
 redacted too, since it may be the rest of a password: `-p hunter22;mkdir` becomes
 `-p {{SECRETS_CLI_PASSWORD}};{{SECRETS_CLI_PASSWORD}}`. Quote a password that holds one.
+The `=` form is different: in `--password=x; mkdir -p out`, `secrets_assignment` redacts
+the `;` with the value, and the value of a `-p` or `-a` in the next command may be
+redacted too.
 
 ## `TokenMap`
 
