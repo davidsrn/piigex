@@ -26,9 +26,9 @@ class Detector(ABC):
     # With validate=True, a failing candidate is cut back to its longest valid
     # form that ends right before one of these separators (docs/extending.md).
     _retreat_seps: ClassVar[str] = ""
-    # The pattern may join groups over a line break. A value that starts on the later
-    # line and ends after the match is then redacted too.
-    _wraps: ClassVar[bool] = False
+    # A match may be made of the groups of two numbers. A valid value that starts at one
+    # of its groups and ends after it is then redacted too.
+    _may_cut: ClassVar[bool] = False
 
     @abstractmethod
     def validate(self, candidate: str) -> bool: ...
