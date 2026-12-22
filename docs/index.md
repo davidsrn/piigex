@@ -72,7 +72,7 @@ For region-scoped scrubbing, stable tokens, persistent token maps, and
 non-validating shape-only mode, see [the Python API reference](api.md).
 
 Secrets: the `secrets_*` detectors find API keys, tokens, private keys, passwords
-in URLs and credential assignments. They are off for a plain `Scrubber`; turn them
+in URLs and command-line arguments, and credential assignments. They are off for a plain `Scrubber`; turn them
 on with `Scrubber(detectors=list(SECRET_DETECTORS))` from `piigex.presets`. See
 [Secrets preset](api.md#secrets-preset).
 

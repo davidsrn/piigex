@@ -1,0 +1,212 @@
+from __future__ import annotations
+
+import re
+from collections.abc import Callable
+from typing import Any
+
+from piigex.detectors import get_registry, register
+from piigex.detectors.base import VALUE_CAP, Detector
+from piigex.detectors.secrets._keys import KEYWORD
+from piigex.detectors.secrets._placeholder import is_placeholder
+
+# Passwords given as command-line arguments: --password x, --token x, --api-key x and
+# the like after a space (secrets_assignment reads the = form), and the short options
+# of known commands: curl -u user:pass, mysql -px, sshpass -p x, docker login -p x,
+# redis-cli -a x, mongosh -p x. The pattern only finds commands and options;
+# _value_spans reads the shell word after them. Only the secret is redacted.
+
+_LONG = (
+    r"--(?!(?:no|with|show|ask|use|skip)-)(?:[A-Za-z0-9_-]{0,64}?"
+    r"(?:(?i:passw(?:or)?d|passphrase|token|secret|api[_-]?key|oauth2-bearer"
+    r"|(?:access|secret|encryption|signing|auth)[_-]?key)"
+    r"|(?i:private[_-]?key)(?=[ \t]{1,8}[\"']?(?:0x)?[A-Fa-f0-9]{32})"
+    r"|(?<=[-_])(?i:pass|pwd(?![ \t]{1,8}[\"']?[./~]))))"
+)
+_COMMAND = (
+    r"(?:curl|mysql(?:dump|admin|import|show|check|slap|sh|pump)?|mariadb(?:-[a-z]{1,8})?"
+    r"|docker|podman|nerdctl|buildah|skopeo|helm|oras|crane|az|oc"
+    r"|redis-cli|mongo(?:sh|dump|restore|export|import)?)"
+)
+# sshpass takes its options before the command it runs, whose own -p is a port.
+_SSHPASS = r"sshpass[ \t]{1,8}(?:-v[ \t]{1,8}|-P[ \t]{0,8}[^\s\"']{1,64}[ \t]{1,8}){0,2}-v?p"
+_BEFORE = r"(?<![^\s\"'`(\[])"
+
+# The arguments of one command: up to an unquoted ;, | or &, or the end of the line
+# unless a backslash or backtick continues it.
+_ARGS = re.compile(
+    r"(?:\\\"(?:(?!\\\")[^\r\n]){0,2048}\\\"|[\\`]\r?\n|\\[^\r\n]"
+    r"|\"(?:[^\"\\]|\\[\s\S]){0,2048}\"|'[^']{0,2048}'|&(?![&\s])|[^\r\n;|&\\]){0,4096}"
+)
+_LOGIN = re.compile(r"\blogin\b", re.ASCII)
+_SPACED = r"[ \t]{1,8}"
+_USERPASS = re.compile(rf"-(?:-(?:proxy-)?user(?:{_SPACED}|=)|[A-Za-z]{{0,8}}?[uU][ \t]{{0,8}})")
+_SHORT: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("curl", _USERPASS),
+    ("mysql", re.compile(r"-p(?=\S)")),
+    ("mariadb", re.compile(r"-p(?=\S)")),
+    ("redis-cli", re.compile(rf"-a{_SPACED}")),
+    ("mongo", re.compile(rf"-p{_SPACED}")),
+    ("", re.compile(r"-p[ \t]{0,8}")),
+)
+
+_QUOTED = re.compile(
+    r"(\\?[\"'])((?:(?!\1)(?:[^\r\n\\]|\\[^\r\n])){1,4096})(?:\1|(?=\r?\n|\Z))", re.ASCII
+)
+_PLAIN = re.compile(r"(?:\\ |[^\s\"'`]){1,4096}")
+# What the shell joins to the word before it: 'it'\''s', user:'pass word'.
+_JOINED = re.compile(
+    r"(?:\\'|'[^\s'\",.)\]}][^'\r\n]{0,256}'|\"[\w$][^\"\r\n]{0,256}\"|`(?=\w)"
+    r"|[^\s\"'`;|&<>(),\]}\\]){1,4096}",
+    re.ASCII,
+)
+
+_NOT_SECRET = re.compile(
+    r"-|--?[A-Za-z][A-Za-z0-9-]*(?:=.*)?"  # another option, or stdin
+    r"|\$\(.*|\$env:\w+|\$[0-9@*#]|%\w+%|%s|\$\{.*|\$\w+"
+    r"|<[A-Za-z /._-]*>?|\{[\w .-]*\}?|\[[A-Za-z _-]*|\.{2,}|\u2026"
+    r"|(?:[A-Z0-9]+[_-])*(?:PASS|PASSWORD|PASSWD|PWD|PASSPHRASE|TOKEN|KEY|APIKEY|SECRET"
+    r"|CREDENTIALS?|STRING|STR|TEXT|VALUE)(?:[_-]HERE)?"
+    r"|(?i:your)[A-Za-z_-]*"
+    r"|[0-9.:]*:[0-9]+(?:/(?:tcp|udp))?",  # a port mapping
+    re.ASCII,
+)
+# Words that follow an option name in prose and help text, not values.
+_WORDS = (
+    "is are was were be to and or for the a an in on at by of with without from into if as "
+    "so but not then than when where which that this it its instead has have must may can "
+    "cannot should will would does option options flag flags argument arguments parameter "
+    "parameters string stringarray strings str text value values key name required optional "
+    "requires means takes accepts sets authentication auth based support usage"
+)
+_PROSE = frozenset(_WORDS.split())
+_BUILD_SECRET = re.compile(r"(?:id|type|src|source)=", re.ASCII)
+# Userinfo where the user part is the secret: curl -u <key>: and similar.
+_NO_PASSWORD = frozenset({"", "x", "X", "x-oauth-basic", "api_token"})
+_DOC_PASSWORD = frozenset({"password", "passwd", "pass"})
+
+_KEYED = re.compile(KEYWORD + r"[A-Za-z0-9_.-]{0,128}\\?[\"']?[ \t]{0,8}[:=]", re.ASCII)
+
+_Spans = list[tuple[int, int, bool, bool]]
+
+
+def _word(text: str, v: int) -> tuple[int, int] | None:
+    # The shell word at v, without its quotes unless more text is joined to it.
+    q = _QUOTED.match(text, v)
+    if q is not None:
+        joined = _JOINED.match(text, q.end())
+        return q.span(2) if joined is None else (v, joined.end())
+    m = _PLAIN.match(text, v)
+    if m is None:
+        return None
+    e = m.end()
+    joined = _JOINED.match(text, e)
+    if joined is not None:
+        return v, joined.end()
+    if text[e - 1] == "\\":
+        e -= 1
+    return (v, e) if e > v else None
+
+
+def _password(text: str, s: int, e: int) -> tuple[int, int] | None:
+    # The secret part of user:password in text[s:e].
+    colon = text.find(":", s, e)
+    if colon < 0:
+        return None
+    p = colon + 1
+    if text[p:e] in _NO_PASSWORD:
+        return (s, colon) if colon - s >= 16 else None
+    if e - p > 2 and text[p] in "\"'" and text[e - 1] == text[p]:
+        p, e = p + 1, e - 1
+    return None if text[p:e].lower() in _DOC_PASSWORD else (p, e)
+
+
+def _reach(text: str, start: int, s: int, e: int, memo: dict[str, Any]) -> int:
+    # secrets_assignment may read a value that starts inside this one and runs
+    # past it. The first span wins an overlap, so it is widened to cover both.
+    det = get_registry()["secrets_assignment"]
+    inner = memo.setdefault("assignment", {})
+    pos = start
+    while _KEYED.search(text, max(s, pos), e) is not None:
+        m = det.pattern.search(text, pos, min(len(text), e + 2 * VALUE_CAP))
+        if m is None or m.start() >= e:
+            break
+        for s2, e2, ok, _ in det._value_spans(text, m, det.validate, inner):
+            if ok and s2 < e:
+                e = max(e, e2)
+        pos = max(m.end(), pos + 1)
+    return e
+
+
+class CliPasswordDetector(Detector):
+    name = "secrets_cli_password"
+    token = "SECRETS_CLI_PASSWORD"
+    region = "secrets"
+    feasibility = "high"
+    default_enabled = False
+    value_group = "secrets_cli_password_value"
+
+    pattern = re.compile(
+        # The first lookahead only saves time.
+        r"(?<![A-Za-z0-9_.-])(?=[-abchmnoprsd])"
+        rf"(?:{_COMMAND}(?:\.exe)?(?=[ \t])"
+        rf"|(?:{_SSHPASS}[ \t]{{0,8}}|{_BEFORE}{_LONG}[ \t]{{1,8}}(?![:= \t])"
+        rf"|{_BEFORE}-(?:[A-Za-z]|-(?:proxy-)?user(?=[ \t=])))"
+        # Read ahead, not consumed: the next option may follow a value that is left.
+        # When _value_spans fails, the engine redacts this group.
+        r"(?=(?P<secrets_cli_password_value>[^\r\n]{0,4096})))",
+        re.ASCII,
+    )
+
+    def validate(self, candidate: str) -> bool:
+        value = candidate.rstrip(")]},.;:|") or candidate
+        if value.lower() in _PROSE or _NOT_SECRET.fullmatch(value):
+            return False
+        return not is_placeholder(value)
+
+    def _value_spans(
+        self, text: str, m: re.Match[str], check: Callable[[str], bool], memo: dict[str, Any]
+    ) -> _Spans:
+        v = m.start("secrets_cli_password_value")
+        if v < 0:
+            # A command inside another one's arguments (docker exec db mysql ...)
+            # shares the end of the line it is on.
+            end = memo["command"][2] if "command" in memo else 0
+            if m.end() >= end:
+                args = _ARGS.match(text, m.end())
+                end = m.end() if args is None else args.end()
+            memo["command"] = (m.group(), m.end(), end)
+            return []
+        start = m.start()
+        head = m.group()
+        if head.startswith("sshpass"):
+            word = _word(text, v)
+        elif head[1] != "-" or head in ("--user", "--proxy-user"):
+            command, args_at, end = memo.get("command", ("", 0, 0))
+            if start >= end:
+                return []
+            option = next(p for name, p in _SHORT if command.startswith(name))
+            if option is _SHORT[-1][1] and _LOGIN.search(text, args_at, start) is None:
+                return []
+            found = option.match(text, start)
+            word = None if found is None else _word(text, found.end())
+            if word is not None and option is _USERPASS:
+                word = _password(text, *word)
+        else:
+            word = _word(text, v)
+            if word is not None:
+                value = text[word[0] : word[1]]
+                # Two spaces before a plain word is an aligned help text.
+                help_text = head[-2:].isspace() and value.isalpha()
+                if len(value) < 4 or help_text or _BUILD_SECRET.match(value):
+                    return []
+        if word is None:
+            return []
+        s, e = word
+        ok = check(text[s:e])
+        return [(s, _reach(text, start, s, e, memo) if ok else e, ok, True)]
+
+    def normalize(self, candidate: str) -> str:
+        return candidate
+
+
+register(CliPasswordDetector())
