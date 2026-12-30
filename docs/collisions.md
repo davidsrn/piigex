@@ -40,6 +40,7 @@ then from registry order. Every detector listed here has `context` keywords.
 | `fr_siren` | `pt_nif` | 2 |
 | `fr_siren` | `us_rtn` | 2 |
 | `fr_siren` | `us_ssn` | 9 |
+| `fr_siret` | `intl_credit_card` | 1 |
 | `fr_tva` | `intl_eu_vat` | 4 |
 | `gb_nhs` | `si_maticna` | 1 |
 | `gb_nhs` | `us_npi` | 1 |

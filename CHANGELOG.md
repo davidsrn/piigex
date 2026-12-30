@@ -7,6 +7,74 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-22
+
+### Added
+
+- `secrets_vendor_token` finds API tokens with a distinctive prefix from Hugging Face, npm,
+  PyPI, Groq, xAI, Perplexity, Replicate, SendGrid, Vault, DigitalOcean, Databricks, Docker,
+  Shopify, Linear, Notion, Supabase, Tailscale, age, Google OAuth and Telegram.
+- `secrets_cli_password` finds passwords given as command-line arguments: `--password x`,
+  `--token x`, `--account-key x`, `curl -u user:x`, `mysql -px`, `sshpass -p x`,
+  `docker login -p x`, `twine upload -p x` and similar. It also finds the quoted password in
+  SQL statements (`CREATE` and `ALTER USER`, `ROLE`, `LOGIN` and `GROUP`,
+  `GRANT ... IDENTIFIED BY`, `SET PASSWORD FOR`) and the string given to PowerShell's
+  `ConvertTo-SecureString`. Only the secret is redacted. Both new detectors are opt-in, in
+  `presets.SECRET_DETECTORS`, and on in `piigex transcript`.
+- `intl_credit_card` finds JCB, Diners Club (14 digits), UnionPay (16 to 19 digits), 19-digit
+  Visa, and some Maestro, RuPay, Elo and Troy ranges.
+- `intl_email` finds addresses in non-Latin scripts (`иван@пример.рф`, `user@例え.jp`).
+
+### Changed
+
+- `secrets_assignment` and `is_secret_key` also accept passphrase, encryption key, signing
+  key, account key and contraseña. `secrets_url_credentials` also redacts a long token used
+  as the only user (`https://<token>@github.com/`).
+- Match spans grow for emails with `'` or `&` in the local part, for IPv6 addresses that end
+  in dotted IPv4, and for a credential whose value holds another credential key, so their
+  tokens and hash digests change. Six pairs of hex digits followed by `:` and an IPv4
+  address (`00:1a:2b:3c:4d:5e:10.0.0.1`) are read as one IPv6 address.
+- A 14-digit number that is both a card and a SIRET or a Polish REGON follows the context
+  keyword before it. Without one, the SIRET label stays, and a REGON that also passes as a
+  Diners Club number is now labelled `CREDIT_CARD`.
+- With `stable_tokens=True` or `scrub --map`, counter tokens skip the numbers of token
+  literals already in the input. Input without such literals is numbered as before.
+- Text in non-Latin scripts is scanned about 20 to 40% slower and mixed text about 5% slower,
+  because words in those scripts can now start an email address.
+- A few digits right after a spaced card number, such as a 6-digit code, may now be redacted
+  when they form a valid number together with the card's last groups. Text made
+  almost only of spaced card numbers takes about 2.5 times as long to scan as in 1.1.0, and
+  about 5 times when one number such as `4242 4242 4242 4242` repeats.
+- With the secrets detectors on, as in `piigex transcript`, scanning code and docs takes about
+  1.4 times as long as in 1.1.0, and text made mostly of shell commands about 3 times.
+
+### Fixed
+
+- `::ffff:203.0.113.77` left the last three octets in clear.
+- `sean.o'brien@example.com` left `sean.o'` in clear.
+- A card number no longer hides part of another value that starts at one of its groups. Lists
+  of Aadhaar numbers, one per line, left digits in clear in about one list in seven, and a
+  second card or an email right after the first number could be cut too. Both values are now
+  redacted. The card keeps its own token, and in a list with one value per line each line
+  gets its own label.
+- `token=password: hunter22` left `hunter22` in clear.
+- The GitHub App installation tokens introduced in 2026 (`ghs_<app id>_<JWT>`), GitLab
+  routable and other documented tokens, Slack `xoxc-`, `xoxd-`, `xoxe` and `xapp-` tokens,
+  Stripe `whsec_` secrets and Anthropic `ort` and `sid` tokens were left in clear, in whole
+  or in part, when written without a credential key before them.
+- `Scrubber.clean`, `clean_json` and `piigex scrub --map` no longer give a value the same
+  token as a literal such as `{{ES_DNI_1}}` already in the input, which `restore` then
+  replaced too.
+- `piigex transcript` no longer crashes on a token literal with more than 4300 digits.
+- `piigex transcript` and `piigex restore` refuse to write over the file standard input is
+  redirected from. `transcript` refuses a `--map` that is the file standard output goes to,
+  and `restore` refuses to send standard output to its map.
+- When standard output fails, `piigex transcript` puts the map back as it was instead of
+  leaving a new one behind.
+- `scrub`, `scan`, `transcript` and `restore` exit with status 2 and one clear message when
+  standard input or output is closed, or when writing to standard output fails.
+- `piigex restore` reports a map that is nested too deeply instead of a traceback.
+
 ## [1.1.0] - 2026-12-15
 
 ### Changed

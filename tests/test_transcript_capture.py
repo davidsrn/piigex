@@ -1620,7 +1620,7 @@ def test_no_alias_surnames_still_register_the_name(text: str, expected: list[str
     assert names(text) == expected
 
 
-# --- escape view (docs/specs/eval-findings.md, C) -----------------------------------------
+# --- escape view --------------------------------------------------------------------------
 
 
 def _escape_inputs() -> list[str]:

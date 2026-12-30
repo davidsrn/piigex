@@ -88,22 +88,23 @@ piigex scrub -o shared.log --map shared.map.json < app.log
 piigex restore reply.txt --map shared.map.json
 ```
 
-The map holds the original values; keep it local. It is written to a temporary file
-and renamed into place before the output, like the transcript command does. `scrub`
-refuses, with exit status 2 and nothing written, when `--map` is `-`, the same file as
-`-o`, the input (`IN`, or the file standard input reads from: `--map in.txt < in.txt`),
-or the file standard output goes to (`--map out.txt > out.txt`). It also refuses `-o`
-when it is the input, and refuses writing to standard output when it is closed (use
-`-o`). Two new paths that differ only in case, such as `out.json` and `OUT.json`, are
-taken as one file when their directory ignores case, as on Windows and by default on
-macOS. With `--map`, `--token-format` must put a character
-that is not a letter, digit or `_` right before and right after `{name}`, such as
-`[{name}]`, so `restore` can tell where a token ends. If writing to standard output
-fails, the map is put back as it was. When the input is not plain UTF-8 (Windows-1252,
-UTF-16, UTF-32, or UTF-8 with bytes that are not UTF-8), the map records
-`source_encoding`, so `restore` reads the reply the same way and writes it back in that
-encoding with the same bytes. A UTF-8 byte order mark needs no record, because the
-reply carries it.
+The map holds the original values; keep it local. It is written to a temporary file and
+renamed into place before the output, like the transcript command does. `scrub` refuses,
+with exit status 2 and nothing written, when `--map` is `-`, the same file as `-o`, the
+input (`IN`, or the file standard input reads from: `--map in.txt < in.txt`), or the
+file standard output goes to (`--map out.txt > out.txt`). It also refuses `-o` when it
+is the input, and refuses writing to standard output when it is closed (use `-o`) or
+reading standard input when that is closed. Two new paths that differ only in case, such
+as `out.json` and `OUT.json`, are taken as one file when their directory ignores case,
+as on Windows and by default on macOS. With `--map`, `--token-format` must put a
+character that is not a letter, digit or `_` right before and right after `{name}`, such
+as `[{name}]`, so `restore` can tell where a token ends. If writing to standard output
+fails, the map is put back as it was. A counter token already in the input, such as a
+literal `{{ES_DNI_1}}` in a template, keeps its number to itself, so `restore` leaves it
+alone. When the input is not plain UTF-8 (Windows-1252, UTF-16, UTF-32, or UTF-8 with
+bytes that are not UTF-8), the map records `source_encoding`, so `restore` reads the
+reply the same way and writes it back in that encoding with the same bytes. A UTF-8 byte
+order mark needs no record, because the reply carries it.
 
 On POSIX a new map is created with mode 0600, so only you can read it. A new output
 follows the umask, and an output that already exists keeps its mode. When a run is
@@ -214,10 +215,14 @@ writes them back as UTF-16 with the same byte order mark.
 - `2`: an argparse argument error, an unknown detector name or region code, a
   region with only opt-in detectors, `--regions secrets` with `--no-secrets`, a
   selection with no detector (`--detectors ,` included), a refused path, a path that
-  is a directory or whose directory does not exist, a failed read or write, input that
+  is a directory or whose directory does not exist, a failed read or write (a closed
+  standard stream or a closed pipe included), a map that is not valid JSON, input that
   looks like UTF-16 or UTF-32 without a byte order mark, `scrub --json` or
   `scan --json` input that is not UTF-8 (`piigex: JSON input must be UTF-8`), or
   invalid JSON input to either (`piigex: invalid JSON input ...`).
+
+When standard error cannot be written either, or when `--help` or `--version` cannot be
+written, Python itself ends with status `120`.
 
 Validation failures inside a payload do not affect the exit code. They just produce
 matches with `valid: false`.

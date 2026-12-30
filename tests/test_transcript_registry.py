@@ -1597,7 +1597,7 @@ def test_copy_command_abbreviation_registers_nothing() -> None:
     assert (reg.accounts, reg.hosts) == ([], [])
 
 
-# --- eval findings (docs/specs/eval-findings.md) ----------------------------------------------
+# --- eval findings ----------------------------------------------------------------------------
 
 
 def _red(text: str, **kwargs: Any) -> str:
